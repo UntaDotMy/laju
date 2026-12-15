@@ -13,7 +13,7 @@
 
 - Lower the bootstrap subset to LIR.
 - Generate x86-64 machine code directly.
-- Write ELF objects and executables.
+- Write ELF objects and executables: the first vertical slice (constant exit status, byte-exact 132-byte ELF64 executable with golden bytes and SHA-256) is implemented in Laju source and specified in [vertical-slice.md](vertical-slice.md); execution by a compiler stage waits for the pinned seed.
 - Implement the minimum runtime and platform interface for Linux x86-64.
 - Compile and run examples, tests, and benchmark programs.
 
@@ -29,7 +29,7 @@
 
 - Complete ownership and borrowing checks.
 - Add generics, pattern matching, traits or an equivalent abstraction mechanism, and foreign-function interfaces.
-- Build allocation-free `core` and practical `std` libraries.
+- Build allocation-free `core` and practical `std` libraries in the tiers and under the acceptance rules in [library.md](library.md).
 - Add formatter, test runner, package files, deterministic lockfiles, and incremental compilation.
 
 ## 5. Targets

@@ -7,6 +7,7 @@ pass result is claimed for them.
 
 | Program | Expected exit code |
 | --- | --- |
+| `exit42.laju` | 42 |
 | `arithmetic.laju` | 0 |
 | `fib.laju` | 55 |
 | `while.laju` | 0 |
@@ -52,3 +53,15 @@ identifier, integer at the `i32` boundary, nested blocks 100 deep,
 unterminated block, invalid UTF-8 byte, and a generated 100k-line file for
 compile-time and peak-memory measurement against the gates in
 `../docs/benchmarks.md`.
+
+## Vertical slice golden bytes
+
+`exit42.laju` is the first native vertical slice. Its complete
+132-byte Linux x86-64 ELF64 executable form, including the SHA-256 of
+the golden bytes, is specified in `../docs/vertical-slice.md`. The
+golden byte sequence has been verified outside the repository to load
+and exit with status 42; it has not yet been produced by a Laju
+compiler stage, and that distinction is part of the record. The first
+executable acceptance test, once a pinned seed exists, is byte
+equality between the Laju implementation output and the golden bytes,
+followed by exit status 42 on Linux x86-64.

@@ -19,6 +19,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Stage 0 seed specification with publication record and exit gate, and the first checksum benchmark kernel.
 - Diagnostic contract cases under `tests/diagnostics/` covering undefined and duplicate names, assignment to `let`, type and return mismatches, call arity, non-`bool` conditions, invalid operands, unterminated strings, missing-semicolon recovery, operator precedence, and shadowing, each with its stable diagnostic code. The cases are written, not yet executed; execution waits for a pinned compiler stage.
 - Repository audit checks that every diagnostic contract case and code is present, and rejects additional non-Laju source extensions.
+- First native vertical slice in Laju source: byte-exact 132-byte Linux x86-64 ELF64 executable writer for a constant exit status, with golden bytes, SHA-256, layout specification, and the `tests/exit42.laju` acceptance program. The golden bytes are verified to load and exit with status 42; production by a Laju compiler stage waits for the pinned seed and is not claimed.
+- Library tier plan and acceptance rules in `docs/library.md`.
+- Benchmark harness contract with output-checksum verification, interleaved opponent order, A/A noise floor, and distribution reporting; the checksum kernel now pins its expected value 16998 in its exit status.
 
 ### Changed
 

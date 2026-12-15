@@ -70,3 +70,43 @@ The first measured baseline is the integer checksum kernel in `benchmarks/checks
 ## Claim language
 
 Reports must state the exact opponent, version, workload, target, and margin. A result on one program does not prove that Laju is faster, smaller, or lighter for all programs. Averages must not hide a main-workload regression.
+
+## Harness contract
+
+The benchmark harness is written in Laju and is part of the measured
+toolchain, not an external script. Until a compiler stage can build
+it, this section is the contract the harness must satisfy; no harness
+result is claimed before then.
+
+- Each workload declares its input, its expected output checksum, and
+  the dimensions it measures. A run whose output checksum differs
+  from the expected value is a correctness failure and its timing is
+  discarded, never averaged in.
+- Opponents are interleaved or randomized in order so thermal drift
+  and cache state affect every arm. All runs of one arm followed by
+  all runs of another is not a valid comparison.
+- Warm-up runs are discarded and reported separately from measured
+  runs. Cold-cache and warm-cache conditions are separate results.
+- Every comparison first measures an A/A noise floor: the same binary
+  measured against itself. A claimed difference must exceed the noise
+  floor and the confidence interval of the ratio of medians; a
+  difference inside the noise floor is reported as a tie.
+- Results are recorded as distributions: raw samples, median, 95th
+  percentile, and a confidence interval. A single run is never a
+  result.
+- Each result record carries machine, processor, memory, operating
+  system, power mode, target, compiler and tool versions with hashes,
+  source revision, flags, allocator, linkage, input checksum, output
+  checksum, repetition count, and the raw samples, in a form another
+  machine can re-run.
+- Continuous-integration timing is a smoke signal for gross
+  regressions only. Winning gates are evaluated on a stable benchmark
+  machine, never on shared runners.
+
+The first pinned workload is `benchmarks/checksum.laju` with seed 1
+and count 100000. Its expected checksum is 16998, and the program
+exits non-zero if the computed value differs, so output verification
+cannot be skipped by the harness. The intermediate arithmetic stays
+inside `i32` range for this input, which the workload documents so
+equivalent implementations in opponent languages perform identical
+work.

@@ -16,7 +16,7 @@ The compiler, runtime, core library, standard library, tests, and benchmarks in 
 
 ## Current status
 
-Laju is in early development. The repository contains the initial language specification, compiler modules, core-library definitions, examples, tests, benchmark definitions, and design documents. A distributable self-hosted compiler release is not available yet.
+Laju is in early development. The repository contains the initial language specification, compiler modules including a byte-exact ELF64 executable writer for the first vertical slice, core-library definitions, examples, tests with pinned expected results, benchmark definitions with a harness contract, and design documents. A distributable self-hosted compiler release is not available yet.
 
 Supported targets, performance results, and library coverage will be listed only after reproducible tests and benchmarks pass on each target.
 
@@ -54,6 +54,8 @@ fn main() i32 {
 - [Architecture](docs/architecture.md)
 - [Bootstrap](docs/bootstrap.md)
 - [Stage 0 seed](docs/stage0.md)
+- [First vertical slice](docs/vertical-slice.md)
+- [Library plan](docs/library.md)
 - [Research](docs/research.md)
 - [Benchmarks](docs/benchmarks.md)
 - [Roadmap](docs/roadmap.md)

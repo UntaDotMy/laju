@@ -1,0 +1,92 @@
+use codegen_x64::emit_linux_exit;
+use diagnostics::EmitError;
+use object::{write_elf64_header_checked, write_elf64_load_header};
+
+// First native vertical slice: a complete Linux x86-64 ELF64 executable
+// written directly by Laju code. Layout is fixed and byte-exact:
+//
+//   offset 0    ELF64 header, 64 bytes, entry at load address + 120
+//   offset 64   one PT_LOAD program header, 56 bytes, read + execute
+//   offset 120  machine code text
+//
+// The whole file is mapped by the single load segment, so the load
+// address plus the text offset is the entry address. There is no
+// interpreter, no dynamic section, and no section header table; the
+// kernel loader needs only the header and the program header. The
+// golden bytes for the exit-42 program and the verification record are
+// specified in docs/vertical-slice.md.
+pub fn elf64_load_address() u64 {
+    return 0x400000;
+}
+
+pub fn elf64_text_offset() usize {
+    return 120;
+}
+
+// Writes a complete executable around caller-supplied machine code.
+// The output buffer must be empty and the text must be non-empty;
+// invalid input is rejected instead of producing a truncated file.
+pub fn write_elf64_executable(text: &[u8], out: &mut Vec<u8>) Result<usize, EmitError> {
+    if out.len != 0 {
+        return Err(EmitError::OutputNotEmpty);
+    }
+    if text.len == 0 {
+        return Err(EmitError::EmptyText);
+    }
+    let total: usize = elf64_text_offset() + text.len;
+    let entry: u64 = elf64_load_address() + elf64_text_offset() as u64;
+    let header: Result<usize, EmitError> =
+        write_elf64_header_checked(entry, 64, 1, out);
+    match header {
+        Ok(written) => {
+            if written != 64 {
+                return Err(EmitError::ProgramTableOverlapsHeader);
+            }
+        }
+        Err(error) => {
+            return Err(error);
+        }
+    }
+    write_elf64_load_header(total as u64, elf64_load_address(), out);
+    var i: usize = 0;
+    while i < text.len {
+        out.push(text[i]);
+        i = i + 1;
+    }
+    return Ok(out.len);
+}
+
+// Smallest complete program: exit with a constant status code. This is
+// the executable form of `fn main() i32 { return <code>; }` for the
+// first slice. The status is restricted to 0..=255 because the
+// operating system reports only the low eight bits of an exit status;
+// a wider value would be silently truncated, so it is rejected.
+pub fn write_elf64_exit_executable(code: i32, out: &mut Vec<u8>) Result<usize, EmitError> {
+    if out.len != 0 {
+        return Err(EmitError::OutputNotEmpty);
+    }
+    if code < 0 || code > 255 {
+        return Err(EmitError::ExitCodeOutOfRange(code));
+    }
+    // mov eax, 60 (exit); mov edi, code; syscall: twelve bytes.
+    let total: usize = elf64_text_offset() + 12;
+    let entry: u64 = elf64_load_address() + elf64_text_offset() as u64;
+    let header: Result<usize, EmitError> =
+        write_elf64_header_checked(entry, 64, 1, out);
+    match header {
+        Ok(written) => {
+            if written != 64 {
+                return Err(EmitError::ProgramTableOverlapsHeader);
+            }
+        }
+        Err(error) => {
+            return Err(error);
+        }
+    }
+    write_elf64_load_header(total as u64, elf64_load_address(), out);
+    emit_linux_exit(code, out);
+    if out.len != total {
+        return Err(EmitError::ProgramTableOverlapsHeader);
+    }
+    return Ok(out.len);
+}
