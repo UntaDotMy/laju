@@ -1,0 +1,7 @@
+Future GPU/kernel sketch only. Not accepted by the scalar prototype yet.
+
+pub fn saxpy(a: f32, x: &[f32], y: &mut [f32]) {
+    for i in 0..x.len {
+        y[i] = a * x[i] + y[i];
+    }
+}

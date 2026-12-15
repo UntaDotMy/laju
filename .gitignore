@@ -1,0 +1,7 @@
+*.exe
+*.ll
+*.o
+*.obj
+/laju
+/dist/
+/tmp/
