@@ -1,3 +1,6 @@
+// Syntax tree for the bootstrap subset. Names and expressions are
+// referenced by index into caller-owned tables, so the tree itself does
+// not copy source text and stays cheap to build and discard.
 pub enum Expr {
     Int(i64),
     Bool(bool),
@@ -6,7 +9,21 @@ pub enum Expr {
     Call(usize, Vec<usize>),
 }
 
-pub enum BinaryOp { Add, Sub, Mul, Div, Eq, Lt }
+pub enum BinaryOp { Add, Sub, Mul, Div, Mod, Eq, NotEq, Lt, LtEq, Gt, GtEq, And, Or }
+
+pub struct TypeId { id: u32 }
+
+pub struct Param { name: usize, ty: TypeId }
+
+pub enum Stmt {
+    Let(usize, usize),
+    Var(usize, usize),
+    Assign(usize, usize),
+    Return(usize),
+    If(usize, Vec<Stmt>, Vec<Stmt>),
+    While(usize, Vec<Stmt>),
+    Expr(usize),
+}
 
 pub struct Function {
     name: usize,
@@ -15,6 +32,11 @@ pub struct Function {
     body: Vec<Stmt>,
 }
 
-pub struct Param { name: usize, ty: TypeId }
-pub struct TypeId { id: u32 }
-pub enum Stmt { Let(usize, usize), Var(usize, usize), Return(usize), If(usize, Vec<Stmt>, Vec<Stmt>), While(usize, Vec<Stmt>) }
+// expr_count and type_count bound every index used inside the program;
+// the checker rejects any program that references beyond them.
+pub struct Program {
+    functions: Vec<Function>,
+    expr_count: usize,
+    type_count: u32,
+    main_name: usize,
+}

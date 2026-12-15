@@ -14,6 +14,8 @@ Laju therefore distinguishes three things:
 2. **Seed executable:** a pinned binary outside the repository, recorded by version, source provenance, target, and cryptographic hash.
 3. **Self-hosting proof:** successive compiler stages built from the same Laju source produce the same deterministic result.
 
+The stage 0 artifact specification, publication record, and exit gate are defined in [stage0.md](stage0.md). No stage 0 artifact exists yet, so no compiler stage can be built or tested until one is published with its hash and provenance record.
+
 ## Stage model
 
 - **Stage 0:** auditable seed executable outside the repository.

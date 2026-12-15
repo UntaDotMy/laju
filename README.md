@@ -53,6 +53,7 @@ fn main() i32 {
 - [Language](docs/language.md)
 - [Architecture](docs/architecture.md)
 - [Bootstrap](docs/bootstrap.md)
+- [Stage 0 seed](docs/stage0.md)
 - [Research](docs/research.md)
 - [Benchmarks](docs/benchmarks.md)
 - [Roadmap](docs/roadmap.md)

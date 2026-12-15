@@ -1,9 +1,17 @@
-// LIR is Laju's own typed low-level intermediate representation.
+// LIR is Laju's own typed low-level intermediate representation. It has
+// no dependency on any external compiler backend: lowering, optimization,
+// and native code generation all operate on these operations directly.
 pub enum LirOp {
     ConstI32(i32),
+    ConstBool(bool),
+    LoadLocal(usize),
+    StoreLocal(usize),
     Add,
     Sub,
     Mul,
+    Div,
+    CmpEq,
+    CmpLt,
     Call(usize),
     Return,
     Jump(usize),
@@ -13,4 +21,39 @@ pub enum LirOp {
 pub struct LirFunction {
     name: usize,
     ops: Vec<LirOp>,
+}
+
+// Every jump and branch target must land inside the function. A target
+// outside the operation list is a compiler bug and is rejected here
+// instead of reaching native code generation.
+pub fn validate_lir(function: &LirFunction) bool {
+    var i: usize = 0;
+    while i < function.ops.len {
+        match function.ops[i] {
+            LirOp::Jump(target) => {
+                if target >= function.ops.len {
+                    return false;
+                }
+            }
+            LirOp::Branch(then_target, else_target) => {
+                if then_target >= function.ops.len || else_target >= function.ops.len {
+                    return false;
+                }
+            }
+            LirOp::ConstI32(value) => {}
+            LirOp::ConstBool(value) => {}
+            LirOp::LoadLocal(slot) => {}
+            LirOp::StoreLocal(slot) => {}
+            LirOp::Add => {}
+            LirOp::Sub => {}
+            LirOp::Mul => {}
+            LirOp::Div => {}
+            LirOp::CmpEq => {}
+            LirOp::CmpLt => {}
+            LirOp::Call(symbol) => {}
+            LirOp::Return => {}
+        }
+        i = i + 1;
+    }
+    return function.ops.len > 0;
 }

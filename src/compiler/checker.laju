@@ -1,5 +1,150 @@
-// Static checker contract: strict types, immutable let, mutable var,
-// explicit allocation, ownership and bounds checks before native codegen.
+use ast::{Program, Stmt};
+use diagnostics::CheckError;
+
+// Static checker, first enforceable layer: every type and expression
+// index must resolve inside the program tables, function names must be
+// unique, and a main function must exist. Ownership, borrowing, definite
+// initialization, and bounds proof layers build on this pass and must
+// reject, never silently accept, anything they cannot prove.
+fn check_expr_index(program: &Program, expr: usize) Result<bool, CheckError> {
+    if expr >= program.expr_count {
+        return Err(CheckError::UnknownExpression(expr));
+    }
+    return Ok(true);
+}
+
+fn check_statements(program: &Program, body: &[Stmt]) Result<bool, CheckError> {
+    var i: usize = 0;
+    while i < body.len {
+        match body[i] {
+            Stmt::Let(name, expr) => {
+                if name >= program.expr_count {
+                    return Err(CheckError::UnknownExpression(name));
+                }
+                let ok: Result<bool, CheckError> = check_expr_index(program, expr);
+                match ok {
+                    Ok(value) => {
+                        if !value {
+                            return Err(CheckError::UnknownExpression(expr));
+                        }
+                    }
+                    Err(error) => {
+                        return Err(error);
+                    }
+                }
+            }
+            Stmt::Var(name, expr) => {
+                if name >= program.expr_count {
+                    return Err(CheckError::UnknownExpression(name));
+                }
+                if expr >= program.expr_count {
+                    return Err(CheckError::UnknownExpression(expr));
+                }
+            }
+            Stmt::Assign(name, expr) => {
+                if name >= program.expr_count || expr >= program.expr_count {
+                    return Err(CheckError::UnknownExpression(expr));
+                }
+            }
+            Stmt::Return(expr) => {
+                if expr >= program.expr_count {
+                    return Err(CheckError::UnknownExpression(expr));
+                }
+            }
+            Stmt::Expr(expr) => {
+                if expr >= program.expr_count {
+                    return Err(CheckError::UnknownExpression(expr));
+                }
+            }
+            Stmt::If(condition, then_body, else_body) => {
+                if condition >= program.expr_count {
+                    return Err(CheckError::UnknownExpression(condition));
+                }
+                let then_ok: Result<bool, CheckError> = check_statements(program, then_body);
+                match then_ok {
+                    Ok(value) => {
+                        if !value {
+                            return Err(CheckError::UnknownExpression(condition));
+                        }
+                    }
+                    Err(error) => {
+                        return Err(error);
+                    }
+                }
+                let else_ok: Result<bool, CheckError> = check_statements(program, else_body);
+                match else_ok {
+                    Ok(value) => {
+                        if !value {
+                            return Err(CheckError::UnknownExpression(condition));
+                        }
+                    }
+                    Err(error) => {
+                        return Err(error);
+                    }
+                }
+            }
+            Stmt::While(condition, loop_body) => {
+                if condition >= program.expr_count {
+                    return Err(CheckError::UnknownExpression(condition));
+                }
+                let loop_ok: Result<bool, CheckError> = check_statements(program, loop_body);
+                match loop_ok {
+                    Ok(value) => {
+                        if !value {
+                            return Err(CheckError::UnknownExpression(condition));
+                        }
+                    }
+                    Err(error) => {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return Ok(true);
+}
+
 pub fn check_program(program: &Program) Result<bool, CheckError> {
+    var found_main: bool = false;
+    var i: usize = 0;
+    while i < program.functions.len {
+        let function = program.functions[i];
+        if function.name == program.main_name {
+            found_main = true;
+        }
+        var j: usize = i + 1;
+        while j < program.functions.len {
+            if program.functions[j].name == function.name {
+                return Err(CheckError::DuplicateFunction(function.name));
+            }
+            j = j + 1;
+        }
+        if function.return_type.id >= program.type_count {
+            return Err(CheckError::UnknownType(function.return_type.id as usize));
+        }
+        var p: usize = 0;
+        while p < function.params.len {
+            if function.params[p].ty.id >= program.type_count {
+                return Err(CheckError::UnknownType(function.params[p].ty.id as usize));
+            }
+            p = p + 1;
+        }
+        let body_ok: Result<bool, CheckError> = check_statements(program, function.body);
+        match body_ok {
+            Ok(value) => {
+                if !value {
+                    return Err(CheckError::UnknownExpression(function.name));
+                }
+            }
+            Err(error) => {
+                return Err(error);
+            }
+        }
+        i = i + 1;
+    }
+    if !found_main {
+        return Err(CheckError::MissingMain);
+    }
     return Ok(true);
 }

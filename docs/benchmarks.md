@@ -63,6 +63,10 @@ A general claim that Laju wins requires every applicable dimension below to pass
 
 Static and dynamic linking are reported separately. Library size, build time, runtime, and memory are included in the relevant measurements.
 
+## First baseline
+
+The first measured baseline is the integer checksum kernel in `benchmarks/checksum.laju`: a loop, a branch, and a function call with a verified checksum. It measures compile time, runtime, peak memory, and executable size under the protocol above once a compiler stage can build it. One kernel is a baseline, not proof of a general win, and no runtime claim is made if the vertical slice cannot yet run it.
+
 ## Claim language
 
 Reports must state the exact opponent, version, workload, target, and margin. A result on one program does not prove that Laju is faster, smaller, or lighter for all programs. Averages must not hide a main-workload regression.

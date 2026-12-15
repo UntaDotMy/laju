@@ -1,14 +1,54 @@
-// Laju-owned AArch64 native code generation.
-pub fn emit_return_i32(value: i32, out: &mut Vec<u8>) {
-    // mov w0, #imm16 ; ret  (small immediate subset; full encoder follows RFC 0004)
-    let word: u32 = 0x52800000 | ((value as u32 & 0xFFFF) << 5);
+// Laju-owned AArch64 native code generation. Every instruction is one
+// little-endian 32-bit word written into a caller-owned buffer.
+pub fn emit_word(word: u32, out: &mut Vec<u8>) {
     out.push(word as u8);
     out.push((word >> 8) as u8);
     out.push((word >> 16) as u8);
     out.push((word >> 24) as u8);
-    // ret
-    out.push(0xC0);
-    out.push(0x03);
-    out.push(0x5F);
-    out.push(0xD6);
+}
+
+// mov w0, #imm16 ; ret  (small immediate subset of the encoder)
+pub fn emit_return_i32(value: i32, out: &mut Vec<u8>) {
+    let word: u32 = 0x52800000 | (((value as u32) & 0xFFFF) << 5);
+    emit_word(word, out);
+    emit_word(0xD65F03C0, out); // ret
+}
+
+pub fn emit_mov_w0_imm16(value: i32, out: &mut Vec<u8>) {
+    let word: u32 = 0x52800000 | (((value as u32) & 0xFFFF) << 5);
+    emit_word(word, out);
+}
+
+pub fn emit_add_w0_w0_w1(out: &mut Vec<u8>) {
+    emit_word(0x0B010000, out); // add w0, w0, w1
+}
+
+pub fn emit_sub_w0_w0_w1(out: &mut Vec<u8>) {
+    emit_word(0x4B010000, out); // sub w0, w0, w1
+}
+
+// cmp w0, #imm12  (subs wzr, w0, #imm12)
+pub fn emit_cmp_w0_imm12(value: u32, out: &mut Vec<u8>) {
+    let word: u32 = 0x7100001F | ((value & 0xFFF) << 10);
+    emit_word(word, out);
+}
+
+// b label: signed 26-bit word displacement.
+pub fn emit_b_rel26(displacement_words: i32, out: &mut Vec<u8>) {
+    let word: u32 = 0x14000000 | ((displacement_words as u32) & 0x03FFFFFF);
+    emit_word(word, out);
+}
+
+// bl label: signed 26-bit word displacement, return address in x30.
+pub fn emit_bl_rel26(displacement_words: i32, out: &mut Vec<u8>) {
+    let word: u32 = 0x94000000 | ((displacement_words as u32) & 0x03FFFFFF);
+    emit_word(word, out);
+}
+
+pub fn emit_ret(out: &mut Vec<u8>) {
+    emit_word(0xD65F03C0, out);
+}
+
+pub fn emit_svc0(out: &mut Vec<u8>) {
+    emit_word(0xD4000001, out); // svc #0
 }

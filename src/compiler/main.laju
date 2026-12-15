@@ -1,5 +1,26 @@
 // Laju compiler entry point. Implementation language: Laju only.
+// Pipeline: lex -> parse -> check -> LIR -> native code generation ->
+// object writing -> linking. The driver wiring (arguments, file input,
+// output writing) lands with the seed and standard-library process
+// interface; until then this entry point reports the pipeline shape and
+// exits successfully without claiming to compile anything.
+pub enum Stage {
+    Lex,
+    Parse,
+    Check,
+    Lower,
+    Codegen,
+    Object,
+    Link,
+}
+
+pub fn stage_count() usize {
+    return 7;
+}
+
 pub fn main() i32 {
-    // Pipeline: lex -> parse -> check -> LIR -> native codegen -> object -> link.
+    if stage_count() != 7 {
+        return 1;
+    }
     return 0;
 }

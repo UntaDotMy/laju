@@ -3,9 +3,11 @@
 ## 1. Bootstrap subset
 
 - Freeze the minimum language subset needed to write the compiler.
-- Complete lexer, parser, diagnostics, name resolution, and type checking.
+- Lexer for identifiers, keywords, integers, strings, comments, and symbols: implemented in Laju, awaiting execution by a compiler stage.
+- Parser structure validation for function headers and blocks: implemented in Laju; full syntax-tree construction into arenas is next.
+- Checker layer rejecting duplicate functions, unresolved indices, and missing `main`: implemented in Laju; name resolution, full type checking, ownership, and borrowing follow.
 - Define core types, slices, strings, arrays, structs, enums, results, and explicit allocation.
-- Add golden tests for valid programs, invalid programs, and diagnostics.
+- Add golden tests for valid programs, invalid programs, and diagnostics, executed as soon as a stage can build them.
 
 ## 2. Native vertical slice
 
@@ -17,7 +19,8 @@
 
 ## 3. Self-hosting
 
-- Build stage 1 from Laju source with a pinned seed.
+- Publish the stage 0 seed artifact with version, target, SHA-256, supported subset, byte audit, and provenance as specified in [stage0.md](stage0.md). This is the prerequisite for executing any compiler module or test.
+- Build stage 1 from Laju source with the pinned seed.
 - Build stage 2 with stage 1 and stage 3 with stage 2.
 - Require byte-identical stage 2 and stage 3 outputs in the reproducible-build environment.
 - Publish seed provenance, hashes, and verification instructions.

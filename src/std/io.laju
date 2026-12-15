@@ -1,6 +1,18 @@
-// Standard-library I/O contracts. Allocation and platform errors are explicit.
-pub enum IoError { NotFound, PermissionDenied, Interrupted, Other }
+// Standard-library I/O contracts. Allocation and platform errors are
+// explicit: every fallible operation returns a Result, and interrupted
+// operations are reported so callers can retry deliberately.
+pub enum IoError { NotFound, PermissionDenied, Interrupted, WouldBlock, Other }
 
 pub struct File {
     handle: usize,
+}
+
+pub fn is_retryable(error: IoError) bool {
+    match error {
+        IoError::Interrupted => { return true; }
+        IoError::WouldBlock => { return true; }
+        IoError::NotFound => { return false; }
+        IoError::PermissionDenied => { return false; }
+        IoError::Other => { return false; }
+    }
 }

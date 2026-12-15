@@ -1,10 +1,104 @@
-// Laju-owned x86-64 native code generation.
-pub fn emit_return_i32(value: i32, out: &mut Vec<u8>) {
-    // mov eax, imm32 ; ret
-    out.push(0xB8);
+// Laju-owned x86-64 native code generation. Encoders write exact machine
+// code bytes into a caller-owned buffer. No external assembler, backend,
+// or wrapper is involved at any point.
+pub fn emit_u32_le(value: u32, out: &mut Vec<u8>) {
     out.push(value as u8);
     out.push((value >> 8) as u8);
     out.push((value >> 16) as u8);
     out.push((value >> 24) as u8);
+}
+
+pub fn emit_return_i32(value: i32, out: &mut Vec<u8>) {
+    out.push(0xB8); // mov eax, imm32
+    emit_u32_le(value as u32, out);
+    out.push(0xC3); // ret
+}
+
+pub fn emit_mov_eax_imm32(value: i32, out: &mut Vec<u8>) {
+    out.push(0xB8);
+    emit_u32_le(value as u32, out);
+}
+
+pub fn emit_mov_edi_imm32(value: i32, out: &mut Vec<u8>) {
+    out.push(0xBF); // mov edi, imm32
+    emit_u32_le(value as u32, out);
+}
+
+pub fn emit_add_eax_imm32(value: i32, out: &mut Vec<u8>) {
+    out.push(0x05); // add eax, imm32
+    emit_u32_le(value as u32, out);
+}
+
+pub fn emit_sub_eax_imm32(value: i32, out: &mut Vec<u8>) {
+    out.push(0x2D); // sub eax, imm32
+    emit_u32_le(value as u32, out);
+}
+
+pub fn emit_cmp_eax_imm32(value: i32, out: &mut Vec<u8>) {
+    out.push(0x3D); // cmp eax, imm32
+    emit_u32_le(value as u32, out);
+}
+
+pub fn emit_mov_eax_edi(out: &mut Vec<u8>) {
+    out.push(0x89); // mov eax, edi
+    out.push(0xF8);
+}
+
+pub fn emit_add_eax_edi(out: &mut Vec<u8>) {
+    out.push(0x01); // add eax, edi
+    out.push(0xF8);
+}
+
+pub fn emit_push_rbp(out: &mut Vec<u8>) {
+    out.push(0x55);
+}
+
+pub fn emit_mov_rbp_rsp(out: &mut Vec<u8>) {
+    out.push(0x48); // mov rbp, rsp
+    out.push(0x89);
+    out.push(0xE5);
+}
+
+pub fn emit_pop_rbp(out: &mut Vec<u8>) {
+    out.push(0x5D);
+}
+
+pub fn emit_ret(out: &mut Vec<u8>) {
     out.push(0xC3);
+}
+
+// Relative branches take a signed byte displacement from the end of the
+// instruction, exactly as the processor computes it.
+pub fn emit_jmp_rel32(displacement: i32, out: &mut Vec<u8>) {
+    out.push(0xE9);
+    emit_u32_le(displacement as u32, out);
+}
+
+pub fn emit_je_rel32(displacement: i32, out: &mut Vec<u8>) {
+    out.push(0x0F);
+    out.push(0x84);
+    emit_u32_le(displacement as u32, out);
+}
+
+pub fn emit_jl_rel32(displacement: i32, out: &mut Vec<u8>) {
+    out.push(0x0F);
+    out.push(0x8C);
+    emit_u32_le(displacement as u32, out);
+}
+
+pub fn emit_call_rel32(displacement: i32, out: &mut Vec<u8>) {
+    out.push(0xE8);
+    emit_u32_le(displacement as u32, out);
+}
+
+pub fn emit_syscall(out: &mut Vec<u8>) {
+    out.push(0x0F);
+    out.push(0x05);
+}
+
+// Linux x86-64 process exit: exit(code) is syscall 60 with the code in edi.
+pub fn emit_linux_exit(code: i32, out: &mut Vec<u8>) {
+    emit_mov_eax_imm32(60, out);
+    emit_mov_edi_imm32(code, out);
+    emit_syscall(out);
 }

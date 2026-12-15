@@ -66,4 +66,6 @@ The planned package files are `laju.toml` and `laju.lock`. Initial package suppo
 
 ## Current implementation
 
-The repository contains initial Laju modules for tokens, lexing, parsing contracts, syntax trees, diagnostics, checking contracts, LIR, x86-64 and AArch64 instruction emission, object-file types, linking contracts, and core and standard-library definitions. These modules define the bootstrap subset and are not yet a distributable compiler.
+The repository contains Laju modules for tokens with source spans, a lexer covering identifiers, keywords, integers, strings, comments, and symbols, a structure-validating recursive-descent parser, syntax-tree and diagnostic types, a checker that rejects duplicate functions, unresolved type and expression indices, and programs without `main`, LIR with jump-target validation, x86-64 and AArch64 instruction encoders, an ELF64 header and load-segment writer, linker input validation, and core and standard-library definitions.
+
+These modules define and partially implement the bootstrap subset. They are not yet a distributable compiler: no seed executable exists yet, the parser does not yet build the full syntax tree into arenas, ownership and borrowing checks are not implemented, and no target can yet compile and run a program end to end. Continuous integration currently audits that implementation source is Laju only and that documentation is present; it does not execute the compiler, and no test pass is claimed until a stage can build and run the test programs.

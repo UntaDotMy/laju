@@ -7,13 +7,21 @@ on:
 permissions:
   contents: read
 
+# A newer push supersedes older runs immediately, including runs still
+# waiting for a scarce runner, so stale work never blocks the queue.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  repository-audit:
-    strategy:
-      fail-fast: true
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  # Fast Linux gate: the full repository audit. Platform jobs below only
+  # prove the same source tree is present and Laju-only on each operating
+  # system; a queued or cancelled platform job is never reported as a
+  # pass, and cross-platform support is claimed only after real results
+  # exist on every claimed target.
+  audit-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - name: Audit Laju-only implementation source
@@ -46,6 +54,27 @@ jobs:
             exit 1
           fi
 
+          empty_sources="$(
+            find src tests examples benchmarks -type f -name '*.laju' -size 0 -print
+          )"
+          if [ -n "$empty_sources" ]; then
+            echo "Laju source files must not be empty:"
+            echo "$empty_sources"
+            exit 1
+          fi
+
+          # Placeholder bodies that accept everything are not implementation.
+          if grep -RInE 'return Ok\(objects\.len\);' src; then
+            echo "Placeholder accept-everything bodies are not allowed in src."
+            exit 1
+          fi
+
+          # Public documentation carries no personal names or project history.
+          if grep -RInE 'Nasri|Muhammad|UntaDotMy' README.md CONTRIBUTING.md CHANGELOG.md docs rfcs benchmarks tests; then
+            echo "Documentation must not contain personal names."
+            exit 1
+          fi
+
           test -s README.md
           test -s CHANGELOG.md
           test -s docs/language.md
@@ -54,3 +83,36 @@ jobs:
           test -s docs/research.md
           test -s docs/benchmarks.md
           test -s docs/roadmap.md
+          test -s docs/stage0.md
+          for module in token diagnostics lexer ast parser checker lir \
+              codegen_x64 codegen_arm64 object linker main; do
+            test -s "src/compiler/$module.laju"
+          done
+          test -s src/std/core.laju
+          test -s src/std/io.laju
+
+  platform-audit:
+    needs: audit-linux
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Audit Laju-only source on this platform
+        shell: bash
+        run: |
+          set -euo pipefail
+          implementation_files="$(
+            find src tests examples benchmarks -type f ! -name '*.laju' ! -name 'README.md' -print
+          )"
+          if [ -n "$implementation_files" ]; then
+            echo "Implementation, test, example, and benchmark files must be Laju:"
+            echo "$implementation_files"
+            exit 1
+          fi
+          test -s README.md
+          test -s docs/stage0.md
+          test -s src/compiler/main.laju

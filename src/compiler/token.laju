@@ -1,9 +1,12 @@
+// Tokens carry byte spans into the source. The lexer never copies
+// identifier or literal text; later stages resolve spans against the
+// original source buffer, which keeps allocation explicit and low.
 pub enum TokenKind {
     Ident,
+    Keyword,
     Int,
     String,
     Symbol,
-    Keyword,
     End,
 }
 
@@ -13,4 +16,8 @@ pub struct Token {
     len: usize,
     line: usize,
     col: usize,
+}
+
+pub fn token_end(token: &Token) usize {
+    return token.start + token.len;
 }

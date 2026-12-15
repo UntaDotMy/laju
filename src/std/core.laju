@@ -1,4 +1,5 @@
-// Laju core: no allocation unless an allocator is explicit.
+// Laju core: no allocation unless an allocator is explicit. Everything
+// here is usable without an operating system or a heap.
 pub enum Option<T> { None, Some(T) }
 pub enum Result<T, E> { Ok(T), Err(E) }
 
@@ -10,4 +11,34 @@ pub struct Slice<T> {
 pub fn min_i32(a: i32, b: i32) i32 {
     if a < b { return a; }
     return b;
+}
+
+pub fn max_i32(a: i32, b: i32) i32 {
+    if a > b { return a; }
+    return b;
+}
+
+pub fn clamp_i32(value: i32, low: i32, high: i32) i32 {
+    return min_i32(max_i32(value, low), high);
+}
+
+// Saturating absolute value: the most negative i32 has no positive
+// counterpart, so it saturates instead of overflowing.
+pub fn abs_i32(value: i32) i32 {
+    if value == -2147483648 {
+        return 2147483647;
+    }
+    if value < 0 {
+        return 0 - value;
+    }
+    return value;
+}
+
+pub fn is_power_of_two_u32(value: u32) bool {
+    return value != 0 && (value & (value - 1)) == 0;
+}
+
+pub fn align_up_usize(value: usize, alignment: usize) usize {
+    let mask: usize = alignment - 1;
+    return (value + mask) & ~mask;
 }

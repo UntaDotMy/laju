@@ -1,10 +1,70 @@
-// Laju-owned linker contract for ELF, COFF/PE, and Mach-O targets.
+use diagnostics::LinkError;
+use object::{ObjectFile, ObjectFormat};
+
+// Laju-owned linker, validation layer: inputs must be non-empty, share
+// one object format, and provide the requested entry symbol. Section
+// layout, relocation, and executable writing build on this layer per
+// target; invalid input is rejected here, never passed through.
 pub struct LinkRequest {
     format: ObjectFormat,
     entry_symbol: usize,
     position_independent: bool,
 }
 
+fn same_format(a: ObjectFormat, b: ObjectFormat) bool {
+    match a {
+        ObjectFormat::Elf => {
+            match b {
+                ObjectFormat::Elf => { return true; }
+                ObjectFormat::Coff => { return false; }
+                ObjectFormat::MachO => { return false; }
+            }
+        }
+        ObjectFormat::Coff => {
+            match b {
+                ObjectFormat::Elf => { return false; }
+                ObjectFormat::Coff => { return true; }
+                ObjectFormat::MachO => { return false; }
+            }
+        }
+        ObjectFormat::MachO => {
+            match b {
+                ObjectFormat::Elf => { return false; }
+                ObjectFormat::Coff => { return false; }
+                ObjectFormat::MachO => { return true; }
+            }
+        }
+    }
+}
+
+// Returns the total text bytes that would be laid out, or the exact
+// reason the link cannot proceed.
 pub fn link(request: &LinkRequest, objects: &[ObjectFile]) Result<usize, LinkError> {
-    return Ok(objects.len);
+    if objects.len == 0 {
+        return Err(LinkError::EmptyInput);
+    }
+    var total_text: usize = 0;
+    var found_entry: bool = false;
+    var i: usize = 0;
+    while i < objects.len {
+        if !same_format(objects[i].format, request.format) {
+            return Err(LinkError::FormatMismatch(i));
+        }
+        total_text = total_text + objects[i].text.len;
+        var s: usize = 0;
+        while s < objects[i].symbols.len {
+            if objects[i].symbols[s].name == request.entry_symbol {
+                found_entry = true;
+            }
+            s = s + 1;
+        }
+        i = i + 1;
+    }
+    if !found_entry {
+        return Err(LinkError::MissingEntry(request.entry_symbol));
+    }
+    if request.position_independent && total_text == 0 {
+        return Err(LinkError::EmptyInput);
+    }
+    return Ok(total_text);
 }

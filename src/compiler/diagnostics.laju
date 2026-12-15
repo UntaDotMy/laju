@@ -1,3 +1,5 @@
+// Diagnostics and stage errors. Every error carries the byte offset of
+// the offending source so the driver can render a span without guessing.
 pub enum Severity { Error, Warning, Note }
 
 pub struct Diagnostic {
@@ -5,4 +7,37 @@ pub struct Diagnostic {
     start: usize,
     len: usize,
     message: usize,
+}
+
+pub enum LexError {
+    UnexpectedByte(usize),
+    UnterminatedString(usize),
+    UnterminatedComment(usize),
+}
+
+pub enum ParseError {
+    UnexpectedToken(usize),
+    ExpectedSymbol(usize),
+    ExpectedIdent(usize),
+    ExpectedType(usize),
+    UnterminatedBlock(usize),
+}
+
+pub enum CheckError {
+    DuplicateFunction(usize),
+    UnknownType(usize),
+    UnknownExpression(usize),
+    MissingMain,
+}
+
+pub enum EmitError {
+    OutputNotEmpty,
+    MissingProgramHeader,
+    ProgramTableOverlapsHeader,
+}
+
+pub enum LinkError {
+    FormatMismatch(usize),
+    MissingEntry(usize),
+    EmptyInput,
 }

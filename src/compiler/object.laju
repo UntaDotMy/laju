@@ -1,9 +1,90 @@
-// Laju-owned object writers: ELF, COFF/PE and Mach-O.
-// The linker resolves sections, symbols, and relocations.
+// Laju-owned object writers: ELF, COFF/PE, and Mach-O. The ELF64 writer
+// below emits exact header bytes; COFF/PE and Mach-O writers follow the
+// same byte-exact approach per target slice.
+use diagnostics::EmitError;
 pub enum ObjectFormat { Elf, Coff, MachO }
+
+pub struct Symbol { name: usize, offset: usize, size: usize }
+
 pub struct ObjectFile {
     format: ObjectFormat,
     text: Vec<u8>,
     symbols: Vec<Symbol>,
 }
-pub struct Symbol { name: usize, offset: usize, size: usize }
+
+pub fn push_u16_le(value: u16, out: &mut Vec<u8>) {
+    out.push(value as u8);
+    out.push((value >> 8) as u8);
+}
+
+pub fn push_u32_le(value: u32, out: &mut Vec<u8>) {
+    out.push(value as u8);
+    out.push((value >> 8) as u8);
+    out.push((value >> 16) as u8);
+    out.push((value >> 24) as u8);
+}
+
+pub fn push_u64_le(value: u64, out: &mut Vec<u8>) {
+    push_u32_le(value as u32, out);
+    push_u32_le((value >> 32) as u32, out);
+}
+
+// ELF64 executable header for x86-64: 64 bytes, one program header.
+// entry is the virtual address of the first instruction.
+pub fn write_elf64_header(entry: u64, program_offset: u64, program_count: u16, out: &mut Vec<u8>) {
+    out.push(0x7F);
+    out.push(69); // E
+    out.push(76); // L
+    out.push(70); // F
+    out.push(2);  // ELFCLASS64
+    out.push(1);  // little endian
+    out.push(1);  // version
+    out.push(0);  // System V ABI
+    var pad: usize = 0;
+    while pad < 8 {
+        out.push(0);
+        pad = pad + 1;
+    }
+    push_u16_le(2, out);      // ET_EXEC
+    push_u16_le(0x3E, out);   // EM_X86_64
+    push_u32_le(1, out);      // version
+    push_u64_le(entry, out);
+    push_u64_le(program_offset, out);
+    push_u64_le(0, out);      // section header offset
+    push_u32_le(0, out);      // flags
+    push_u16_le(64, out);     // ELF header size
+    push_u16_le(56, out);     // program header entry size
+    push_u16_le(program_count, out);
+    push_u16_le(64, out);     // section header entry size
+    push_u16_le(0, out);      // section header count
+    push_u16_le(0, out);      // section name string table index
+}
+
+// One PT_LOAD program header mapping the whole file read+execute.
+pub fn write_elf64_load_header(file_size: u64, load_address: u64, out: &mut Vec<u8>) {
+    push_u32_le(1, out);           // PT_LOAD
+    push_u32_le(5, out);           // PF_R | PF_X
+    push_u64_le(0, out);           // file offset
+    push_u64_le(load_address, out);
+    push_u64_le(load_address, out);
+    push_u64_le(file_size, out);
+    push_u64_le(file_size, out);
+    push_u64_le(0x1000, out);      // page alignment
+}
+
+// Validated ELF64 executable header writer. The output buffer must be
+// empty, at least one program header must follow, and the program table
+// must not overlap the 64-byte header. Returns bytes written.
+pub fn write_elf64_header_checked(entry: u64, program_offset: u64, program_count: u16, out: &mut Vec<u8>) Result<usize, EmitError> {
+    if out.len != 0 {
+        return Err(EmitError::OutputNotEmpty);
+    }
+    if program_count == 0 {
+        return Err(EmitError::MissingProgramHeader);
+    }
+    if program_offset < 64 {
+        return Err(EmitError::ProgramTableOverlapsHeader);
+    }
+    write_elf64_header(entry, program_offset, program_count, out);
+    return Ok(out.len);
+}
