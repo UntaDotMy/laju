@@ -7,7 +7,7 @@
 - Parser structure validation for function headers and blocks: implemented in Laju; full syntax-tree construction into arenas is next.
 - Checker layer rejecting duplicate functions, unresolved indices, and missing `main`: implemented in Laju; name resolution, full type checking, ownership, and borrowing follow.
 - Define core types, slices, strings, arrays, structs, enums, results, and explicit allocation.
-- Add golden tests for valid programs, invalid programs, and diagnostics, executed as soon as a stage can build them.
+- Golden tests for valid programs, invalid programs, and diagnostics: diagnostic contract cases with stable codes are in `tests/diagnostics/` (see `tests/README.md`); they are written, not yet executed, and run as soon as a pinned stage can build them. Name resolution and full type checking must satisfy this contract, including exact diagnostic codes with no cascading errors.
 
 ## 2. Native vertical slice
 

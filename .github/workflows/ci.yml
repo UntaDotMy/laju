@@ -44,7 +44,12 @@ jobs:
               -name '*.cc' -o -name '*.cpp' -o -name '*.cxx' -o -name '*.hpp' -o \
               -name '*.py' -o -name '*.js' -o -name '*.ts' -o -name '*.java' -o \
               -name '*.zig' -o -name '*.ll' -o -name '*.bc' -o -name '*.asm' -o \
-              -name '*.s' -o -name 'go.mod' -o -name 'Cargo.toml' -o \
+              -name '*.s' -o -name '*.sh' -o -name '*.rb' -o -name '*.php' -o \
+              -name '*.kt' -o -name '*.swift' -o -name '*.scala' -o \
+              -name '*.hs' -o -name '*.ml' -o -name '*.lua' -o -name '*.pl' -o \
+              -name '*.ps1' -o -name '*.bat' -o -name '*.cmd' -o \
+              -name '*.cs' -o -name '*.fs' -o -name '*.ex' -o -name '*.erl' -o \
+              -name 'go.mod' -o -name 'Cargo.toml' -o \
               -name 'package.json' -o -name 'CMakeLists.txt' \
             \) -print
           )"
@@ -90,6 +95,24 @@ jobs:
           done
           test -s src/std/core.laju
           test -s src/std/io.laju
+
+          # The diagnostic contract is part of the frontend specification:
+          # every case file and every stable code must stay present, so a
+          # case cannot be deleted or a code silently dropped. The cases
+          # are audited here, not executed; execution waits for a pinned
+          # compiler stage and is never claimed from this audit.
+          for case_file in undefined-name duplicate-name assign-to-let \
+              type-mismatch return-mismatch wrong-arity \
+              condition-not-bool invalid-operands unterminated-string \
+              missing-semicolon precedence shadowing; do
+            test -s "tests/diagnostics/$case_file.laju"
+            grep -q "diagnostics/$case_file.laju" tests/README.md
+          done
+          for code in LAJU-E002 LAJU-E101 LAJU-E201 LAJU-E202 LAJU-E203 \
+              LAJU-E204 LAJU-E205 LAJU-E207 LAJU-E208; do
+            grep -q "$code" tests/README.md
+          done
+          grep -q 'written, not yet executed' tests/README.md
 
   platform-audit:
     needs: audit-linux
