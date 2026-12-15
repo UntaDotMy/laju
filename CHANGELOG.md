@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Stage 0 freeze v1.1 (`docs/freeze-stage0.md`): bootstrap syntax subset, System V AMD64 ABI, LIR v1, seed manifest requirements, and the exit42 acceptance gate. Contract frozen; no seed artifact exists yet.
+
 - Initial Laju language specification and examples.
 - Initial compiler modules for tokens, lexing, syntax trees, checking, typed intermediate representation, native code generation, and object files.
 - Initial core-library definitions.
