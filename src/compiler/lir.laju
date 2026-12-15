@@ -1,0 +1,16 @@
+// LIR is Laju's own typed low-level intermediate representation.
+pub enum LirOp {
+    ConstI32(i32),
+    Add,
+    Sub,
+    Mul,
+    Call(usize),
+    Return,
+    Jump(usize),
+    Branch(usize, usize),
+}
+
+pub struct LirFunction {
+    name: usize,
+    ops: Vec<LirOp>,
+}

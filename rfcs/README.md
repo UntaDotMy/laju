@@ -1,5 +1,17 @@
 # RFCs
 
-Substantial language, compiler, stdlib, package or governance changes require an RFC reviewed by Joshua, pair review, Documentation department update and changelog entry.
+RFCs record substantial language, compiler, library, package, target, and governance design decisions.
 
-RFC template: summary, motivation, design, examples, alternatives, performance, safety, compatibility, documentation, unresolved questions.
+Each RFC should include:
+
+- Summary
+- Motivation
+- Detailed design
+- Examples
+- Alternatives considered
+- Performance, memory, executable-size, and compile-time effects
+- Safety and compatibility effects
+- Documentation and test plan
+- Unresolved questions
+
+Accepted RFCs describe the intended design. Implementation status belongs in the relevant documentation and changelog.

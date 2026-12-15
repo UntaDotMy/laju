@@ -1,0 +1,6 @@
+// Standard-library I/O contracts. Allocation and platform errors are explicit.
+pub enum IoError { NotFound, PermissionDenied, Interrupted, Other }
+
+pub struct File {
+    handle: usize,
+}

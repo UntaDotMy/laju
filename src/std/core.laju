@@ -1,0 +1,13 @@
+// Laju core: no allocation unless an allocator is explicit.
+pub enum Option<T> { None, Some(T) }
+pub enum Result<T, E> { Ok(T), Err(E) }
+
+pub struct Slice<T> {
+    ptr: *T,
+    len: usize,
+}
+
+pub fn min_i32(a: i32, b: i32) i32 {
+    if a < b { return a; }
+    return b;
+}

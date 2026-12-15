@@ -1,0 +1,10 @@
+// Laju-owned x86-64 native code generation.
+pub fn emit_return_i32(value: i32, out: &mut Vec<u8>) {
+    // mov eax, imm32 ; ret
+    out.push(0xB8);
+    out.push(value as u8);
+    out.push((value >> 8) as u8);
+    out.push((value >> 16) as u8);
+    out.push((value >> 24) as u8);
+    out.push(0xC3);
+}

@@ -1,9 +1,24 @@
 # RFC 0001: Language goals and non-goals
 
-Status: accepted for scaffold by Joshua, 16 December 2026.
+Status: Accepted
 
-Goals: cross-platform native performance, fast/light compilation, less code, easy understanding, explicit CPU/GPU/RAM control, no hidden wrappers or allocation.
+## Goals
 
-Non-goals for v1: beating every language on every workload, GPU, registry, arbitrary build scripts, broad macros, dynamic dispatch, simultaneous multiple native backends.
+- Cross-platform native performance
+- Fast clean and incremental compilation
+- Small executables and low memory use
+- Less code for common systems tasks without hiding allocation or control flow
+- Syntax and semantics that remain easy to understand
+- Explicit CPU, memory-layout, platform, and unsafe boundaries
+- A practical core and standard library
+- Self-hosted compiler, runtime, libraries, tests, examples, and benchmarks
+- Performance claims proven by reproducible benchmarks
 
-Performance claims require the benchmark policy in `docs/benchmarks.md`.
+## Non-goals for the initial release
+
+- GPU programming
+- A public package registry
+- Arbitrary build scripts
+- A broad macro system
+- Dynamic dispatch as the default abstraction
+- Claims of superiority on workloads that have not passed the benchmark gates

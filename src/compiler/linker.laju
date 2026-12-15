@@ -1,0 +1,10 @@
+// Laju-owned linker contract for ELF, COFF/PE, and Mach-O targets.
+pub struct LinkRequest {
+    format: ObjectFormat,
+    entry_symbol: usize,
+    position_independent: bool,
+}
+
+pub fn link(request: &LinkRequest, objects: &[ObjectFile]) Result<usize, LinkError> {
+    return Ok(objects.len);
+}

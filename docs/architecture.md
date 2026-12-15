@@ -1,57 +1,69 @@
 # Architecture
 
-Project lead: Joshua. Status: prototype scaffold.
+Laju owns its complete compiler pipeline:
 
 ```text
-source
+Laju source
   -> lexer
-  -> parser / AST
-  -> name resolution + typed HIR
-  -> MIR CFG
-  -> ownership/borrow, initialization and bounds checks
-  -> monomorphization
-  -> LLVM IR
-  -> object file
-  -> platform linker
+  -> parser and syntax tree
+  -> name resolution and type checking
+  -> ownership, initialization, and bounds analysis
+  -> typed intermediate representation
+  -> optimization
+  -> native code generation
+  -> object writing
+  -> linking
+  -> executable or library
 ```
 
-## Principles
+No other programming language is used for the compiler, runtime, libraries, tests, examples, or benchmarks in this repository. Documentation is Markdown and continuous-integration configuration is YAML because those are the formats required by the hosting platform.
 
-- Laju owns grammar and semantics; no transpilation to C or Rust.
-- MIR is the stable boundary between language semantics and backends. LLVM IR is not Laju's language IR.
-- No GC, no hidden allocation, no hidden control flow.
-- Explicit allocator, alignment, unsafe and FFI boundaries.
-- Small core, optional stdlib. `core` must not require allocation.
-- Deterministic builds, content-hash incremental cache, lockfile.
-- Documentation, changelog, tests and benchmark evidence are Definition of Done.
+## Frontend
 
-## Current prototype
+The lexer produces tokens with source spans. The parser builds a syntax tree with recoverable diagnostics. Name resolution and type checking produce a typed representation in which every expression, call, field, and generic instantiation has a resolved type.
 
-Implemented in Go for bootstrap speed and cross-platform CI:
+The checker enforces:
 
-- `internal/lexer`: tokens with line/column.
-- `internal/parser`: recursive-descent parser.
-- `internal/ast`: functions, statements and expressions.
-- `internal/checker`: scalar static types, immutable `let`, mutable `var`, calls and control flow.
-- `internal/interp`: correctness oracle only.
-- `internal/codegen`: scalar LLVM IR subset.
+- Immutable `let` and mutable `var` bindings
+- Move ownership and reference exclusivity
+- Definite initialization
+- Slice bounds rules
+- Explicit unsafe and foreign-function boundaries
+- Target-specific application binary interface rules
 
-Not implemented yet: HIR/MIR modules, ownership/borrow checker, slices, structs/enums, generics, modules/packages, object emission, linker driver, stdlib, formatter, LSP, GPU.
+## Intermediate representation
 
-## CPU backend
+LIR is Laju's typed low-level intermediate representation. It represents control flow, calls, memory operations, arithmetic, branches, and returns without depending on an external compiler backend.
 
-LLVM first for debug and release with different optimization levels. First prove one host target, then Linux x86-64, Windows x86-64, macOS arm64 and Linux arm64 in CI. Cross-platform is claimed only for targets with green CI, ABI tests and artifacts.
+Optimization passes operate on LIR and must preserve observable behaviour. Planned passes include constant folding, dead-code elimination, inlining under a measured budget, bounds-check elimination with proof, scalar replacement, and target-specific instruction selection.
 
-Cranelift is a later fast-debug candidate if measurements show LLVM `-O0` plus incremental caching is inadequate.
+## Native code generation
 
-## GPU backend
+Native code generators are written in Laju. The first vertical slice targets x86-64 Linux. AArch64, Windows x86-64, and macOS AArch64 follow with target-specific instruction selection, register allocation, calling conventions, relocations, debug information, and tests.
 
-Later phase: kernel subset -> typed GPU HIR/MIR -> SPIR-V -> Vulkan compute dispatch. Upload, synchronization and memory residency are explicit. CUDA/PTX and Metal require separate hardware evidence.
+Each backend is responsible for:
+
+- Instruction selection and encoding
+- Register allocation and spilling
+- Stack layout and calling conventions
+- Relocations and symbol references
+- Position-independent code where required
+- Debug and unwind metadata where the platform requires it
+
+## Object files and linking
+
+Object writers and the linker are written in Laju. Planned formats are ELF for Linux, COFF/PE for Windows, and Mach-O for macOS. The linker resolves sections, symbols, relocations, static libraries, dynamic-library imports, entry points, and executable metadata.
+
+Cross-platform support is claimed per target only after the compiler, runtime, libraries, tests, and benchmark suite pass on that target.
 
 ## Incremental compilation
 
-Cache key must include compiler version, target, flags, stdlib, dependency hashes and generic instantiations. Start with parse/type cache per module, then codegen cache per function. Interface changes invalidate transitive users.
+Cache keys include compiler version, target, flags, source hashes, library hashes, dependency interfaces, and generic instantiations. Compilation is cached per module first and per function where dependency tracking is precise enough to remain correct.
 
-## Package/build
+## Packages
 
-Planned `laju.toml`, `laju.lock`, and CLI `check`, `build`, `run`, `test`, `fmt`. Start with path dependencies and deterministic lockfile. No registry or arbitrary build scripts before module/ABI stability.
+The planned package files are `laju.toml` and `laju.lock`. Initial package support is limited to path dependencies and deterministic lockfiles. A public registry and arbitrary build scripts are deferred until module, application binary interface, and reproducibility rules are stable.
+
+## Current implementation
+
+The repository contains initial Laju modules for tokens, lexing, parsing contracts, syntax trees, diagnostics, checking contracts, LIR, x86-64 and AArch64 instruction emission, object-file types, linking contracts, and core and standard-library definitions. These modules define the bootstrap subset and are not yet a distributable compiler.

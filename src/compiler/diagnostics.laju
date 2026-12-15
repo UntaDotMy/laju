@@ -1,0 +1,8 @@
+pub enum Severity { Error, Warning, Note }
+
+pub struct Diagnostic {
+    severity: Severity,
+    start: usize,
+    len: usize,
+    message: usize,
+}

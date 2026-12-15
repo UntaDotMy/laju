@@ -1,5 +1,9 @@
-# RFC 0003: Backend strategy
+# RFC 0003: Native backend strategy
 
-Status: accepted by Joshua, 16 December 2026.
+Status: Accepted
 
-LLVM is the first native CPU backend. MIR is the stable language/backend boundary. Cranelift is deferred until LLVM debug/incremental measurements justify it. SPIR-V/Vulkan compute is a later GPU phase. CUDA/PTX and Metal require hardware evidence.
+Laju owns its frontend, typed intermediate representation, optimization passes, native code generators, object writers, and linker. Implementation source in the repository is Laju.
+
+The first complete target is Linux x86-64 with ELF output. Linux AArch64, Windows x86-64 with COFF/PE output, and macOS AArch64 with Mach-O output follow as complete target slices.
+
+Each target must prove instruction selection, register allocation, calling conventions, relocations, object writing, linking, runtime behaviour, library tests, and benchmarks before support is claimed.

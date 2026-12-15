@@ -1,0 +1,14 @@
+// Laju-owned AArch64 native code generation.
+pub fn emit_return_i32(value: i32, out: &mut Vec<u8>) {
+    // mov w0, #imm16 ; ret  (small immediate subset; full encoder follows RFC 0004)
+    let word: u32 = 0x52800000 | ((value as u32 & 0xFFFF) << 5);
+    out.push(word as u8);
+    out.push((word >> 8) as u8);
+    out.push((word >> 16) as u8);
+    out.push((word >> 24) as u8);
+    // ret
+    out.push(0xC0);
+    out.push(0x03);
+    out.push(0x5F);
+    out.push(0xD6);
+}

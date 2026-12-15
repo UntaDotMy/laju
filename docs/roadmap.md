@@ -1,41 +1,51 @@
 # Roadmap
 
-Project lead: Joshua. Every phase requires tests, documentation, changelog and benchmark evidence where performance is claimed.
+## 1. Bootstrap subset
 
-## Phase 0: scaffold, current
+- Freeze the minimum language subset needed to write the compiler.
+- Complete lexer, parser, diagnostics, name resolution, and type checking.
+- Define core types, slices, strings, arrays, structs, enums, results, and explicit allocation.
+- Add golden tests for valid programs, invalid programs, and diagnostics.
 
-- Public repo, research, architecture, RFCs, changelog.
-- Lexer, parser, AST, scalar type checker, interpreter oracle, LLVM IR subset.
-- Cross-platform CI for prototype compiler.
+## 2. Native vertical slice
 
-## Phase 1: CPU host compiler
+- Lower the bootstrap subset to LIR.
+- Generate x86-64 machine code directly.
+- Write ELF objects and executables.
+- Implement the minimum runtime and platform interface for Linux x86-64.
+- Compile and run examples, tests, and benchmark programs.
 
-- Diagnostics with spans and recovery.
-- Typed HIR and MIR CFG.
-- Scalar/control-flow subset to LLVM object and platform linker.
-- `check`, `build`, `run`, `test`, `fmt` CLI shape.
-- Golden tests and fuzzing for lexer/parser.
+## 3. Self-hosting
 
-## Phase 2: memory and data model
+- Build stage 1 from Laju source with a pinned seed.
+- Build stage 2 with stage 1 and stage 3 with stage 2.
+- Require byte-identical stage 2 and stage 3 outputs in the reproducible-build environment.
+- Publish seed provenance, hashes, and verification instructions.
 
-- Slices, structs, enums, `match`, `Option`, `Result`.
-- Ownership/borrow checker, initialization and bounds analysis.
-- FFI, unsafe boundaries, allocator API, minimal `core`/`std`.
+## 4. Language and libraries
 
-## Phase 3: benchmark gate
+- Complete ownership and borrowing checks.
+- Add generics, pattern matching, traits or an equivalent abstraction mechanism, and foreign-function interfaces.
+- Build allocation-free `core` and practical `std` libraries.
+- Add formatter, test runner, package files, deterministic lockfiles, and incremental compilation.
 
-- Harness against Rust, Clang C/C++ and Zig.
-- Cold build, incremental build, runtime, binary size and peak RSS.
-- Freeze MIR semantics before any second backend.
+## 5. Targets
 
-## Phase 4: platforms and incremental builds
+- Linux x86-64
+- Linux AArch64
+- Windows x86-64
+- macOS AArch64
 
-- Linux x86-64, Windows x86-64, macOS arm64, Linux arm64 CI/artifacts.
-- Content-hash cache per module/function.
-- Cranelift only if measured LLVM debug/incremental pain justifies it.
+Each target requires native code generation, object writing, linking, runtime support, library tests, and benchmark results before support is claimed.
 
-## Phase 5: GPU
+## 6. Benchmark qualification
 
-- Kernel subset, address spaces and synchronization model.
-- SPIR-V/Vulkan compute path with explicit upload/dispatch.
-- Hardware benchmark matrix before any GPU performance claim.
+- Publish reproducible suites against Blood tools, Rust, C, C++, Zig, and incumbent application tools.
+- Qualify compile time, runtime, peak memory, executable size, library correctness, and cross-platform behaviour under [benchmarks.md](benchmarks.md).
+- Limit every public claim to the workloads and targets that pass.
+
+## 7. GPU
+
+- Define the kernel subset, address spaces, synchronization, and host/device data movement.
+- Implement native GPU code generation and runtime dispatch.
+- Publish hardware benchmarks before making GPU performance claims.

@@ -1,0 +1,5 @@
+// Laju compiler entry point. Implementation language: Laju only.
+pub fn main() i32 {
+    // Pipeline: lex -> parse -> check -> LIR -> native codegen -> object -> link.
+    return 0;
+}

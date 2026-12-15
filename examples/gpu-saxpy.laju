@@ -1,5 +1,4 @@
-Future GPU/kernel sketch only. Not accepted by the scalar prototype yet.
-
+// Future GPU kernel sketch. Not in the bootstrap subset.
 pub fn saxpy(a: f32, x: &[f32], y: &mut [f32]) {
     for i in 0..x.len {
         y[i] = a * x[i] + y[i];

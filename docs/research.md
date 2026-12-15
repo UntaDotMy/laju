@@ -1,42 +1,51 @@
 # Research
 
-Research date: 16 December 2026. Project lead: Joshua.
+This document records public evidence used to set Laju's design and benchmark targets. Project-reported numbers are labelled as claims until they are reproduced with pinned versions, inputs, flags, and raw results.
 
-## Question
+## Main findings
 
-Can a new language be cross-platform, native-fast, compile blazingly fast, stay light, use less code, remain easy to understand, and directly use CPU, GPU and RAM without wrappers?
+1. **There is no single fastest language for every workload.** Runtime speed depends on semantics, optimizer quality, libraries, allocator, target processor, memory layout, parallelism, and program design.
+2. **Compile time and runtime optimization conflict.** A compiler optimized only for maximum runtime speed can be slow and memory-heavy; a compiler optimized only for build speed can leave runtime performance unused. Laju therefore measures clean builds, incremental builds, runtime, memory, and executable size as separate gates.
+3. **Native code generation is a large engineering surface.** Instruction selection, register allocation, calling conventions, relocations, object formats, linkers, debug data, and unwind metadata must be correct per target. Owning this stack gives control over compile time and output size, but each target requires direct tests.
+4. **Libraries decide many real workloads.** Search, JSON, compression, filesystem traversal, Unicode, networking, and text processing depend as much on library algorithms and data structures as on language syntax.
+5. **GPU execution is not ordinary CPU code.** Address spaces, synchronization, memory residency, dispatch, and driver interfaces require a separate kernel model and hardware evidence.
 
-## Findings
+## Blood
 
-1. **No language can honestly promise to beat Rust/C/C++ everywhere before benchmarks.** Runtime speed depends on semantics, optimizer, libraries, target CPU, memory layout and workload. Laju therefore treats winning as a measured gate, not a slogan.
-2. **Fast compilation and maximum optimization conflict.** Cranelift is designed for fast code generation and is reported by its project to generate code roughly an order of magnitude faster than an equivalent LLVM system, while generated code may be slower than aggressively optimized LLVM code: http://cranelift.dev
-3. **LLVM gives the strongest first native path.** It provides mature instruction selection, vectorization and target support, but the toolchain is large and compile time must be measured. Lazy/on-demand compilation is a known technique to reduce startup and redundant work: https://releases.llvm.org/20.1.0/docs/tutorial/BuildingAJIT3.html
-4. **Zig is the compile-time and cross-compilation benchmark to study.** Its model emphasizes explicit allocation, compile-time execution, one toolchain and cross-compilation. Laju must measure against Zig ReleaseFast, not only Rust/C/C++.
-5. **GPU is not just another CPU target.** SPIR-V is Khronos' binary intermediate language for graphics shaders and compute kernels used by Vulkan and OpenCL. A SPIR-V program still needs a host application/driver to manage resources and dispatch work: https://mlir.llvm.org/docs/Dialects/SPIR-V/
-6. **Direct hardware access still has boundaries.** ABI, OS, drivers, memory layout, synchronization and vendor instruction sets remain real. Laju can expose explicit unsafe/FFI and layout controls; it cannot truthfully promise wrapper-free access to every GPU/CPU/RAM feature on every platform.
+Two unrelated public projects use the name Blood, so benchmark reports must identify the exact project and version.
 
-## Joshua decision
+### anomalyco/blood
 
-- GO: Laju frontend, typed HIR, MIR, LLVM host backend, golden tests and benchmark harness.
-- HOLD: claims of beating Rust/C/C++, simultaneous Cranelift+LLVM maintenance, and GPU in v1.
-- Cranelift later only if LLVM debug/incremental measurements prove a real problem.
-- SPIR-V/Vulkan compute later as a separate GPU phase; CUDA/PTX and Metal only with hardware tests and demand.
+The public repository describes Blood as a safe systems language with ownership, typed effects and capabilities, a self-hosting compiler, and native command-line tools: <https://github.com/anomalyco/blood>. Its tools include `bgrep`, `bfd`, `bdu`, `bjq`, and `bawk`.
 
-## Alternatives considered
+The project reports large speed and memory advantages for several tools. For example, the `bgrep` page reports warm median results on an M5 Max system against ripgrep 16.0.0, including 21.50 ms versus 24.81 ms for a literal search, 19.63 ms versus 35.19 ms for file listing, and 5.51 ms versus 17.97 ms for compressed search: <https://blood-lang.org/bgrep>. The same page reports smaller stripped binaries and lower memory in several workloads, while also reporting losses in some public-suite cases and higher memory for sorted output.
 
-| Option | Strength | Risk | Decision |
-|---|---|---|---|
-| Transpile to C/Rust | Fastest demo | Wrapper semantics, compile behaviour inherited | Reject |
-| Cranelift first | Fast codegen, simpler backend | Runtime optimization gap, second backend later | Defer |
-| LLVM first | Native optimization and targets | Toolchain size/compile time | Accept for v1 |
-| Custom backend first | Full control | Years of target/ABI work before language proof | Reject for v1 |
-| Interpreter only | Easy prototype | Not native performance | Oracle only |
+These are useful targets, not independent proof. At the time of review, the public repository did not provide the complete compiler and standard-library source needed to reproduce compile-time and library claims from source. Laju benchmark reports must therefore pin Blood tool versions and hashes, verify output equivalence, and separate tool performance from compiler and library performance.
 
-## Open research
+### jkindrix/blood
 
-- Ownership/borrow inference without Rust-level complexity.
-- Compile-time execution limits that cannot hang builds.
-- Incremental cache invalidation for generics and module interfaces.
-- Bounds-check elimination proof and unsafe boundaries.
-- GPU address spaces, synchronization and host/device data movement.
-- Self-hosting threshold: when Laju can compile Laju without slowing development.
+A separate research compiler also named Blood explores algebraic effects, generational memory safety, multiple dispatch, and content-addressed builds: <https://github.com/jkindrix/blood>. It is not the source of the `bgrep`, `bfd`, `bjq`, or `bawk` tool claims and must not be used as evidence for them.
+
+## Established native languages
+
+The Computer Language Benchmarks Game shows that C, C++, and Rust runtime results are often close, while build time and memory vary substantially by workload: <https://benchmarksgame-team.pages.debian.net/benchmarksgame/fastest/rust-gpp.html>. In that dataset, some programs favour C++, some favour Rust, and several are effectively tied. This supports workload-specific gates rather than a universal speed claim.
+
+Laju's benchmark opponents therefore include:
+
+- Blood tools where a pinned public binary or reproducible build is available
+- Rust for runtime, memory, executable size, compile time, and library comparisons
+- C and C++ for mature native optimization and small executables
+- Zig for compile time, cross-compilation, explicit allocation, and toolchain size
+- Incumbent tools such as ripgrep, fd, jq/jaq, and awk implementations for application workloads
+
+## Bootstrap research
+
+Full-source bootstrap research shows that a tiny auditable seed can build a chain of assemblers and compilers, but some seed executable and operating-system loader remain necessary. Laju's stage model and provenance rules are documented in [bootstrap.md](bootstrap.md).
+
+## Design consequences
+
+- Laju owns its frontend, intermediate representation, native code generators, object writers, and linker.
+- The first target is a complete vertical slice rather than broad but untested platform claims.
+- The core library is allocation-free; allocation and platform effects are explicit.
+- Benchmark gates cover compile time, runtime, peak memory, executable size, libraries, and cross-platform correctness together.
+- Comparative claims are limited to the exact workloads and targets that pass those gates.

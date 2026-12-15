@@ -1,0 +1,11 @@
+// Recursive-descent parser contract: tokens with spans in, syntax tree and
+// recoverable diagnostics out. The parser performs no allocation except
+// through buffers owned by the caller.
+pub struct Parser {
+    position: usize,
+    error_count: usize,
+}
+
+pub fn parser_at_end(parser: &Parser, token_count: usize) bool {
+    return parser.position >= token_count;
+}

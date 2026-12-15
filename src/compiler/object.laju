@@ -1,0 +1,9 @@
+// Laju-owned object writers: ELF, COFF/PE and Mach-O.
+// The linker resolves sections, symbols, and relocations.
+pub enum ObjectFormat { Elf, Coff, MachO }
+pub struct ObjectFile {
+    format: ObjectFormat,
+    text: Vec<u8>,
+    symbols: Vec<Symbol>,
+}
+pub struct Symbol { name: usize, offset: usize, size: usize }

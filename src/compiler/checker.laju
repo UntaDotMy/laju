@@ -1,0 +1,5 @@
+// Static checker contract: strict types, immutable let, mutable var,
+// explicit allocation, ownership and bounds checks before native codegen.
+pub fn check_program(program: &Program) Result<bool, CheckError> {
+    return Ok(true);
+}

@@ -1,0 +1,20 @@
+pub enum Expr {
+    Int(i64),
+    Bool(bool),
+    Name(usize),
+    Binary(usize, BinaryOp, usize),
+    Call(usize, Vec<usize>),
+}
+
+pub enum BinaryOp { Add, Sub, Mul, Div, Eq, Lt }
+
+pub struct Function {
+    name: usize,
+    params: Vec<Param>,
+    return_type: TypeId,
+    body: Vec<Stmt>,
+}
+
+pub struct Param { name: usize, ty: TypeId }
+pub struct TypeId { id: u32 }
+pub enum Stmt { Let(usize, usize), Var(usize, usize), Return(usize), If(usize, Vec<Stmt>, Vec<Stmt>), While(usize, Vec<Stmt>) }

@@ -1,0 +1,16 @@
+pub enum TokenKind {
+    Ident,
+    Int,
+    String,
+    Symbol,
+    Keyword,
+    End,
+}
+
+pub struct Token {
+    kind: TokenKind,
+    start: usize,
+    len: usize,
+    line: usize,
+    col: usize,
+}
