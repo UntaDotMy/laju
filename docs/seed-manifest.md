@@ -27,7 +27,7 @@ empty machine.
 
 ## Manifest schema
 
-The manifest identifier is `laju.seed-manifest/v1`. A candidate manifest
+The manifest identifier is `laju.seed-manifest/v1`, with a machine-readable schema at `bootstrap/seed-manifest.schema.json`. A candidate manifest
 with a required field missing or null is rejected before execution.
 
 | Group | Required content |
@@ -63,7 +63,7 @@ The gate is fail-closed:
   `de7c40a2373b1f7e6c4a42113cea1a4c3d2f19aabd9ce559cb535c70e0453179`,
   an empty byte-for-byte diff, empty standard output and error, and sandbox
   exit status 42.
-- Run the canary program `fn main() i32 { return 41; }` through the same
+- Run the canary program in `tests/canary/return41.laju` through the same
   protocol and require exit status 41. The canary prevents a compiler that
   always emits the exit42 fixture from passing.
 - Error programs produce no new executable and do not overwrite an existing

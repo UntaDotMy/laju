@@ -165,6 +165,10 @@ jobs:
           grep -q '52035' benchmarks/sort.laju
           grep -q 'laju.seed-manifest/v1' docs/seed-manifest.md
           grep -q 'return 41' docs/seed-manifest.md
+          test -s bootstrap/seed-manifest.schema.json
+          grep -q 'laju.seed-manifest/v1' bootstrap/seed-manifest.schema.json
+          test -s tests/canary/return41.laju
+          grep -q 'return 41' tests/canary/return41.laju
           grep -q 'DiagnosticCode::MissingSemicolon' src/compiler/diagnostics.laju
           grep -q 'parse_expression' src/compiler/parser.laju
           grep -q 'check_program' src/compiler/checker.laju
