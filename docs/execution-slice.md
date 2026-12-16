@@ -70,3 +70,28 @@ compiler stage runs them in continuous integration. The seed and exit42
 contract is specified in [seed-manifest.md](seed-manifest.md). Library and
 benchmark claims remain governed by [library.md](library.md) and
 [benchmarks.md](benchmarks.md).
+
+
+## Diagnostic catalogue
+
+Assigned codes are LAJU-E001, E002, E101-E107, E201-E205, and E207-E211.
+LAJU-E206 is reserved and unassigned; no diagnostic may use it until a
+versioned contract amendment assigns it. E102 expected identifier, E103
+expected type, E104 expected expression, E105 unterminated block, E106
+unsupported construct, E107 integer out of range, E209 missing main, E210
+invalid main signature, and E211 duplicate name. Spans are anchor spans for
+the offending token or construct in this slice; full-node span widening is a
+tracked follow-up. Parser recovery must always advance or stop, require list
+separators, and report qualified paths as unsupported in this slice.
+
+## Review fixes in this revision
+
+Nested call arguments are staged before the outer call argument window is
+recorded. Terminators are never overwritten. Exhaustive branches that both
+return leave an unreachable merge block rather than a false missing return.
+Logical `&&` and `||` lower with branches so the right operand is not
+evaluated eagerly. Checked types preserve distinct integer widths,
+references, slices, arrays, generics, and pointers instead of collapsing
+them. Duplicate parameters and `break` or `continue` outside a loop are
+rejected. These source fixes remain unexecuted until a pinned seed or stage
+exists.

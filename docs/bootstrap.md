@@ -45,3 +45,13 @@ Generics, macros, asynchronous code, dynamic dispatch, and the full borrow check
 - Normal development builds use the previous Laju release once self-hosting is proven.
 - A change to seed provenance requires documentation and changelog updates.
 - Self-hosted means the repository implementation is Laju and the stage gate passes; it does not mean the first executable appeared without a seed.
+
+
+## Stage model reconciliation
+
+The authoritative chain is audited temporary Seed A, then Stage0 built by
+Seed A, then Stage1 built by Stage0, then Stage2 built by Stage1. Stage1 and
+Stage2 must be byte-identical, with repeated clean chains and CI without
+Seed A before retirement. Older wording that called the seed itself Stage0
+or required Stage2 and Stage3 identity is superseded by this reconciliation
+and by `docs/seed-manifest.md`.

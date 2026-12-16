@@ -81,6 +81,7 @@ pub struct LirBlock {
     instruction_count: usize,
     terminator: LirTerminator,
     has_terminator: bool,
+    reachable: bool,
     span: Span,
 }
 
@@ -129,6 +130,9 @@ fn mark_defined(
     defined: &mut Vec<bool>,
     value: usize,
 ) bool {
+    if value > 1048576 {
+        return false;
+    }
     while defined.len <= value {
         defined.push(false);
     }

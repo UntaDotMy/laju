@@ -15,12 +15,25 @@ pub enum CheckedType {
     Unknown,
     Unit,
     Bool,
+    I8,
+    I16,
     I32,
     I64,
-    Usize,
     U8,
+    U16,
+    U32,
+    U64,
+    Usize,
     ByteSlice,
+    MutByteSlice,
     Named(Span),
+    Generic(Span, usize, usize),
+    Reference(usize),
+    MutReference(usize),
+    Pointer(usize),
+    Slice(usize),
+    MutSlice(usize),
+    Array(usize, usize),
 }
 
 pub struct LocalBinding {
@@ -67,145 +80,160 @@ fn report(
     diagnostics.push(error_diagnostic(code, span));
 }
 
-fn types_equal(source: &[u8], left: CheckedType, right: CheckedType) bool {
-    match left {
-        CheckedType::Unknown => { return true; }
-        CheckedType::Unit => {
-            match right {
-                CheckedType::Unit => { return true; }
-                CheckedType::Unknown => { return true; }
-                CheckedType::Bool => { return false; }
-                CheckedType::I32 => { return false; }
-                CheckedType::I64 => { return false; }
-                CheckedType::Usize => { return false; }
-                CheckedType::U8 => { return false; }
-                CheckedType::ByteSlice => { return false; }
-                CheckedType::Named(span) => { return false; }
-            }
+fn checked_type_code(ty: CheckedType) usize {
+    match ty {
+        CheckedType::Unknown => { return 0; }
+        CheckedType::Unit => { return 1; }
+        CheckedType::Bool => { return 2; }
+        CheckedType::I8 => { return 3; }
+        CheckedType::I16 => { return 4; }
+        CheckedType::I32 => { return 5; }
+        CheckedType::I64 => { return 6; }
+        CheckedType::U8 => { return 7; }
+        CheckedType::U16 => { return 8; }
+        CheckedType::U32 => { return 9; }
+        CheckedType::U64 => { return 10; }
+        CheckedType::Usize => { return 11; }
+        CheckedType::ByteSlice => { return 12; }
+        CheckedType::MutByteSlice => { return 13; }
+        CheckedType::Named(span) => { return 14; }
+        CheckedType::Generic(span, first, count) => { return 15; }
+        CheckedType::Reference(inner) => { return 16; }
+        CheckedType::MutReference(inner) => { return 17; }
+        CheckedType::Pointer(inner) => { return 18; }
+        CheckedType::Slice(inner) => { return 19; }
+        CheckedType::MutSlice(inner) => { return 20; }
+        CheckedType::Array(inner, length) => { return 21; }
+    }
+}
+
+fn checked_type_payload(ty: CheckedType) usize {
+    match ty {
+        CheckedType::Generic(span, first, count) => { return first; }
+        CheckedType::Reference(inner) => { return inner; }
+        CheckedType::MutReference(inner) => { return inner; }
+        CheckedType::Pointer(inner) => { return inner; }
+        CheckedType::Slice(inner) => { return inner; }
+        CheckedType::MutSlice(inner) => { return inner; }
+        CheckedType::Array(inner, length) => { return inner; }
+        CheckedType::Unknown => { return 0; }
+        CheckedType::Unit => { return 0; }
+        CheckedType::Bool => { return 0; }
+        CheckedType::I8 => { return 0; }
+        CheckedType::I16 => { return 0; }
+        CheckedType::I32 => { return 0; }
+        CheckedType::I64 => { return 0; }
+        CheckedType::U8 => { return 0; }
+        CheckedType::U16 => { return 0; }
+        CheckedType::U32 => { return 0; }
+        CheckedType::U64 => { return 0; }
+        CheckedType::Usize => { return 0; }
+        CheckedType::ByteSlice => { return 0; }
+        CheckedType::MutByteSlice => { return 0; }
+        CheckedType::Named(span) => { return 0; }
+    }
+}
+
+fn checked_type_payload2(ty: CheckedType) usize {
+    match ty {
+        CheckedType::Generic(span, first, count) => { return count; }
+        CheckedType::Array(inner, length) => { return length; }
+        CheckedType::Unknown => { return 0; }
+        CheckedType::Unit => { return 0; }
+        CheckedType::Bool => { return 0; }
+        CheckedType::I8 => { return 0; }
+        CheckedType::I16 => { return 0; }
+        CheckedType::I32 => { return 0; }
+        CheckedType::I64 => { return 0; }
+        CheckedType::U8 => { return 0; }
+        CheckedType::U16 => { return 0; }
+        CheckedType::U32 => { return 0; }
+        CheckedType::U64 => { return 0; }
+        CheckedType::Usize => { return 0; }
+        CheckedType::ByteSlice => { return 0; }
+        CheckedType::MutByteSlice => { return 0; }
+        CheckedType::Named(span) => { return 0; }
+        CheckedType::Reference(inner) => { return 0; }
+        CheckedType::MutReference(inner) => { return 0; }
+        CheckedType::Pointer(inner) => { return 0; }
+        CheckedType::Slice(inner) => { return 0; }
+        CheckedType::MutSlice(inner) => { return 0; }
+    }
+}
+
+fn checked_type_name(ty: CheckedType) Span {
+    match ty {
+        CheckedType::Named(span) => { return span; }
+        CheckedType::Generic(span, first, count) => { return span; }
+        CheckedType::Unknown => { return Span { start: 0, len: 0 }; }
+        CheckedType::Unit => { return Span { start: 0, len: 0 }; }
+        CheckedType::Bool => { return Span { start: 0, len: 0 }; }
+        CheckedType::I8 => { return Span { start: 0, len: 0 }; }
+        CheckedType::I16 => { return Span { start: 0, len: 0 }; }
+        CheckedType::I32 => { return Span { start: 0, len: 0 }; }
+        CheckedType::I64 => { return Span { start: 0, len: 0 }; }
+        CheckedType::U8 => { return Span { start: 0, len: 0 }; }
+        CheckedType::U16 => { return Span { start: 0, len: 0 }; }
+        CheckedType::U32 => { return Span { start: 0, len: 0 }; }
+        CheckedType::U64 => { return Span { start: 0, len: 0 }; }
+        CheckedType::Usize => { return Span { start: 0, len: 0 }; }
+        CheckedType::ByteSlice => { return Span { start: 0, len: 0 }; }
+        CheckedType::MutByteSlice => { return Span { start: 0, len: 0 }; }
+        CheckedType::Reference(inner) => {
+            return Span { start: 0, len: 0 };
         }
-        CheckedType::Bool => {
-            match right {
-                CheckedType::Bool => { return true; }
-                CheckedType::Unknown => { return true; }
-                CheckedType::Unit => { return false; }
-                CheckedType::I32 => { return false; }
-                CheckedType::I64 => { return false; }
-                CheckedType::Usize => { return false; }
-                CheckedType::U8 => { return false; }
-                CheckedType::ByteSlice => { return false; }
-                CheckedType::Named(span) => { return false; }
-            }
+        CheckedType::MutReference(inner) => {
+            return Span { start: 0, len: 0 };
         }
-        CheckedType::I32 => {
-            match right {
-                CheckedType::I32 => { return true; }
-                CheckedType::Unknown => { return true; }
-                CheckedType::Unit => { return false; }
-                CheckedType::Bool => { return false; }
-                CheckedType::I64 => { return false; }
-                CheckedType::Usize => { return false; }
-                CheckedType::U8 => { return false; }
-                CheckedType::ByteSlice => { return false; }
-                CheckedType::Named(span) => { return false; }
-            }
+        CheckedType::Pointer(inner) => {
+            return Span { start: 0, len: 0 };
         }
-        CheckedType::I64 => {
-            match right {
-                CheckedType::I64 => { return true; }
-                CheckedType::Unknown => { return true; }
-                CheckedType::Unit => { return false; }
-                CheckedType::Bool => { return false; }
-                CheckedType::I32 => { return false; }
-                CheckedType::Usize => { return false; }
-                CheckedType::U8 => { return false; }
-                CheckedType::ByteSlice => { return false; }
-                CheckedType::Named(span) => { return false; }
-            }
+        CheckedType::Slice(inner) => {
+            return Span { start: 0, len: 0 };
         }
-        CheckedType::Usize => {
-            match right {
-                CheckedType::Usize => { return true; }
-                CheckedType::Unknown => { return true; }
-                CheckedType::Unit => { return false; }
-                CheckedType::Bool => { return false; }
-                CheckedType::I32 => { return false; }
-                CheckedType::I64 => { return false; }
-                CheckedType::U8 => { return false; }
-                CheckedType::ByteSlice => { return false; }
-                CheckedType::Named(span) => { return false; }
-            }
+        CheckedType::MutSlice(inner) => {
+            return Span { start: 0, len: 0 };
         }
-        CheckedType::U8 => {
-            match right {
-                CheckedType::U8 => { return true; }
-                CheckedType::Unknown => { return true; }
-                CheckedType::Unit => { return false; }
-                CheckedType::Bool => { return false; }
-                CheckedType::I32 => { return false; }
-                CheckedType::I64 => { return false; }
-                CheckedType::Usize => { return false; }
-                CheckedType::ByteSlice => { return false; }
-                CheckedType::Named(span) => { return false; }
-            }
-        }
-        CheckedType::ByteSlice => {
-            match right {
-                CheckedType::ByteSlice => { return true; }
-                CheckedType::Unknown => { return true; }
-                CheckedType::Unit => { return false; }
-                CheckedType::Bool => { return false; }
-                CheckedType::I32 => { return false; }
-                CheckedType::I64 => { return false; }
-                CheckedType::Usize => { return false; }
-                CheckedType::U8 => { return false; }
-                CheckedType::Named(span) => { return false; }
-            }
-        }
-        CheckedType::Named(left_span) => {
-            match right {
-                CheckedType::Named(right_span) => {
-                    return spans_equal(source, left_span, right_span);
-                }
-                CheckedType::Unknown => { return true; }
-                CheckedType::Unit => { return false; }
-                CheckedType::Bool => { return false; }
-                CheckedType::I32 => { return false; }
-                CheckedType::I64 => { return false; }
-                CheckedType::Usize => { return false; }
-                CheckedType::U8 => { return false; }
-                CheckedType::ByteSlice => { return false; }
-            }
+        CheckedType::Array(inner, length) => {
+            return Span { start: 0, len: 0 };
         }
     }
+}
+
+fn types_equal(source: &[u8], left: CheckedType, right: CheckedType) bool {
+    let left_code: usize = checked_type_code(left);
+    let right_code: usize = checked_type_code(right);
+    if left_code == 0 || right_code == 0 {
+        return true;
+    }
+    if left_code != right_code {
+        return false;
+    }
+    if checked_type_payload(left) != checked_type_payload(right) {
+        return false;
+    }
+    if checked_type_payload2(left) != checked_type_payload2(right) {
+        return false;
+    }
+    if left_code == 14 || left_code == 15 {
+        return spans_equal(
+            source, checked_type_name(left), checked_type_name(right),
+        );
+    }
+    return true;
 }
 
 fn is_numeric(ty: CheckedType) bool {
-    match ty {
-        CheckedType::I32 => { return true; }
-        CheckedType::I64 => { return true; }
-        CheckedType::Usize => { return true; }
-        CheckedType::U8 => { return true; }
-        CheckedType::Unknown => { return true; }
-        CheckedType::Unit => { return false; }
-        CheckedType::Bool => { return false; }
-        CheckedType::ByteSlice => { return false; }
-        CheckedType::Named(span) => { return false; }
-    }
+    let code: usize = checked_type_code(ty);
+    return code == 0 || code >= 3 && code <= 11;
 }
 
+
 fn is_bool(ty: CheckedType) bool {
-    match ty {
-        CheckedType::Bool => { return true; }
-        CheckedType::Unknown => { return true; }
-        CheckedType::Unit => { return false; }
-        CheckedType::I32 => { return false; }
-        CheckedType::I64 => { return false; }
-        CheckedType::Usize => { return false; }
-        CheckedType::U8 => { return false; }
-        CheckedType::ByteSlice => { return false; }
-        CheckedType::Named(span) => { return false; }
-    }
+    let code: usize = checked_type_code(ty);
+    return code == 0 || code == 2;
 }
+
 
 fn resolve_type(
     source: &[u8],
@@ -224,32 +252,32 @@ fn resolve_type(
     match program.types[ty].kind {
         TypeKind::Unit => { return CheckedType::Unit; }
         TypeKind::Bool => { return CheckedType::Bool; }
-        TypeKind::I8 => { return CheckedType::I32; }
-        TypeKind::I16 => { return CheckedType::I32; }
+        TypeKind::I8 => { return CheckedType::I8; }
+        TypeKind::I16 => { return CheckedType::I16; }
         TypeKind::I32 => { return CheckedType::I32; }
         TypeKind::I64 => { return CheckedType::I64; }
         TypeKind::U8 => { return CheckedType::U8; }
-        TypeKind::U16 => { return CheckedType::Usize; }
-        TypeKind::U32 => { return CheckedType::Usize; }
-        TypeKind::U64 => { return CheckedType::I64; }
+        TypeKind::U16 => { return CheckedType::U16; }
+        TypeKind::U32 => { return CheckedType::U32; }
+        TypeKind::U64 => { return CheckedType::U64; }
         TypeKind::Usize => { return CheckedType::Usize; }
         TypeKind::ByteSlice => { return CheckedType::ByteSlice; }
-        TypeKind::MutByteSlice => { return CheckedType::ByteSlice; }
+        TypeKind::MutByteSlice => { return CheckedType::MutByteSlice; }
         TypeKind::Named(span) => { return CheckedType::Named(span); }
         TypeKind::Generic(span, first, count) => {
-            return CheckedType::Named(span);
+            return CheckedType::Generic(span, first, count);
         }
         TypeKind::Reference(inner) => {
-            return resolve_type(source, program, inner, diagnostics);
+            return CheckedType::Reference(inner);
         }
         TypeKind::MutReference(inner) => {
-            return resolve_type(source, program, inner, diagnostics);
+            return CheckedType::MutReference(inner);
         }
-        TypeKind::Pointer(inner) => { return CheckedType::Usize; }
-        TypeKind::Slice(inner) => { return CheckedType::ByteSlice; }
-        TypeKind::MutSlice(inner) => { return CheckedType::ByteSlice; }
+        TypeKind::Pointer(inner) => { return CheckedType::Pointer(inner); }
+        TypeKind::Slice(inner) => { return CheckedType::Slice(inner); }
+        TypeKind::MutSlice(inner) => { return CheckedType::MutSlice(inner); }
         TypeKind::Array(inner, length) => {
-            return resolve_type(source, program, inner, diagnostics);
+            return CheckedType::Array(inner, length);
         }
     }
 }
@@ -826,6 +854,7 @@ fn check_stmt_list(
     locals: &mut Vec<LocalBinding>,
     diagnostics: &mut Vec<Diagnostic>,
     depth: usize,
+    loop_depth: usize,
     next_definition_id: &mut usize,
 ) {
     let scope_start: usize = locals.len;
@@ -1072,6 +1101,7 @@ fn check_stmt_list(
                     locals,
                     diagnostics,
                     depth + 1,
+                    loop_depth,
                     next_definition_id,
                 );
                 if has_else {
@@ -1083,6 +1113,7 @@ fn check_stmt_list(
                         locals,
                         diagnostics,
                         depth + 1,
+                        loop_depth,
                         next_definition_id,
                     );
                 }
@@ -1111,6 +1142,7 @@ fn check_stmt_list(
                     locals,
                     diagnostics,
                     depth + 1,
+                    loop_depth + 1,
                     next_definition_id,
                 );
             }
@@ -1124,6 +1156,7 @@ fn check_stmt_list(
                         locals,
                         diagnostics,
                         depth + 1,
+                        loop_depth,
                         next_definition_id,
                     );
                 }
@@ -1138,8 +1171,24 @@ fn check_stmt_list(
                     CheckedType::Unknown,
                 );
             }
-            StmtKind::Break => {}
-            StmtKind::Continue => {}
+            StmtKind::Break => {
+                if loop_depth == 0 {
+                    report(
+                        diagnostics,
+                        DiagnosticCode::UnsupportedConstruct,
+                        span,
+                    );
+                }
+            }
+            StmtKind::Continue => {
+                if loop_depth == 0 {
+                    report(
+                        diagnostics,
+                        DiagnosticCode::UnsupportedConstruct,
+                        span,
+                    );
+                }
+            }
         }
         if !program.stmts[stmt].has_next_sibling {
             stmt = program.stmts.len;
@@ -1223,6 +1272,21 @@ pub fn check_program(
             let param_type: CheckedType = resolve_type(
                 source, program, param.ty, diagnostics,
             );
+            var duplicate_param: bool = false;
+            var existing: usize = 0;
+            while existing < locals.len {
+                if spans_equal(source, locals[existing].name, param.name) {
+                    duplicate_param = true;
+                }
+                existing = existing + 1;
+            }
+            if duplicate_param {
+                report(
+                    diagnostics,
+                    DiagnosticCode::DuplicateName,
+                    param.name,
+                );
+            }
             locals.push(LocalBinding {
                 name: param.name,
                 ty: param_type,
@@ -1241,6 +1305,7 @@ pub fn check_program(
             locals,
             diagnostics,
             1,
+            0,
             &mut next_definition_id,
         );
         locals.len = 0;

@@ -76,8 +76,8 @@ fn is_keyword(source: &[u8], start: usize, len: usize) bool {
 fn is_two_byte_symbol(a: u8, b: u8) bool {
     if a == 61 { return b == 61 || b == 62; }        // == =>
     if a == 33 { return b == 61; }                   // !=
-    if a == 60 { return b == 61 || b == 60; }        // <= <<
-    if a == 62 { return b == 61 || b == 62; }        // >= >>
+    if a == 60 { return b == 61; }                  // <=
+    if a == 62 { return b == 61; }                  // >=
     if a == 38 { return b == 38; }                   // &&
     if a == 124 { return b == 124; }                 // ||
     if a == 45 { return b == 62 || b == 61; }        // -> -=

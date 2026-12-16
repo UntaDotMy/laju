@@ -18,6 +18,7 @@ pub struct LowerLocal {
 }
 
 pub struct LowerState {
+    arg_scratch: Vec<LirValue>,
     next_value: usize,
     current_block: usize,
     last_instruction: usize,
@@ -84,6 +85,7 @@ fn create_block(
         instruction_count: 0,
         terminator: LirTerminator::Unreachable,
         has_terminator: false,
+        reachable: true,
         span: span,
     });
     return index;
@@ -119,6 +121,7 @@ fn append_instruction(
 ) {
     if state.current_terminated {
         let block: usize = create_block(out, span);
+        out.blocks[block].reachable = false;
         set_current_block(out, state, block);
     }
     let index: usize = out.instructions.len;
@@ -145,6 +148,11 @@ fn set_terminator(
     state: &mut LowerState,
     terminator: LirTerminator,
 ) {
+    if state.current_terminated {
+        let block: usize = create_block(out, out.blocks[state.current_block].span);
+        out.blocks[block].reachable = false;
+        set_current_block(out, state, block);
+    }
     out.blocks[state.current_block].terminator = terminator;
     out.blocks[state.current_block].has_terminator = true;
     state.current_terminated = true;
@@ -561,6 +569,108 @@ fn lower_expr(
             }
         }
         ExprKind::Binary(left, op, right) => {
+            var short_circuit: bool = false;
+            match op {
+                BinaryOp::And => { short_circuit = true; }
+                BinaryOp::Or => { short_circuit = true; }
+                BinaryOp::Add => {}
+                BinaryOp::Sub => {}
+                BinaryOp::Mul => {}
+                BinaryOp::Div => {}
+                BinaryOp::Mod => {}
+                BinaryOp::Eq => {}
+                BinaryOp::NotEq => {}
+                BinaryOp::Lt => {}
+                BinaryOp::LtEq => {}
+                BinaryOp::Gt => {}
+                BinaryOp::GtEq => {}
+                BinaryOp::BitAnd => {}
+                BinaryOp::BitOr => {}
+                BinaryOp::BitXor => {}
+                BinaryOp::ShiftLeft => {}
+                BinaryOp::ShiftRight => {}
+            }
+            if short_circuit {
+                let left_value: LirValue = lower_expr(
+                    source, program, left, locals, out, state,
+                );
+                let slot: usize = out.params.len + out.locals.len;
+                out.locals.push(LirLocal {
+                    name: span,
+                    ty: LirType::Bool,
+                    slot: slot,
+                });
+                append_instruction(
+                    out,
+                    state,
+                    LirInstructionKind::StoreLocal(slot, left_value.id),
+                    span,
+                );
+                let right_block: usize = create_block(out, span);
+                let merge_block: usize = create_block(out, span);
+                var evaluate_right_when_true: bool = true;
+                match op {
+                    BinaryOp::Or => { evaluate_right_when_true = false; }
+                    BinaryOp::And => {}
+                    BinaryOp::Add => {}
+                    BinaryOp::Sub => {}
+                    BinaryOp::Mul => {}
+                    BinaryOp::Div => {}
+                    BinaryOp::Mod => {}
+                    BinaryOp::Eq => {}
+                    BinaryOp::NotEq => {}
+                    BinaryOp::Lt => {}
+                    BinaryOp::LtEq => {}
+                    BinaryOp::Gt => {}
+                    BinaryOp::GtEq => {}
+                    BinaryOp::BitAnd => {}
+                    BinaryOp::BitOr => {}
+                    BinaryOp::BitXor => {}
+                    BinaryOp::ShiftLeft => {}
+                    BinaryOp::ShiftRight => {}
+                }
+                if evaluate_right_when_true {
+                    set_terminator(
+                        out,
+                        state,
+                        LirTerminator::Branch(
+                            left_value.id, right_block, merge_block,
+                        ),
+                    );
+                } else {
+                    set_terminator(
+                        out,
+                        state,
+                        LirTerminator::Branch(
+                            left_value.id, merge_block, right_block,
+                        ),
+                    );
+                }
+                set_current_block(out, state, right_block);
+                let right_value: LirValue = lower_expr(
+                    source, program, right, locals, out, state,
+                );
+                append_instruction(
+                    out,
+                    state,
+                    LirInstructionKind::StoreLocal(slot, right_value.id),
+                    span,
+                );
+                if !state.current_terminated {
+                    set_terminator(
+                        out, state, LirTerminator::Jump(merge_block),
+                    );
+                }
+                set_current_block(out, state, merge_block);
+                let result: LirValue = fresh_value(state, LirType::Bool);
+                append_instruction(
+                    out,
+                    state,
+                    LirInstructionKind::LoadLocal(result.id, slot),
+                    span,
+                );
+                return result;
+            }
             let left_value: LirValue = lower_expr(
                 source, program, left, locals, out, state,
             );
@@ -641,17 +751,14 @@ fn lower_expr(
             if function_index >= program.functions.len {
                 state.ok = false;
             }
-            let first_call_arg: usize = out.call_args.len;
+            let scratch_start: usize = state.arg_scratch.len;
             var arg: usize = first_arg;
             var checked: usize = 0;
             while checked < arg_count && arg < program.exprs.len {
                 let value: LirValue = lower_expr(
                     source, program, arg, locals, out, state,
                 );
-                out.call_args.push(LirCallArg {
-                    value: value.id,
-                    ty: value.ty,
-                });
+                state.arg_scratch.push(value);
                 if !program.exprs[arg].has_next_sibling {
                     checked = arg_count;
                 } else {
@@ -659,6 +766,17 @@ fn lower_expr(
                     checked = checked + 1;
                 }
             }
+            let first_call_arg: usize = out.call_args.len;
+            var copied: usize = scratch_start;
+            while copied < state.arg_scratch.len {
+                let value: LirValue = state.arg_scratch[copied];
+                out.call_args.push(LirCallArg {
+                    value: value.id,
+                    ty: value.ty,
+                });
+                copied = copied + 1;
+            }
+            state.arg_scratch.len = scratch_start;
             var return_type: LirType = LirType::Unit;
             if function_index < program.functions.len
                 && program.functions[function_index].has_return_type {
@@ -912,7 +1030,9 @@ fn lower_stmt_list(
                     state,
                     depth + 1,
                 );
+                var then_falls_through: bool = false;
                 if !state.current_terminated {
+                    then_falls_through = true;
                     set_terminator(
                         out, state, LirTerminator::Jump(merge_block),
                     );
@@ -929,11 +1049,15 @@ fn lower_stmt_list(
                         depth + 1,
                     );
                 }
+                var else_falls_through: bool = false;
                 if !state.current_terminated {
+                    else_falls_through = true;
                     set_terminator(
                         out, state, LirTerminator::Jump(merge_block),
                     );
                 }
+                out.blocks[merge_block].reachable =
+                    then_falls_through || else_falls_through;
                 set_current_block(out, state, merge_block);
             }
             StmtKind::While(condition, body_first) => {
@@ -1081,6 +1205,10 @@ pub fn lower_function(
         state,
         1,
     );
+    if !state.current_terminated
+        && !out.blocks[state.current_block].reachable {
+        set_terminator(out, state, LirTerminator::Unreachable);
+    }
     if !state.current_terminated {
         match out.return_type {
             LirType::Unit => {

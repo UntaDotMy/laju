@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   and error-output sentinel rules. No seed artifact is published and the
   gate remains unpassed.
 - Core allocator/layout/slice/checksum contracts, I/O open-mode and seek
-  contracts, and a verified-checksum sorting benchmark kernel.
+  contracts, and a pinned-checksum sorting benchmark kernel.
 
 ### Fixed
 

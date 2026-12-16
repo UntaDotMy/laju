@@ -166,6 +166,8 @@ jobs:
           grep -q 'laju.seed-manifest/v1' docs/seed-manifest.md
           grep -q 'return 41' docs/seed-manifest.md
           test -s bootstrap/seed-manifest.schema.json
+          python3 -m json.tool bootstrap/seed-manifest.schema.json >/dev/null
+          grep -q "LAJU-E206 is reserved" docs/execution-slice.md
           grep -q 'laju.seed-manifest/v1' bootstrap/seed-manifest.schema.json
           test -s tests/canary/return41.laju
           grep -q 'return 41' tests/canary/return41.laju

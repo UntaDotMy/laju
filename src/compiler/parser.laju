@@ -75,6 +75,20 @@ fn symbol_is(
         && source[token.start] == byte;
 }
 
+fn next_symbol_is(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &Parser,
+    byte: u8,
+) bool {
+    if parser.position + 1 >= tokens.len {
+        return false;
+    }
+    let token: Token = tokens[parser.position + 1];
+    return token.kind == TokenKind::Symbol && token.len == 1
+        && source[token.start] == byte;
+}
+
 fn symbol2_is(
     source: &[u8],
     tokens: &[Token],
@@ -234,6 +248,13 @@ fn parse_type(
         if peek_kind(tokens, parser) == TokenKind::Int {
             length = parse_integer(source, current_span(tokens, parser)) as usize;
             advance(parser);
+        } else {
+            report(
+                parser,
+                diagnostics,
+                DiagnosticCode::ExpectedType,
+                current_span(tokens, parser),
+            );
         }
         if !expect_symbol(source, tokens, parser, diagnostics, 93) {
             return push_type(program, TypeKind::Named(span), span);
@@ -252,10 +273,23 @@ fn parse_type(
     advance(parser);
     var name_span: Span = span;
     while symbol2_is(source, tokens, parser, 58, 58) {
+        report(
+            parser,
+            diagnostics,
+            DiagnosticCode::UnsupportedConstruct,
+            current_span(tokens, parser),
+        );
         advance(parser);
         if peek_kind(tokens, parser) == TokenKind::Ident {
             name_span = current_span(tokens, parser);
             advance(parser);
+        } else {
+            report(
+                parser,
+                diagnostics,
+                DiagnosticCode::ExpectedIdentifier,
+                current_span(tokens, parser),
+            );
         }
     }
     if symbol_is(source, tokens, parser, 60) {
@@ -277,6 +311,16 @@ fn parse_type(
             count = count + 1;
             if symbol_is(source, tokens, parser, 44) {
                 advance(parser);
+            } else if !symbol_is(source, tokens, parser, 62) {
+                report(
+                    parser,
+                    diagnostics,
+                    DiagnosticCode::ExpectedSymbol,
+                    current_span(tokens, parser),
+                );
+                if peek_kind(tokens, parser) != TokenKind::End {
+                    advance(parser);
+                }
             }
         }
         if !expect_symbol(source, tokens, parser, diagnostics, 62) {
@@ -485,12 +529,25 @@ fn parse_shift(
     var left: usize = parse_additive(
         source, tokens, parser, program, diagnostics,
     );
-    while symbol2_is(source, tokens, parser, 60, 60)
-        || symbol2_is(source, tokens, parser, 62, 62) {
+    while symbol_is(source, tokens, parser, 60)
+        && next_symbol_is(source, tokens, parser, 60)
+        || symbol_is(source, tokens, parser, 62)
+        && next_symbol_is(source, tokens, parser, 62) {
         let span: Span = current_span(tokens, parser);
         var op: BinaryOp = BinaryOp::ShiftLeft;
-        if symbol2_is(source, tokens, parser, 62, 62) {
+        if symbol_is(source, tokens, parser, 62) {
             op = BinaryOp::ShiftRight;
+        }
+        advance(parser);
+        if !symbol_is(source, tokens, parser, 60)
+            && !symbol_is(source, tokens, parser, 62) {
+            report(
+                parser,
+                diagnostics,
+                DiagnosticCode::ExpectedSymbol,
+                current_span(tokens, parser),
+            );
+            return left;
         }
         advance(parser);
         let right: usize = parse_additive(
@@ -650,6 +707,13 @@ fn parse_postfix(
                 count = count + 1;
                 if symbol_is(source, tokens, parser, 44) {
                     advance(parser);
+                } else if !symbol_is(source, tokens, parser, 41) {
+                    report(
+                        parser,
+                        diagnostics,
+                        DiagnosticCode::ExpectedSymbol,
+                        current_span(tokens, parser),
+                    );
                 }
             }
             if !expect_symbol(source, tokens, parser, diagnostics, 41) {
@@ -752,6 +816,13 @@ fn parse_primary(
             count = count + 1;
             if symbol_is(source, tokens, parser, 44) {
                 advance(parser);
+            } else if !symbol_is(source, tokens, parser, 93) {
+                report(
+                    parser,
+                    diagnostics,
+                    DiagnosticCode::ExpectedSymbol,
+                    current_span(tokens, parser),
+                );
             }
         }
         if !expect_symbol(source, tokens, parser, diagnostics, 93) {
@@ -767,10 +838,23 @@ fn parse_primary(
         advance(parser);
         var name_span: Span = span;
         while symbol2_is(source, tokens, parser, 58, 58) {
+            report(
+                parser,
+                diagnostics,
+                DiagnosticCode::UnsupportedConstruct,
+                current_span(tokens, parser),
+            );
             advance(parser);
             if peek_kind(tokens, parser) == TokenKind::Ident {
                 name_span = current_span(tokens, parser);
                 advance(parser);
+            } else {
+                report(
+                    parser,
+                    diagnostics,
+                    DiagnosticCode::ExpectedIdentifier,
+                    current_span(tokens, parser),
+                );
             }
         }
         return push_expr(program, ExprKind::Name(name_span), span);
@@ -835,7 +919,9 @@ fn parse_block(
         previous = stmt;
         count = count + 1;
     }
-    if !expect_symbol(source, tokens, parser, diagnostics, 125) {
+    if symbol_is(source, tokens, parser, 125) {
+        advance(parser);
+    } else {
         report(
             parser,
             diagnostics,
@@ -1063,6 +1149,13 @@ pub fn parse_function(
         param_count = param_count + 1;
         if symbol_is(source, tokens, parser, 44) {
             advance(parser);
+        } else if !symbol_is(source, tokens, parser, 41) {
+            report(
+                parser,
+                diagnostics,
+                DiagnosticCode::ExpectedSymbol,
+                current_span(tokens, parser),
+            );
         }
     }
     if !expect_symbol(source, tokens, parser, diagnostics, 41) {
