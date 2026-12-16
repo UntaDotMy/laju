@@ -92,7 +92,7 @@ Every published seed artifact ships a manifest recording:
 1. Input `tests/exit42.laju` (`fn main() i32 { return 42; }`).
 2. Seed emits exactly the 132 golden bytes in
    [vertical-slice.md](vertical-slice.md), SHA-256
-   `0c0f366a585affd3768781740144380946e0d946433c48e9fe3b41dfef17117e`.
+   `de7c40a2373b1f7e6c4a42113cea1a4c3d2f19aabd9ce559cb535c70e0453179`.
 3. The emitted file is executable and exits with status 42 on
    Linux x86-64.
 4. Any byte difference fails the gate; the manifest verification record
@@ -175,3 +175,51 @@ tooling, exit42 gate in CI.
 - A unit variant has payload size 0. `sizeof`/`alignof` and aggregate
   ABI classification use exactly these values; padding bytes are
   unspecified and must not be read.
+
+## Amendments after golden-byte audit (v1.2)
+
+### Golden digest correction
+
+The 132 golden bytes and their layout are unchanged. The digest
+recorded in v1.1 was incorrect, and the repository audit only searched
+for that recorded string instead of recomputing the digest. The
+correct SHA-256 of the golden bytes in
+[vertical-slice.md](vertical-slice.md) is
+`de7c40a2373b1f7e6c4a42113cea1a4c3d2f19aabd9ce559cb535c70e0453179`.
+Continuous integration must extract the golden-byte block, require
+exactly 264 hexadecimal digits (132 bytes), recompute SHA-256, require
+the final 12 bytes to be `b83c000000bf2a0000000f05`, and require the
+recomputed digest to match the vertical-slice document, this freeze,
+and the CI pin. A grep-only check is not acceptance evidence.
+
+### Semantic checker contract
+
+- Type and value namespaces are separate. Scopes are lexical blocks;
+  shadowing is controlled by the frozen scope rules, and every
+  resolved name carries a stable definition identifier before type
+  checking.
+- Types are exact. There is no implicit numeric conversion; casts are
+  explicit and follow the frozen cast rules.
+- The exit42 slice entry point is exactly `fn main() i32`.
+- Definite initialization, move and use-after-move, and borrow
+  conflicts are checked before code generation.
+- Diagnostics carry a stable code, source span, label, reason, and
+  fix guidance where a mechanical fix exists. Recovery must not
+  cascade into misleading secondary errors.
+- Any error prevents executable output. Warning behaviour and
+  deny-warnings behaviour must be explicit in the driver contract.
+- Cases under `tests/diagnostics/` remain written, not executed,
+  until a pinned seed or compiler stage runs them. Their presence in
+  CI is a contract audit, not execution evidence.
+
+### Seed exit42 gate status
+
+The gate remains unpassed. It passes only when a pinned seed exists,
+accepts `tests/exit42.laju`, emits exactly the 132 golden bytes with
+the corrected digest above, produces an empty byte-for-byte diff, the
+emitted file exits with status 42 on Linux x86-64, and the manifest
+records version, target, full SHA-256, subset/LIR/ABI versions,
+provenance, byte audit, and verification commands. Correcting the
+digest does not prove self-hosting, cross-platform support, speed,
+memory use, or executable size.
+
