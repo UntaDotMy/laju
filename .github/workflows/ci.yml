@@ -91,8 +91,10 @@ jobs:
           test -s docs/stage0.md
           test -s docs/vertical-slice.md
           test -s docs/library.md
+          test -s docs/execution-slice.md
+          test -s docs/seed-manifest.md
           for module in token diagnostics lexer ast parser checker lir \
-              codegen_x64 codegen_arm64 object linker executable main; do
+              codegen_x64 codegen_arm64 object linker executable lower main; do
             test -s "src/compiler/$module.laju"
           done
           test -s src/std/core.laju
@@ -160,6 +162,18 @@ jobs:
           grep -q '16998' docs/benchmarks.md
           grep -q 'A/A noise floor' docs/benchmarks.md
           grep -q 'Tier 0' docs/library.md
+          grep -q '52035' benchmarks/sort.laju
+          grep -q 'laju.seed-manifest/v1' docs/seed-manifest.md
+          grep -q 'return 41' docs/seed-manifest.md
+          grep -q 'DiagnosticCode::MissingSemicolon' src/compiler/diagnostics.laju
+          grep -q 'parse_expression' src/compiler/parser.laju
+          grep -q 'check_program' src/compiler/checker.laju
+          grep -q 'LirTerminator::Branch' src/compiler/lir.laju
+          grep -q 'lower_function' src/compiler/lower.laju
+          if grep -q 'skip_block' src/compiler/parser.laju; then
+            echo "Parser must not skip function bodies."
+            exit 1
+          fi
 
   platform-audit:
     needs: audit-linux

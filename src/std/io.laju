@@ -16,3 +16,29 @@ pub fn is_retryable(error: IoError) bool {
         IoError::Other => { return false; }
     }
 }
+
+pub enum OpenMode { Read, Write, Append, ReadWrite }
+
+pub enum SeekFrom { Start, Current, End }
+
+pub struct IoErrorInfo {
+    error: IoError,
+    platform_code: i32,
+}
+
+pub fn open_mode_writes(mode: OpenMode) bool {
+    match mode {
+        OpenMode::Read => { return false; }
+        OpenMode::Write => { return true; }
+        OpenMode::Append => { return true; }
+        OpenMode::ReadWrite => { return true; }
+    }
+}
+
+pub fn seek_from_is_absolute(origin: SeekFrom) bool {
+    match origin {
+        SeekFrom::Start => { return true; }
+        SeekFrom::Current => { return false; }
+        SeekFrom::End => { return false; }
+    }
+}

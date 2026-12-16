@@ -1,4 +1,4 @@
-use diagnostics::LexError;
+use diagnostics::{LexError, Span};
 use token::{Token, TokenKind};
 
 // Lexer for the bootstrap subset: ASCII identifiers, decimal and hex
@@ -29,7 +29,9 @@ fn bytes_eq(source: &[u8], start: usize, a: u8, b: u8) bool {
 fn is_keyword(source: &[u8], start: usize, len: usize) bool {
     if len == 2 {
         return bytes_eq(source, start, 102, 110)      // fn
-            || bytes_eq(source, start, 105, 102);     // if
+            || bytes_eq(source, start, 105, 102)      // if
+            || bytes_eq(source, start, 97, 115)       // as
+            || bytes_eq(source, start, 105, 110);     // in
     }
     if len == 3 {
         return (source[start] == 108 && bytes_eq(source, start + 1, 101, 116))   // let
@@ -52,7 +54,9 @@ fn is_keyword(source: &[u8], start: usize, len: usize) bool {
             || (bytes_eq(source, start, 102, 97) && source[start + 2] == 108
                 && bytes_eq(source, start + 3, 115, 101))                                     // false
             || (bytes_eq(source, start, 98, 114) && source[start + 2] == 101
-                && bytes_eq(source, start + 3, 97, 107));                                     // break
+                && bytes_eq(source, start + 3, 97, 107))                                     // break
+            || (bytes_eq(source, start, 99, 111) && source[start + 2] == 110
+                && bytes_eq(source, start + 3, 115, 116));                                   // const
     }
     if len == 6 {
         return (bytes_eq(source, start, 114, 101) && bytes_eq(source, start + 2, 116, 117)
@@ -132,7 +136,7 @@ pub fn lex(source: &[u8], out: &mut Vec<Token>) Result<usize, LexError> {
                 }
             }
             if !closed {
-                return Err(LexError::UnterminatedComment(start));
+                return Err(LexError::UnterminatedComment(Span { start: start, len: i - start }));
             }
         } else if is_alpha(c) {
             let start: usize = i;
@@ -159,6 +163,10 @@ pub fn lex(source: &[u8], out: &mut Vec<Token>) Result<usize, LexError> {
                 }
             } else {
                 while i < source.len && (is_digit(source[i]) || source[i] == 95) {
+                    i = i + 1;
+                    col = col + 1;
+                }
+                while i < source.len && is_alnum(source[i]) {
                     i = i + 1;
                     col = col + 1;
                 }
@@ -189,7 +197,7 @@ pub fn lex(source: &[u8], out: &mut Vec<Token>) Result<usize, LexError> {
                 }
             }
             if !closed {
-                return Err(LexError::UnterminatedString(start));
+                return Err(LexError::UnterminatedString(Span { start: start, len: i - start }));
             }
             out.push(Token { kind: TokenKind::String, start: start, len: i - start, line: line, col: start_col });
         } else if is_symbol_byte(c) {
@@ -203,7 +211,7 @@ pub fn lex(source: &[u8], out: &mut Vec<Token>) Result<usize, LexError> {
             col = col + len;
             out.push(Token { kind: TokenKind::Symbol, start: start, len: len, line: line, col: start_col });
         } else {
-            return Err(LexError::UnexpectedByte(i));
+            return Err(LexError::UnexpectedByte(Span { start: i, len: 1 }));
         }
     }
     out.push(Token { kind: TokenKind::End, start: i, len: 0, line: line, col: col });

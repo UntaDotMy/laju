@@ -1,59 +1,299 @@
-// LIR is Laju's own typed low-level intermediate representation. It has
-// no dependency on any external compiler backend: lowering, optimization,
-// and native code generation all operate on these operations directly.
-pub enum LirOp {
-    ConstI32(i32),
-    ConstBool(bool),
-    LoadLocal(usize),
-    StoreLocal(usize),
+use diagnostics::Span;
+
+// LIR v1: typed three-address instructions in basic blocks with explicit
+// terminators. Values are SSA names; mutable locals use explicit stack
+// slots. Instructions and blocks live in caller-owned flat arenas. A block
+// owns a linked instruction list, so lowering can create branch targets
+// without nested allocation for every block.
+pub enum LirType {
+    Unit,
+    Bool,
+    I32,
+    I64,
+    Usize,
+    U8,
+    Pointer,
+    ByteSlice,
+}
+
+pub struct LirValue {
+    id: usize,
+    ty: LirType,
+}
+
+pub enum LirBinaryOp {
     Add,
     Sub,
     Mul,
-    Div,
+    DivS,
+    DivU,
+    RemS,
+    RemU,
     CmpEq,
-    CmpLt,
-    Call(usize),
-    Return,
+    CmpNe,
+    CmpLtS,
+    CmpLtU,
+    CmpLeS,
+    CmpLeU,
+    And,
+    Or,
+    Xor,
+    Shl,
+    ShrS,
+    ShrU,
+}
+
+pub enum LirCastOp { Sext, Zext, Trunc }
+
+pub enum LirInstructionKind {
+    ConstI64(usize, i64),
+    ConstBool(usize, bool),
+    ConstBytes(usize, usize),
+    LoadLocal(usize, usize),
+    StoreLocal(usize, usize),
+    AddrLocal(usize, usize),
+    Binary(usize, LirBinaryOp, usize, usize),
+    Cast(usize, LirCastOp, usize),
+    Load(usize, usize),
+    Store(usize, usize),
+    BoundsCheck(usize, usize),
+    Call(usize, usize, usize, usize),
+}
+
+pub struct LirInstruction {
+    kind: LirInstructionKind,
+    span: Span,
+    next: usize,
+    has_next: bool,
+}
+
+pub enum LirTerminator {
+    Return(bool, usize),
     Jump(usize),
-    Branch(usize, usize),
+    Branch(usize, usize, usize),
+    Switch(usize, usize, usize, usize),
+    Trap,
+    Unreachable,
+}
+
+pub struct LirBlock {
+    first_instruction: usize,
+    instruction_count: usize,
+    terminator: LirTerminator,
+    has_terminator: bool,
+    span: Span,
+}
+
+pub struct LirParam {
+    name: Span,
+    ty: LirType,
+    slot: usize,
+}
+
+pub struct LirLocal {
+    name: Span,
+    ty: LirType,
+    slot: usize,
+}
+
+pub struct LirCallArg {
+    value: usize,
+    ty: LirType,
+}
+
+pub struct LirSwitchCase {
+    tag: u32,
+    target: usize,
 }
 
 pub struct LirFunction {
-    name: usize,
-    ops: Vec<LirOp>,
+    name: Span,
+    return_type: LirType,
+    params: Vec<LirParam>,
+    locals: Vec<LirLocal>,
+    instructions: Vec<LirInstruction>,
+    blocks: Vec<LirBlock>,
+    call_args: Vec<LirCallArg>,
+    switch_cases: Vec<LirSwitchCase>,
+    entry_block: usize,
 }
 
-// Every jump and branch target must land inside the function. A target
-// outside the operation list is a compiler bug and is rejected here
-// instead of reaching native code generation.
-pub fn validate_lir(function: &LirFunction) bool {
-    var i: usize = 0;
-    while i < function.ops.len {
-        match function.ops[i] {
-            LirOp::Jump(target) => {
-                if target >= function.ops.len {
-                    return false;
-                }
-            }
-            LirOp::Branch(then_target, else_target) => {
-                if then_target >= function.ops.len || else_target >= function.ops.len {
-                    return false;
-                }
-            }
-            LirOp::ConstI32(value) => {}
-            LirOp::ConstBool(value) => {}
-            LirOp::LoadLocal(slot) => {}
-            LirOp::StoreLocal(slot) => {}
-            LirOp::Add => {}
-            LirOp::Sub => {}
-            LirOp::Mul => {}
-            LirOp::Div => {}
-            LirOp::CmpEq => {}
-            LirOp::CmpLt => {}
-            LirOp::Call(symbol) => {}
-            LirOp::Return => {}
-        }
-        i = i + 1;
+fn value_defined(
+    defined: &[bool],
+    value: usize,
+) bool {
+    return value < defined.len && defined[value];
+}
+
+fn mark_defined(
+    defined: &mut Vec<bool>,
+    value: usize,
+) bool {
+    while defined.len <= value {
+        defined.push(false);
     }
-    return function.ops.len > 0;
+    if defined[value] {
+        return false;
+    }
+    defined[value] = true;
+    return true;
+}
+
+fn validate_instruction(
+    function: &LirFunction,
+    instruction: LirInstruction,
+    defined: &mut Vec<bool>,
+) bool {
+    match instruction.kind {
+        LirInstructionKind::ConstI64(result, value) => {
+            return mark_defined(defined, result);
+        }
+        LirInstructionKind::ConstBool(result, value) => {
+            return mark_defined(defined, result);
+        }
+        LirInstructionKind::ConstBytes(result, symbol) => {
+            return mark_defined(defined, result);
+        }
+        LirInstructionKind::LoadLocal(result, slot) => {
+            if slot >= function.locals.len + function.params.len {
+                return false;
+            }
+            return mark_defined(defined, result);
+        }
+        LirInstructionKind::StoreLocal(slot, value) => {
+            return slot < function.locals.len + function.params.len
+                && value_defined(defined, value);
+        }
+        LirInstructionKind::AddrLocal(result, slot) => {
+            if slot >= function.locals.len + function.params.len {
+                return false;
+            }
+            return mark_defined(defined, result);
+        }
+        LirInstructionKind::Binary(result, op, left, right) => {
+            return value_defined(defined, left)
+                && value_defined(defined, right)
+                && mark_defined(defined, result);
+        }
+        LirInstructionKind::Cast(result, op, value) => {
+            return value_defined(defined, value)
+                && mark_defined(defined, result);
+        }
+        LirInstructionKind::Load(result, address) => {
+            return value_defined(defined, address)
+                && mark_defined(defined, result);
+        }
+        LirInstructionKind::Store(address, value) => {
+            return value_defined(defined, address)
+                && value_defined(defined, value);
+        }
+        LirInstructionKind::BoundsCheck(index, length) => {
+            return value_defined(defined, index)
+                && value_defined(defined, length);
+        }
+        LirInstructionKind::Call(result, symbol, first_arg, arg_count) => {
+            var i: usize = 0;
+            while i < arg_count {
+                if first_arg + i >= function.call_args.len {
+                    return false;
+                }
+                if !value_defined(
+                    defined, function.call_args[first_arg + i].value,
+                ) {
+                    return false;
+                }
+                i = i + 1;
+            }
+            return mark_defined(defined, result);
+        }
+    }
+}
+
+fn validate_terminator(
+    function: &LirFunction,
+    terminator: LirTerminator,
+    defined: &[bool],
+) bool {
+    match terminator {
+        LirTerminator::Return(has_value, value) => {
+            if has_value {
+                return value_defined(defined, value);
+            }
+            return true;
+        }
+        LirTerminator::Jump(target) => {
+            return target < function.blocks.len;
+        }
+        LirTerminator::Branch(condition, then_target, else_target) => {
+            return value_defined(defined, condition)
+                && then_target < function.blocks.len
+                && else_target < function.blocks.len;
+        }
+        LirTerminator::Switch(value, first_case, case_count, default) => {
+            if !value_defined(defined, value)
+                || default >= function.blocks.len {
+                return false;
+            }
+            var i: usize = 0;
+            while i < case_count {
+                if first_case + i >= function.switch_cases.len {
+                    return false;
+                }
+                if function.switch_cases[first_case + i].target
+                    >= function.blocks.len {
+                    return false;
+                }
+                i = i + 1;
+            }
+            return true;
+        }
+        LirTerminator::Trap => { return true; }
+        LirTerminator::Unreachable => { return true; }
+    }
+}
+
+// Conservative slice validator: every block has exactly one terminator,
+// targets exist, SSA results are defined once, and operands are defined
+// before use in block order. A later dominance pass may accept values
+// defined in a dominating predecessor that this order rejects; it must not
+// accept a use with no definition.
+pub fn validate_lir(
+    function: &LirFunction,
+    defined: &mut Vec<bool>,
+) bool {
+    if function.blocks.len == 0
+        || function.entry_block >= function.blocks.len {
+        return false;
+    }
+    defined.len = 0;
+    var block_index: usize = 0;
+    while block_index < function.blocks.len {
+        let block = function.blocks[block_index];
+        if !block.has_terminator {
+            return false;
+        }
+        var instruction_index: usize = block.first_instruction;
+        var seen: usize = 0;
+        while seen < block.instruction_count {
+            if instruction_index >= function.instructions.len {
+                return false;
+            }
+            let instruction = function.instructions[instruction_index];
+            if !validate_instruction(function, instruction, defined) {
+                return false;
+            }
+            seen = seen + 1;
+            if seen < block.instruction_count {
+                if !instruction.has_next {
+                    return false;
+                }
+                instruction_index = instruction.next;
+            }
+        }
+        if !validate_terminator(function, block.terminator, defined) {
+            return false;
+        }
+        block_index = block_index + 1;
+    }
+    return true;
 }
