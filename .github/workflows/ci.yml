@@ -122,7 +122,36 @@ jobs:
           # slice cannot silently drift or be overclaimed.
           test -s tests/exit42.laju
           grep -q 'exit42.laju' tests/README.md
-          grep -q '0c0f366a585affd3768781740144380946e0d946433c48e9fe3b41dfef17117e' docs/vertical-slice.md
+          golden_hex="$(
+            awk '
+              /^```text$/ { block++; next }
+              /^```$/ { if (block == 1) exit }
+              block == 1 { print }
+            ' docs/vertical-slice.md | tr -d '[:space:]'
+          )"
+          test "${#golden_hex}" -eq 264
+          case "$golden_hex" in
+            *[!0-9a-f]*)
+              echo "Golden byte block must contain lowercase hexadecimal only."
+              exit 1
+              ;;
+          esac
+          case "$golden_hex" in
+            *b83c000000bf2a0000000f05) ;;
+            *)
+              echo "Golden byte block has incorrect final instruction bytes."
+              exit 1
+              ;;
+          esac
+          golden_sha256="$(
+            printf '%s' "$golden_hex" |
+              perl -e 'local $/; my $hex = <STDIN>; print pack("H*", $hex)' |
+              sha256sum | awk '{print $1}'
+          )"
+          expected_golden_sha256='de7c40a2373b1f7e6c4a42113cea1a4c3d2f19aabd9ce559cb535c70e0453179'
+          test "$golden_sha256" = "$expected_golden_sha256"
+          grep -q "$expected_golden_sha256" docs/vertical-slice.md
+          grep -q "$expected_golden_sha256" docs/freeze-stage0.md
           grep -q '132-byte' docs/vertical-slice.md
           grep -q 'Not yet' docs/vertical-slice.md
           grep -q 'write_elf64_exit_executable' src/compiler/executable.laju

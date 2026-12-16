@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+### Fixed
+
+- Freeze v1.2 golden-digest correction: the recorded SHA-256 for the unchanged 132-byte exit42 golden sequence is corrected, and CI now extracts the golden bytes, validates their length and final instruction bytes, and recomputes SHA-256 instead of only searching for a pinned string. The seed exit42 gate remains unpassed until a pinned seed produces the bytes.
+
 ### Added
 
 - Stage 0 freeze v1.1 (`docs/freeze-stage0.md`): bootstrap syntax subset, System V AMD64 ABI, LIR v1, seed manifest requirements, and the exit42 acceptance gate. Contract frozen; no seed artifact exists yet.

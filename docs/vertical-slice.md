@@ -72,7 +72,7 @@ The complete 132-byte executable for exit status 42:
 SHA-256 of the 132 bytes:
 
 ```text
-0c0f366a585affd3768781740144380946e0d946433c48e9fe3b41dfef17117e
+de7c40a2373b1f7e6c4a42113cea1a4c3d2f19aabd9ce559cb535c70e0453179
 ```
 
 ## Next slices
