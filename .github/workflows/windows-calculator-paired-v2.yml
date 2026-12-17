@@ -1,0 +1,645 @@
+name: Windows calculator paired v2 verification
+on:
+  push:
+    branches: [verify/windows-calculator-paired-v2]
+    paths: [.github/workflows/windows-calculator-paired-v2.yml]
+permissions: {}
+concurrency:
+  group: windows-calculator-paired-v2
+  cancel-in-progress: false
+jobs:
+  paired-ui:
+    runs-on: windows-2025
+    timeout-minutes: 14
+    steps:
+      - name: Verify sealed fixtures and run native parity gate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') { throw 'Windows x64 required' }
+          $root = Join-Path $env:RUNNER_TEMP ('calculator-pair-' + [Guid]::NewGuid())
+          $sealed = Join-Path $root 'fixtures'
+          $results = Join-Path $env:RUNNER_TEMP 'calculator-pair-results'
+          if (Test-Path $results) { throw 'Existing result directory' }
+          $null = New-Item -ItemType Directory -Path $sealed -Force
+          $null = New-Item -ItemType Directory -Path $results
+          function PutText([string] $name, [string] $value) {
+              [IO.File]::WriteAllText((Join-Path $root $name),$value,[Text.UTF8Encoding]::new($false))
+          }
+          function PutFixture([string] $name, [int] $size, [string] $sha, [string] $data) {
+              $zip = [IO.MemoryStream]::new([Convert]::FromBase64String($data))
+              $stream = [IO.Compression.GZipStream]::new($zip,[IO.Compression.CompressionMode]::Decompress)
+              try {
+                  $bytes = [byte[]]::new($size)
+                  $offset = 0
+                  while ($offset -lt $size) {
+                      $n = $stream.Read($bytes,$offset,$size-$offset)
+                      if ($n -eq 0) { throw 'Truncated fixture' }
+                      $offset += $n
+                  }
+                  if ($stream.ReadByte() -ne -1) { throw 'Oversized fixture' }
+                  $observed = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+                  if ($observed -ne $sha) { throw ('Fixture identity failed for ' + $name) }
+                  [IO.File]::WriteAllBytes((Join-Path $sealed ($name + '.exe')),$bytes)
+              } finally { $stream.Dispose(); $zip.Dispose() }
+          }
+          PutFixture 'laju' 35328 'ce504f96b9a611a2b6528c814d42e555fb5c7a6e91ac0a278732fcdf8cf835b7' @'
+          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
+          27nC0CbxYumU3C4SbKvBAjuwfPpemWXreTvXm7687WrGu323CdrFSCpbpMZQxBG4KdcTqecRmIulj4EbDwONMJN6oCctbHMy
+          gAXddnm1gAz0VFAVjYsoYiEeWs0Jce9qUaS2Ly9NGZ/0uOA3W4BPDNx4iGiEmdTkvyA1GitWo5FCYqR68fdVHEsfrboavdiz
+          ios+Lwvc0jMI5wkExmMJYOBOwCVhJnXLl6if0S0dqNn68Dyez70GzRZLiI0m0IGJxsAdjUvCTGrO/wa0NBEEiULgeTRPO4CB
+          W8ElYSZ1qop0YLRYB4blimzDU4oFZ+7TlYIuXaFNzzBBEKiTv6AbQcaW+g1mp4PAdowFA3cHAo0wk3rTaS0eaTI1qzBMzaau
+          JE1UQU/NvMq3PZIf7WajtFc/fq89TY/flpR62gpOqUetEDX93YaRfZxYa9TlgZ2CSeKivxUVfWCUldlD5fJvbWwfdQ5J9OEg
+          JPrZMk6iby+zaCbk0v3BMpGIVmB+/QH4h1nnlfY5crXedgADN3ZBGlHM9/q/aCrZuTgAVutj6s1/saro1sevLZ9qit7Z/2ut
+          w2vdt/lb777vXrr23fepT4LuvpuWcMpWuCRw9zXx6ccuuWKf/m+LRbUOtdJ9X1j8rXXfiReD7r6jF3MS7b84uO5rIt1jOSIR
+          LeU7mn8K/uMcZh1Fsl6z7ZTedxeKUcLR7lYWpXm8RJ10yqqK00bA35EBMgzc2CY0ojiL9096x40WdNwEUcftwIuiqkkg9LzP
+          uE4K5LtLl+8so9va3W6vSlvEtfqkRVyrxyxiVi3O6/ipDR8lWNiIllmIBnvNqYX62p+2W+H4QsNuhVXEkjwc1lurg+sauxfq
+          kY9KfcnIWaDvNcgxrIrhTtTYxcTE6UWqCR30IlW7FkT8w0eGICIM7wxaKAnvXF6gh3faWGSbeWTHF0iQ7V1gWKloZZvaa1jm
+          izROXndIW3vZAq61UxdwrT1xAb2wJ4v1r8UN7sVti5qzpisbmRQT23giG+LZjgYg3NxecXP/Jltnlo58eYzrP23iYNxd2RIB
+          L8w2Brj36AyNV6QLXpHZGg2dm2hCAq+hGWR0fD7uFG3MEj8kvXm+hPSd87WlMo7nTbKCq+frSsWEQKF5nQWSR/sUi21z3Xxa
+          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
+          '@
+          PutFixture 'rust' 19968 '6de2df68d7654b19383c985bad0a3413d0de3ebfc9e3e6435e049b2196063995' @'
+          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
+          tw9C27QHy6WFcZdhZV0X8QuVvqSakbXtpoaFcV8SuS18u1K5dM3b4XOx2Hg58TJsgXUZgtt/hd9BB4UbVfptus1oUI6LQU+C
+          r3bjDltxkzEaFWVvETe6XHoVbH50uW/gs4W/mV/k78DwZIFR/8KF/t1iav/fW9K0SC2zg/9+MfK3gkWx8PtXl1WXr6hcM0f5
+          I9BlFasrlpUZnnzG8N2y6kqTofnHBkPz2wbD2YYfGgxTDPa1VdVlNTUVlasMzspKw4rKVU9lZZkWlD1VWWZYJPj1bXgLyoyi
+          lPczl5XvuZhSZgWzlHHBu5RxMpVMNdQmMwuYMuYpKJUxBmYRIyjs0D/tTIbR/ZbhmEcYWV7P2Jm1TBW0KWNq4F8FtFil8r5e
+          zxbh2W4yM5JpZNIAQ5brBoas0jJRWo9SWg9SKsiJ8wYas4DGt5hySsOkQlmVRgUzBfrYA7BaGE80bLoKa6ew38TAlquwvRQ2
+          MQb2ogrbR2Hdg/pzU9j7FFY4qD8Ftp/CLIP6U2AfUJh1UH8KrIPCjgzq7+cUdoDC8gb1p8AOUlj+oP4U2CEKKxjUnwL7kMLw
+          4ii6v7cp7CMKMw/qT4EdprCcQf0psCMUljuoPwV2lMKmDBrfAQo7psDujO1PgR2nMNOg/hTYCQpTNIjt70+BnaSwmcpKXzdx
+          WqHFOjkvvyDLnJM75QlT9szVqr65B6XrBpW/q6aRPynWDkrjBpUjeCaTyWzKMeWa8kz5pgJToclisppNZrM5x5xrzjPnmwvM
+          hWaL2ZpjyjHn5OTk5uTl5OcU5BTmWHKsuaZcc25Obm5uXm5+bkFuYa4l15pnyjPn5eTl5uXl5ecV5BXmWfKs+aZ8c35Ofm5+
+          Xn5+fkF+Yb4l31pgKjAX5BTkFuQV5BcUFBQWWAqshaZCc2FOYW5hXmF+YUFhYaGl0GoxWcyWHEuuJc+SbymwFFosFqsVWLRC
+          91YgbYVmVqhi/49///u/0NXc8qcd9NPhL6o1e1yW152OfTwfKk8k/8KhgfKf+/z25P+s3f/v5+WP/+/6RhnvOCfLbWdjn4+/
+          oe5PeVr/h+1uRmsLpB/CMxWeR6Fsgee+c0r5Vo989r/H+Vt5ZqjyehDSafDYz+H3gkz//1+B4dMk3HssgUd15RFYyiCNfnCB
+          bUFG5fatp//x9btF0WYoss3ORkMxp3TFUteKUmdldXbVsicZpmvJQJueYuX/ktA/EmUZHmOYNii/FFU3FOoWP3pza1KlwjYM
+          wnlRLb+lprvV9KiafqamPWoaX6ykaWqaoaYz1FRU08fVdJWa1qrpVjV9S02bimP5OayWPyn+6+IfZrm6rNRZNrdylVNYtayi
+          umyp82HcN5etKHOW3f/kP0B5AMtWUbqi8qkIXlFpdenKh+kuu6zGWV35zMMVq5ZVrsFyRU1VqXPpcgcE0aVPlVGce8ucthVP
+          Cc6ylZFSVcXcyur+NlAzv+yZBU7oRilFNYaSgidCJF7krMY6oUbhJrqPosoa5+DyA66KSB3ULChbtSwaY0E/VwvL1tKRQ01R
+          deVSwAEG+TWl1WWrID8H5KP8zygLvoGXBcsr1/QPhFlYXbqqBvSmbKBbxr62IkJWHV3lMteKMlK6atkK5OSpZRW5OdnLVqxg
+          XDVl1Wr26bLqVWUr1AL4zgQdk/Cg1qSpYktYHcvo1qt1OWpdip5JYRcxiSZ9VUJJvF/XqeliwfvqNCp8RBIzgp3PJJuGFCVV
+          JZbo/fEdFCclkUl5cnAt0Kb05sfSozRSb6SRqGMS2VeZgX4cN+LQ+t/cWI9jmQ39JWknJmnjcjDyZNOT7OnalPWAW5VUkuhP
+          6Ijr1HaxRSyXMJHTJuXEm+KqdCXaThW3DHCbbsAdkhA3RKs3JVTFlyg1gDs03j5Uq1+vM2mrNCVs0d//x5W/sB84J3sqw4wB
+          v1EC6S/hyXiM7v8Z7XDYB0A+BdKENLCNmIfUlQ6aDvlaSOfCprwY8kWQJo8F34c4kDbB8zzkOyBdbAR7ifQhXQdOcju2hXQ3
+          bO12Iw6kyy1KX/j/PS36NsOcRHxIq+C5gvUzGGbIPeD/Hgf6kFbCY4B8FaS18Hz1mJK6eYbJg/otkP4E/LAI+a2QfmQDepDv
+          hLTLpuBjytiVPKYpkfzf0q9I+T+gRm01bM3YSrZuf8X/StsrHa8cfaXzlb8rx1//778AumO1xgBOAAA=
+          '@
+          $body = @'
+          # keys<TAB>result; ~ sign, _ backspace, C clear, = evaluate
+          C	0
+          .5+1.25=	1.75
+          2+3*4=	14
+          3-5=+1=	-1
+          2.5*0.2=	0.5
+          1/3=	0.333333
+          1~/3=	-0.333333
+          200+10%=	220
+          2+*3=	6
+          2+=	2
+          2+==3=	5
+          9/0=	Cannot divide by zero
+          9/0=7	7
+          9/0=~	Cannot divide by zero
+          9/0=C	0
+          999999.999999+0.001=	Overflow
+          1000000	Overflow
+          999999.999999*1=	999999.999999
+          999999.999999~*1=	-999999.999999
+          999999.999999/999999.999999=	1
+          .1234567	0.123456
+          3..14	3.14
+          82_	8
+          12+_3=	15
+          2+3==	5
+          2+3=7	7
+          10/2*3=	15
+          9-6-2=	1
+          1.001~*.5=	-0.5005
+          1/0.001=	1000
+          10%	0.1
+          0~.005=	-0.005
+          .5___	0
+          3~_	0
+          0.003*0.001=	0.000003
+          3.25~=	-3.25
+          9+2~*3=	3
+          0.5+0.500=	1
+          1.999/0.001=	1999
+          200-10%=	180
+          200*10%=	20
+          200/10%=	2000
+          20+30+15%=	57.5
+          3*4+50%=	18
+          0.000001/2=	0
+          1.000001*1.000001=	1.000002
+          6/7=	0.857142
+          999999.999999+0.000001=	Overflow
+          999999.999999*999999.999999=	Overflow
+          999999.999999/999999.999999=	1
+          100+10~%=	90
+          100~-10%=	-90
+          500+1.234567%=	506.172835
+          80+20%=+10%=	105.6
+          1000*.001%=	0.01
+          999999.999999-0.000001=	999999.999998
+          0.000002~*0.500001=	-0.000001
+          1~/6=	-0.166666
+          '@
+          PutText 'vectors.tsv' (($body -replace "`r`n","`n") + "`n")
+          $body = @'
+          """Lossless contact sheets, no rendering/mocking. Inputs must be the probe's genuine 32-bit top-down BMPs."""
+          import json,struct,zlib,binascii
+          from pathlib import Path
+          def read_bmp(path):
+           b=Path(path).read_bytes();assert b[:2]==b'BM';off=struct.unpack_from('<I',b,10)[0];size,w,h,planes,bits=struct.unpack_from('<IiiHH',b,14);assert size==40 and h<0 and bits==32 and planes==1
+           rows=[]
+           for y in range(-h):
+            src=b[off+y*4*w:off+(y+1)*4*w];assert len(src)==4*w
+            rgb=bytearray(3*w);rgb[0::3]=src[2::4];rgb[1::3]=src[1::4];rgb[2::3]=src[0::4];rows.append(bytes(rgb))
+           return w,-h,rows
+          def chunk(tag,raw):return struct.pack('>I',len(raw))+tag+raw+struct.pack('>I',binascii.crc32(tag+raw))
+          def sheet(left,right,path):
+           a,ha,ai=read_bmp(left);b,hb,bi=read_bmp(right);h=max(ha,hb);gap=14;w=a+gap+b;fill=b'\xE5\xE7\xEB';rows=b''.join(b'\0'+(ai[y] if y<ha else fill*a)+fill*gap+(bi[y] if y<hb else fill*b) for y in range(h))
+           image=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+chunk(b'tEXt',b'Description\0Actual Windows captures. Left: Laju. Right: Rust.')+chunk(b'IDAT',zlib.compress(rows,9))+chunk(b'IEND',b'');Path(path).write_bytes(image)
+          
+          def png_for_bmp(src,path):
+              w,h,rows=read_bmp(src)
+              image=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(b''.join(b'\0'+r for r in rows),9))+chunk(b'IEND',b'')
+              Path(path).write_bytes(image)
+          '@
+          PutText 'contact_sheet.py' (($body -replace "`r`n","`n") + "`n")
+          $body = @'
+          """Synthetic two-language smoke, screenshot and runtime evidence on ONE Windows host.
+          
+          No dynamic operands from runner metadata, input transport, or callers. Requires exact
+          sha-matched Windows applications and a live GUI desktop. Samples are end-to-end Windows
+          dialog/message tests, not arithmetic-only timing. No build timing is attempted.
+          """
+          import ctypes as c
+          from ctypes import wintypes as w
+          from contextlib import contextmanager
+          from pathlib import Path
+          import hashlib,json,math,os,platform,random,statistics,struct,subprocess,sys,time
+          from contact_sheet import sheet,png_for_bmp
+          
+          V,I,U,Z,S=c.c_void_p,c.c_int,c.c_uint,c.c_size_t,c.c_ssize_t
+          u,g,k,p=(c.WinDLL(d,use_last_error=True) for d in ('user32','gdi32','kernel32','psapi'))
+          def bind(lib,name,r,*args):
+              f=getattr(lib,name);f.restype=r;f.argtypes=list(args);return f
+          CB=c.WINFUNCTYPE(I,V,S)
+          enum_windows=bind(u,'EnumWindows',I,CB,S)
+          win_pid=bind(u,'GetWindowThreadProcessId',U,V,c.POINTER(U))
+          visible=bind(u,'IsWindowVisible',I,V)
+          dlg_item=bind(u,'GetDlgItem',V,V,I)
+          window_class=bind(u,'GetClassNameW',I,V,c.POINTER(c.c_wchar),I)
+          send_msg=bind(u,'SendMessageTimeoutW',S,V,U,Z,S,U,U,c.POINTER(Z))
+          post=bind(u,'PostMessageW',I,V,U,Z,S)
+          set_dpi=bind(u,'SetProcessDpiAwarenessContext',I,V)
+          window_dpi=bind(u,'GetDpiForWindow',U,V)
+          window_client=bind(u,'GetClientRect',I,V,c.POINTER(w.RECT))
+          getdc=bind(u,'GetDC',V,V);release=bind(u,'ReleaseDC',I,V,V)
+          dc=bind(g,'CreateCompatibleDC',V,V);delete_dc=bind(g,'DeleteDC',I,V)
+          bitmap=bind(g,'CreateCompatibleBitmap',V,V,I,I)
+          select=bind(g,'SelectObject',V,V,V);delete=bind(g,'DeleteObject',I,V)
+          print_window=bind(u,'PrintWindow',I,V,V,U)
+          bits=bind(g,'GetDIBits',I,V,V,U,U,V,V,U)
+          class PM(c.Structure):
+              _fields_=[('cb',U),('faults',U)]+[(n,Z) for n in
+                        'peak_ws ws peak_pp pp peak_npp npp page peak_page private'.split()]
+          mem=bind(p,'GetProcessMemoryInfo',I,V,c.POINTER(PM),U)
+          times=bind(k,'GetProcessTimes',I,V,*([c.POINTER(w.FILETIME)]*4))
+          
+          KEYS='C~%/789*456-123+_0.='
+          LABELS=('C','±','%','÷','7','8','9','×','4','5','6','−','1','2','3','+','⌫','0','.','=')
+          EXPECTED={'laju':(35328,'ce504f96b9a611a2b6528c814d42e555fb5c7a6e91ac0a278732fcdf8cf835b7'),
+                    'rust':(19968,'6de2df68d7654b19383c985bad0a3413d0de3ebfc9e3e6435e049b2196063995')}
+          SCENES=(('clear','','','0'),
+                  ('equation','2+3*4=','2 + 3 × 4 =','14'),
+                  ('percent','200+10%=','200 + 20 =','220'),
+                  ('decimal','1/7=','1 ÷ 7 =','0.142857'),
+                  ('error','9/0=','9 ÷ 0 =','Cannot divide by zero'))
+          # Each batch: 64 complete logical calculations across six types (including reset).
+          # GUI controls are resolved before timing; exact number of messages is recorded.
+          WORK=(('C2+3*4=','14'),('C200+10%=','220'),('C1/7=','0.142857'),
+                ('C9/0=','Cannot divide by zero'),('C42_+8=','12'),('C3.25~=','-3.25'))
+          WORKLOAD=tuple(WORK[i%len(WORK)] for i in range(64))
+          
+          def send(h,msg,wp=0,lp=0):
+              result=Z()
+              if not h or not send_msg(h,msg,wp,lp,3,3000,c.byref(result)):
+                  raise RuntimeError(f'Dialog control missing or timed out at Windows message {msg:#x}')
+              return result.value
+          def klass(h):
+              text=c.create_unicode_buffer(64)
+              if not window_class(h,text,len(text)):raise c.WinError(c.get_last_error())
+              return text.value
+          def text(h):
+              size=send(h,14)
+              if size>2048:raise RuntimeError('Control text length exceeds fixed test bound')
+              value=c.create_unicode_buffer(size+1);send(h,13,len(value),c.addressof(value))
+              return value.value
+          def read_result(h):
+              return text(dlg_item(h,101)),text(dlg_item(h,102))
+          def memory(proc):
+              d=PM();d.cb=c.sizeof(d)
+              if not mem(int(proc._handle),c.byref(d),d.cb):raise c.WinError(c.get_last_error())
+              return {'working_set_bytes':d.ws,'peak_working_set_bytes':d.peak_ws,'private_bytes':d.private,
+                      'peak_pagefile_bytes':d.peak_page}
+          def cpu_ns(proc):
+              ft=[w.FILETIME() for _ in range(4)]
+              if not times(int(proc._handle),*(c.byref(f) for f in ft)):raise c.WinError(c.get_last_error())
+              return sum((f.dwHighDateTime<<32)+f.dwLowDateTime for f in ft[2:])*100
+          
+          def wait_ready(proc):
+              window=0
+              @CB
+              def visit(h,_):
+                  nonlocal window
+                  pid=U();win_pid(h,c.byref(pid))
+                  if pid.value==proc.pid and visible(h) and dlg_item(h,102) and dlg_item(h,220):
+                      window=h;return 0
+                  return 1
+              end=time.monotonic()+12
+              while time.monotonic()<end:
+                  if proc.poll() is not None:raise RuntimeError(f'Application exited early: {proc.returncode}')
+                  enum_windows(visit,0)
+                  if window and read_result(window)==('','0'):
+                      return window
+                  time.sleep(.001)
+              raise TimeoutError('No readable, visible ready dialog on this desktop')
+          
+          @contextmanager
+          def live(app):
+              # The calculator EXEs need nothing except Win32. Do not forward GitHub tokens, repository
+              # controls, credentials, or our fixture inputs to a native application process.
+              env={name:os.environ[name] for name in ('SYSTEMROOT','WINDIR','TEMP','TMP') if name in os.environ}
+              start=time.perf_counter_ns()
+              proc=subprocess.Popen([str(app)],cwd=app.parent,env=env)
+              h=0
+              try:
+                  h=wait_ready(proc)
+                  yield proc,h,time.perf_counter_ns()-start
+              finally:
+                  if h:post(h,0x10,0,0)
+                  try:proc.wait(timeout=3)
+                  except subprocess.TimeoutExpired:
+                      proc.kill();proc.wait();raise RuntimeError('Calculator failed native close')
+                  if proc.returncode!=0:raise RuntimeError(f'Unexpected Calculator native exit ({proc.returncode})')
+          
+          def controls(h):
+              if klass(h)!='#32770' or text(h)!='Calculator' or any(klass(dlg_item(h,i))!='Edit' for i in (101,102)):
+                  raise RuntimeError('Native dialog controls did not match the shared contract')
+              handles=dict(zip(KEYS,(dlg_item(h,201+i) for i in range(20))))
+              for i,(char,handle) in enumerate(handles.items()):
+                  if klass(handle)!='Button' or text(handle)!=LABELS[i]:raise RuntimeError(f'Wrong Win32 key {char}')
+              return handles
+          def press(handles,trace):
+              for key in trace:send(handles[key],0xF5)
+          def screenshot(h,path):
+              # PRINTWINDOW captures only our app's Win32 client, never desktop/session contents.
+              rc=w.RECT()
+              if not window_client(h,c.byref(rc)):raise c.WinError(c.get_last_error())
+              width,height=rc.right,rc.bottom
+              if not (100<=width<=3000 and 100<=height<=3000):raise RuntimeError('Unexpected screenshot geometry')
+              hwnd_dc=getdc(h);image_dc=dc(hwnd_dc);image=bitmap(hwnd_dc,width,height);old=select(image_dc,image)
+              if not all((hwnd_dc,image_dc,image,old)):raise c.WinError(c.get_last_error())
+              try:
+                  if not print_window(h,image_dc,3):raise RuntimeError('PrintWindow failed')
+                  select(image_dc,old)
+                  size=width*height*4
+                  header=struct.pack('<IiiHHIIiiII',40,width,-height,1,32,0,size,0,0,0,0)
+                  dib=c.create_string_buffer(header);pixels=c.create_string_buffer(size)
+                  if bits(hwnd_dc,image,0,height,pixels,dib,0)!=height:raise RuntimeError('GetDIBits failed')
+                  raw=bytearray(pixels.raw)
+                  if len(set(raw))<=5:raise RuntimeError('Blank frame')
+                  raw[3::4]=b'\xff'*(size//4)
+                  path.write_bytes(struct.pack('<2sIHHI',b'BM',54+size,0,0,54)+header+raw)
+                  return {'w':width,'h':height,'sha256':hashlib.sha256(raw).hexdigest()}
+              finally:
+                  select(image_dc,old);delete(image);delete_dc(image_dc);release(h,hwnd_dc)
+          
+          def proof(app,out,vectors):
+              out.mkdir()
+              with live(app) as (proc,h,_):
+                  buttons=controls(h)
+                  for trace,want in vectors+list(WORK):
+                      press(buttons,'C'+trace)
+                      if read_result(h)[1]!=want:raise RuntimeError(f'Expected {want!r} from {trace!r}, received {read_result(h)[1]!r}')
+                  press(buttons,'C')
+                  edit=dlg_item(h,101)
+                  for key in (0x63,0x6B,0x65,0x6A,0x62,0x0D):
+                      if not post(edit,0x100,key,1) or not post(edit,0x101,key,1):raise RuntimeError('Keyboard message failed')
+                  expiry=time.monotonic()+3
+                  while read_result(h)[1]!='13' and time.monotonic()<expiry:time.sleep(.015)
+                  if read_result(h)!=('3 + 5 × 2 =','13'):raise RuntimeError('Native numpad/Enter did not evaluate')
+                  shots={}
+                  for scene,trace,expr,res in SCENES:
+                      press(buttons,'C'+trace)
+                      if read_result(h)!=(expr,res):raise RuntimeError(f'Window state for {scene} differs from fixture: {read_result(h)!r}')
+                      # Same focus target on both apps avoids capturing whichever button last had focus.
+                      send(h,0x28,dlg_item(h,101),1) # WM_NEXTDLGCTL with explicit handle
+                      shots[scene]=screenshot(h,out/(scene+'.bmp'))
+                      png_for_bmp(out/(scene+'.bmp'),out/(scene+'.png'))
+                  return {'vectors':len(vectors),'windows_dpi':window_dpi(h),'numpad_enter':True,'screens':shots}
+          
+          def run(app):
+              with live(app) as (proc,h,ready):
+                  btn=controls(h);time.sleep(.250);idle=memory(proc);cpu_before=cpu_ns(proc);t=time.perf_counter_ns()
+                  for trace,_ in WORKLOAD:press(btn,trace)
+                  elapsed=time.perf_counter_ns()-t;cpu=cpu_ns(proc)-cpu_before;after=memory(proc)
+                  if read_result(h)[1]!=WORKLOAD[-1][1]:raise RuntimeError('Timed workload output differs')
+                  return {'ready_ns':ready,'ui_64_calculations_ns':elapsed,'process_cpu_workload_ns':cpu,
+                          'idle_working_set_bytes':idle['working_set_bytes'],'idle_private_bytes':idle['private_bytes'],
+                          'after_private_bytes':after['private_bytes'],'peak_working_set_bytes':after['peak_working_set_bytes'],
+                          'peak_pagefile_bytes':after['peak_pagefile_bytes']}
+          
+          def distribution(points):
+              p=sorted(points)
+              return {'count':len(p),'min':p[0],'p25':p[(len(p)-1)//4],'median':statistics.median(p),
+                      'p75':p[math.ceil(.75*len(p))-1],'p95':p[math.ceil(.95*len(p))-1],'max':p[-1]}
+          def summary(rows):
+              keys=list(rows[0]['laju'])
+              report={'laju':{},'rust':{},'laju_minus_rust':{}}
+              rand=random.Random(911)
+              for key in keys:
+                  for name in ('laju','rust'):report[name][key]=distribution([pair[name][key] for pair in rows])
+                  d=[pair['laju'][key]-pair['rust'][key] for pair in rows]
+                  z=distribution(d)
+                  boot=sorted(statistics.median(rand.choices(d,k=len(d))) for _ in range(4000))
+                  z['bootstrap_95pct_median_ci']=[boot[99],boot[3899]]
+                  report['laju_minus_rust'][key]=z
+              return report
+          def write(out,name,obj):
+              (out/(name+'.json')).write_text(json.dumps(obj,indent=2)+'\n',encoding='utf-8')
+          def main():
+              if len(sys.argv)!=4:raise SystemExit('Usage: python win_paired.py sealed-fixture-dir vector-file reports-dir')
+              if sys.platform!='win32' or c.sizeof(V)!=8 or platform.machine().lower() not in ('amd64','x86_64'):
+                  raise RuntimeError('Windows x64 required')
+              fixtures,vf,out=map(lambda x:Path(x).resolve(),sys.argv[1:]);out.mkdir(parents=True,exist_ok=True)
+              if (out/'metrics.json').exists():raise RuntimeError('Must use an empty or new output directory; stale results prohibited')
+              set_dpi(V(-4))
+              apps={n:fixtures/(n+'.exe') for n in EXPECTED}
+              for n,path in apps.items():
+                  b=path.read_bytes();size,h=EXPECTED[n]
+                  if len(b)!=size or hashlib.sha256(b).hexdigest()!=h:raise RuntimeError(f'{n} fixture is not the approved immutable file')
+                  pe=struct.unpack_from('<I',b,0x3c)[0]
+                  if b[:2]!=b'MZ' or b[pe:pe+6]!=b'PE\x00\x00d\x86':raise RuntimeError(f'{n} fixture is not PE x64')
+              if hashlib.sha256(vf.read_bytes()).hexdigest()!='6da9fbf79b9bd39a5861846c4e2ac90735fa6b76823c116b8bce77997e5a0604':
+                  raise RuntimeError('Wrong 58-case contract')
+              vectors=[tuple(line.split('\t')) for line in vf.read_text(encoding='utf-8').splitlines() if line and not line.startswith('#')]
+              if len(vectors)!=58:raise RuntimeError('Expected 58 validated fixtures')
+              write(out,'metadata',{'os':platform.platform(),'machine':platform.machine(),'cpu':os.getenv('PROCESSOR_IDENTIFIER'),
+                  'logical_processors':os.cpu_count(),'python':sys.version,'runner_image':os.getenv('ImageOS'),
+                  'runner_image_version':os.getenv('ImageVersion'),'release':EXPECTED,'size_unit':'bytes; standalone EXE only',
+                  'controlled_scope':'one Windows VM/desktop; no Wine; no cross-host normalization; local image and VM noise remain',
+                  'build_metrics':'not measured: fixture transit is not compilation; Laju native source-build not qualified'})
+              proofs={}
+              try:
+                  for n,app in apps.items():proofs[n]=proof(app,out/n,vectors)
+                  for scene,*_ in SCENES:
+                      sheet(out/'laju'/(scene+'.bmp'),out/'rust'/(scene+'.bmp'),out/(scene+'-LEFT-Laju-RIGHT-Rust.png'))
+                  differences=[s[0] for s in SCENES if proofs['laju']['screens'][s[0]]!=proofs['rust']['screens'][s[0]]]
+                  write(out,'parity',{'pixel_match':not differences,'different_scenes':differences,'apps':proofs})
+                  if differences or proofs['laju']['windows_dpi']!=proofs['rust']['windows_dpi']:
+                      raise RuntimeError(f'Pixel/DPI parity failed: {differences}; no comparative metrics emitted.')
+                  order=['laju','rust']*12;random.Random(42).shuffle(order);raw=[];controls_same_arm=[]
+                  for n in ('laju','rust','rust','laju'):run(apps[n]) # bare process warmup, excluded
+                  for first in order:
+                      second='rust' if first=='laju' else 'laju';raw.append({n:run(apps[n]) for n in (first,second)})
+                  for n in ('laju','rust','laju','rust'):controls_same_arm.append({'app':n,'samples':[run(apps[n]),run(apps[n])]})
+                  write(out,'metrics',{'units':'nanoseconds, bytes','order_first_app':order,'paired_samples':raw,
+                      'same_exe_noise_controls':controls_same_arm,'warmup_launches':4,'repeat_trace_count':len(WORKLOAD),
+                      'messages_per_timed_batch':sum(len(trace) for trace,_ in WORKLOAD),
+                      'summary':summary(raw),'start':'Popen entry to visible/readable initial calculator, warm OS cache, ~1ms poll',
+                      'runtime':'click-to-return WM_COMMAND with UI updates, synchronous host IPC included; not raw arithmetic',
+                      'cpu':'kernel+user process CPU (Windows coarse accounting, 0 is below reported resolution)',
+                      'ram':'per-process Win32 counters; PeakWorkingSet includes resident shared pages, private bytes includes private commit',
+                      'statistics':'24 paired launches, balanced 12 AB/12 BA, median and empirical p95; bootstrap CI on paired median difference, no population claim'})
+              except Exception as e:
+                  write(out,'blocked',{'stage':'native execution or parity','error':str(e)});raise
+          if __name__=='__main__':main()
+          '@
+          PutText 'win_paired.py' (($body -replace "`r`n","`n") + "`n")
+          
+          $env:PYTHONUTF8 = '1'
+          python -I -c "import sys; assert sys.version_info >= (3, 10)"
+          if ($LASTEXITCODE -ne 0) { throw 'Python >=3.10 required on Windows runner' }
+          python (Join-Path $root 'win_paired.py') $sealed (Join-Path $root 'vectors.tsv') $results
+          if ($LASTEXITCODE -ne 0) { throw 'Native parity/benchmark failed; inspect only generated diagnostic captures' }
+      - name: Upload window-only PNGs and structured results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: calculator-v2-window-evidence
+          path: |
+            ${{ runner.temp }}/calculator-pair-results/*.json
+            ${{ runner.temp }}/calculator-pair-results/*.png
+            ${{ runner.temp }}/calculator-pair-results/laju/*.png
+            ${{ runner.temp }}/calculator-pair-results/rust/*.png
+          if-no-files-found: warn
+          retention-days: 3
