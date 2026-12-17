@@ -531,7 +531,63 @@ actual=0; "$d/main" || actual=$?
 test "$actual" -eq 42
 ```
 
-The next helper, `is_keyword`, needs a different signature, forwarding an
-existing slice with computed offsets, and statement-level conditional
-returns. This milestone neither compiles the complete lexer nor adds
-Windows support.
+The slice-range extension below adds the next helper, `is_keyword`. The
+standalone profile does not yet compile the complete lexer or add Windows
+support.
+
+### Borrowed slice ranges and conditional returns (Linux experiment)
+
+The third predicate signature, `(&[u8], usize, usize) -> bool`, adds a
+second unsigned parameter. It is distinct from the byte-pair signature.
+A call from an ordinary condition takes a string-literal slice and two
+decimal `usize` literals. The second number is application metadata
+(for example, the requested keyword length), not the memory extent.
+The caller supplies the actual slice length independently in RSI;
+the offsets arrive in RDX and RCX via the internal System V contract.
+
+A slice-range predicate may have consecutive `if condition { return expr; }`
+statements, then a mandatory terminal return. Boolean literals and the
+existing short-circuit operators are supported. An unsigned comparison
+starts with an index parameter; the other operand is a `usize` parameter
+or literal. Checked addition by one such literal is allowed. Statement
+nesting, `else`, local declarations and loops are outside this slice.
+
+A slice-range predicate can call a previously declared byte-pair
+predicate with its original slice, a checked unsigned offset expression,
+and two byte literals. The internal call reuses exactly the original
+pointer and extent; it cannot manufacture a slice or enlarge it. Each
+called predicate still checks every byte load. Offset overflow and
+executed out-of-bounds reads trap with exit 101, but neither skipped logic
+operands nor skipped statement blocks evaluate those expressions.
+
+The `lexer-is-keyword.laju` fixture has the exact `bytes_eq` and
+`is_keyword` definitions and must exit 42. `slice-range-forward-overflow.laju`
+must compile and exit 101. The invalid-borrow (including an unreachable
+bad branch) and missing-return fixtures must not produce output. A
+short live replay of the actual source against an expected token list:
+
+```sh
+set -eu
+d=$(mktemp -d)
+trap 'rm -f "$d/input" "$d/main" "$d/routines"; rmdir "$d"' EXIT
+sed -n '/^fn bytes_eq(/,/^fn is_two_byte_symbol(/p' src/compiler/lexer.laju |
+  sed '$d' > "$d/routines"
+test -s "$d/routines"
+for token in fn if as in let var pub for use mut else true enum while match false break const return struct unsafe continue   Fn user usage not_a_keyword; do
+  case "$token" in Fn|user|usage|not_a_keyword) want=41 ;; *) want=42 ;; esac
+  cat "$d/routines" > "$d/input"
+  printf 'fn main() i32 { return if is_keyword("xx%sxx", 2, %s) { 42 } else { 41 }; }\n' "$token" "${#token}" >> "$d/input"
+  "$STAGE0" < "$d/input" > "$d/main"
+  chmod u+x "$d/main"
+  actual=0; "$d/main" || actual=$?
+  test "$actual" -eq "$want"
+done
+```
+
+This exercises real lexer helpers, not the full token stream or a
+self-hosting compiler. The standalone core source already exceeds the
+unchanged 65,536-byte single-input cap. A separate bootstrap milestone
+should split front end, backend emission and host glue into bounded
+modules with independently checked imports and deterministic linking;
+concatenating them again would not remove the limit. Nothing in this
+slice changes the experimental seed or defines an FFI ABI.

@@ -1,0 +1,14 @@
+fn bytes_eq(source: &[u8], start: usize, a: u8, b: u8) bool {
+    return source[start] == a && source[start + 1] == b;
+}
+
+fn invalid(bytes: &[u8], start: usize, len: usize) bool {
+    if false {
+        return bytes_eq(len, start, 102, 110);
+    }
+    return true;
+}
+
+fn main() i32 {
+    return if invalid("fn", 0, 2) { 42 } else { 0 };
+}

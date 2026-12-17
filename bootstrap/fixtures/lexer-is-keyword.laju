@@ -1,0 +1,56 @@
+fn bytes_eq(source: &[u8], start: usize, a: u8, b: u8) bool {
+    return source[start] == a && source[start + 1] == b;
+}
+
+fn is_keyword(source: &[u8], start: usize, len: usize) bool {
+    if len == 2 {
+        return bytes_eq(source, start, 102, 110)      // fn
+            || bytes_eq(source, start, 105, 102)      // if
+            || bytes_eq(source, start, 97, 115)       // as
+            || bytes_eq(source, start, 105, 110);     // in
+    }
+    if len == 3 {
+        return (source[start] == 108 && bytes_eq(source, start + 1, 101, 116))   // let
+            || (source[start] == 118 && bytes_eq(source, start + 1, 97, 114))    // var
+            || (source[start] == 112 && bytes_eq(source, start + 1, 117, 98))    // pub
+            || (source[start] == 102 && bytes_eq(source, start + 1, 111, 114))   // for
+            || (source[start] == 117 && bytes_eq(source, start + 1, 115, 101))   // use
+            || (source[start] == 109 && bytes_eq(source, start + 1, 117, 116));  // mut
+    }
+    if len == 4 {
+        return (bytes_eq(source, start, 101, 108) && bytes_eq(source, start + 2, 115, 101))  // else
+            || (bytes_eq(source, start, 116, 114) && bytes_eq(source, start + 2, 117, 101))  // true
+            || (bytes_eq(source, start, 101, 110) && bytes_eq(source, start + 2, 117, 109)); // enum
+    }
+    if len == 5 {
+        return (bytes_eq(source, start, 119, 104) && source[start + 2] == 105
+                && bytes_eq(source, start + 3, 108, 101))                                     // while
+            || (bytes_eq(source, start, 109, 97) && source[start + 2] == 116
+                && bytes_eq(source, start + 3, 99, 104))                                      // match
+            || (bytes_eq(source, start, 102, 97) && source[start + 2] == 108
+                && bytes_eq(source, start + 3, 115, 101))                                     // false
+            || (bytes_eq(source, start, 98, 114) && source[start + 2] == 101
+                && bytes_eq(source, start + 3, 97, 107))                                     // break
+            || (bytes_eq(source, start, 99, 111) && source[start + 2] == 110
+                && bytes_eq(source, start + 3, 115, 116));                                   // const
+    }
+    if len == 6 {
+        return (bytes_eq(source, start, 114, 101) && bytes_eq(source, start + 2, 116, 117)
+                && bytes_eq(source, start + 4, 114, 110))                                     // return
+            || (bytes_eq(source, start, 115, 116) && bytes_eq(source, start + 2, 114, 117)
+                && bytes_eq(source, start + 4, 99, 116))                                      // struct
+            || (bytes_eq(source, start, 117, 110) && bytes_eq(source, start + 2, 115, 97)
+                && bytes_eq(source, start + 4, 102, 101));                                    // unsafe
+    }
+    if len == 8 {
+        return bytes_eq(source, start, 99, 111) && bytes_eq(source, start + 2, 110, 116)
+            && bytes_eq(source, start + 4, 105, 110) && bytes_eq(source, start + 6, 117, 101); // continue
+    }
+    return false;
+}
+
+fn main() i32 {
+    let nested: i32 = if is_keyword("xxcontinue", 2, 8) { 20 } else { 0 };
+    let prefix: i32 = if is_keyword("useful", 0, 3) { 20 } else { 0 };
+    return nested + prefix + if is_keyword("useful", 0, 6) { 0 } else { 2 };
+}

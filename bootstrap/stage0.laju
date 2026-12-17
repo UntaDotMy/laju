@@ -103,7 +103,7 @@ fn keyword(source: &[u8], build: &mut Build, wanted: &[u8]) {
 }
 
 // Nonzero result: low 16 bits are the scratch code offset, high 16 bits
-// are the i32 arity (0..2) or predicate signature (3..4). Entries are committed
+// are the i32 arity (0..2) or predicate signature (3..5). Entries are committed
 // only after emitting a nonempty helper, so its starting offset fits.
 fn lookup(source: &[u8], build: &Build, scratch: &[u8]) usize {
     var index: usize = 0;
@@ -305,7 +305,7 @@ fn atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
         build.bad = true; return;
     }
     let arity: usize = helper >> 16;
-    // Neither of the typed predicate signatures returns an i32.
+    // Typed predicate signatures do not return an i32.
     if arity > 2 { build.bad = true; return; }
     if arity == 0 {
         expect(source, build, 41);
@@ -839,8 +839,8 @@ fn compare_and_branch(source: &[u8], build: &mut Build, scratch: &mut [u8],
         if signature >= 3 && parameter_index(source, build) == 0
             && local_index(source, build, scratch) == 0 {
             expect(source, build, 40);
-            if signature == 4 {
-                emit_slice_arguments(source, build, scratch);
+            if signature >= 4 {
+                emit_slice_arguments(source, build, scratch, signature);
             } else {
                 let value: i32 = byte_literal(source, build);
                 expect(source, build, 41);
@@ -965,7 +965,7 @@ fn read_parameter_name(source: &[u8], build: &mut Build) {
 }
 
 // Only a small set of exactly typed signatures is accepted. Tags 0..2
-// identify i32 arities; 3 and 4 are distinct, condition-only predicates.
+// identify i32 arities; 3..5 are distinct, condition-only predicates.
 fn read_signature(source: &[u8], build: &mut Build) usize {
     if take(source, build, 41) { return 0; }
     read_parameter_name(source, build);
@@ -977,7 +977,13 @@ fn read_signature(source: &[u8], build: &mut Build) usize {
         expect(source, build, 44);
         read_parameter_name(source, build); keyword(source, build, "usize");
         expect(source, build, 44);
-        read_parameter_name(source, build); keyword(source, build, "u8");
+        read_parameter_name(source, build);
+        if !word(source, build) { build.bad = true; return 0; }
+        if word_is(source, build, "usize") {
+            expect(source, build, 41);
+            return 5;
+        }
+        if !word_is(source, build, "u8") { build.bad = true; return 0; }
         expect(source, build, 44);
         read_parameter_name(source, build); keyword(source, build, "u8");
         expect(source, build, 41);
@@ -1145,7 +1151,8 @@ fn immediate64(build: &mut Build, scratch: &mut [u8], value: usize) {
 // at a call site is a decoded string literal in this ELF's read-only load.
 // A slice consumes rdi/rsi (data/length); usize is in rdx, the bytes are
 // in ecx/r8d. Empty slices have length zero and no load can access them.
-fn emit_slice_arguments(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+fn emit_slice_arguments(source: &[u8], build: &mut Build, scratch: &mut [u8],
+    signature: usize) {
     let skip: usize = near_jump(build, scratch, 0xE9);
     let payload: usize = build.next;
     literal_payload(source, build, scratch);
@@ -1153,9 +1160,16 @@ fn emit_slice_arguments(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     expect(source, build, 44);
     let index: usize = index_literal(source, build);
     expect(source, build, 44);
-    let first: i32 = byte_literal(source, build);
-    expect(source, build, 44);
-    let second: i32 = byte_literal(source, build);
+    var length: usize = 0;
+    var first: i32 = 0;
+    var second: i32 = 0;
+    if signature == 5 {
+        length = index_literal(source, build);
+    } else {
+        first = byte_literal(source, build);
+        expect(source, build, 44);
+        second = byte_literal(source, build);
+    }
     expect(source, build, 41);
     if build.bad { return; }
     patch_here(build, scratch, skip);
@@ -1166,6 +1180,15 @@ fn emit_slice_arguments(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     emit(build, scratch, 0xBE); immediate(build, scratch, count as u32); // mov esi,count
     emit(build, scratch, 0x48); emit(build, scratch, 0xBA); // mov rdx,index
     immediate64(build, scratch, index);
+    if signature == 5 {
+        emit(build, scratch, 0x48); emit(build, scratch, 0xB9); // mov rcx,length
+        immediate64(build, scratch, length);
+    } else {
+        emit_byte_arguments(build, scratch, first, second);
+    }
+}
+
+fn emit_byte_arguments(build: &mut Build, scratch: &mut [u8], first: i32, second: i32) {
     emit(build, scratch, 0xB9); immediate(build, scratch, first as u32);
     emit(build, scratch, 0x41); emit(build, scratch, 0xB8);
     immediate(build, scratch, second as u32);
@@ -1179,25 +1202,35 @@ fn spill_slice_arguments(build: &mut Build, scratch: &mut [u8]) {
     emit(build, scratch, 0x75); emit(build, scratch, 0xF0); // [rbp-16] = len
     emit(build, scratch, 0x48); emit(build, scratch, 0x89);
     emit(build, scratch, 0x55); emit(build, scratch, 0xE8); // [rbp-24] = index
+    if build.parameters == 3 {
+        emit(build, scratch, 0x48); emit(build, scratch, 0x89);
+        emit(build, scratch, 0x4D); emit(build, scratch, 0xE0); // [rbp-32] = length
+        return;
+    }
     emit(build, scratch, 0x89); emit(build, scratch, 0x4D);
     emit(build, scratch, 0xE4); // [rbp-28] = first byte
     emit(build, scratch, 0x44); emit(build, scratch, 0x89);
     emit(build, scratch, 0x45); emit(build, scratch, 0xE0); // [rbp-32] = second
 }
 
-fn emit_checked_slice_load(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
-    expect(source, build, 91);
+// A full-width unsigned literal or an appropriately typed parameter,
+// optionally followed by one checked unsigned addition. Result in RAX.
+fn emit_predicate_index(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     space(source, build);
     if digit(peek(source, build)) {
         let index: usize = index_literal(source, build);
         emit(build, scratch, 0x48); emit(build, scratch, 0xB8); // mov rax,index
         immediate64(build, scratch, index);
     } else {
-        if !word(source, build) || parameter_index(source, build) != 2 {
+        if !word(source, build) { build.bad = true; return; }
+        let slot: usize = parameter_index(source, build);
+        if slot != 2 && (build.parameters != 3 || slot != 3) {
             build.bad = true; return;
         }
         emit(build, scratch, 0x48); emit(build, scratch, 0x8B);
-        emit(build, scratch, 0x45); emit(build, scratch, 0xE8); // rax = index
+        emit(build, scratch, 0x45);
+        if slot == 2 { emit(build, scratch, 0xE8); } // index
+        else { emit(build, scratch, 0xE0); } // requested length
     }
     if take(source, build, 43) {
         let offset: usize = index_literal(source, build);
@@ -1210,6 +1243,11 @@ fn emit_checked_slice_load(source: &[u8], build: &mut Build, scratch: &mut [u8])
         exit_code(build, scratch, 101);
         patch_here(build, scratch, no_carry);
     }
+}
+
+fn emit_checked_slice_load(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    expect(source, build, 91);
+    emit_predicate_index(source, build, scratch);
     expect(source, build, 93);
     if build.bad { return; }
     emit(build, scratch, 0x48); emit(build, scratch, 0x3B);
@@ -1238,7 +1276,7 @@ fn emit_slice_operand(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
         emit_checked_slice_load(source, build, scratch);
         return;
     }
-    if index < 3 { build.bad = true; return; }
+    if index < 3 || build.parameters != 4 { build.bad = true; return; }
     emit(build, scratch, 0x8B); emit(build, scratch, 0x45);
     if index == 3 { emit(build, scratch, 0xE4); }
     else { emit(build, scratch, 0xE0); }
@@ -1283,6 +1321,10 @@ fn predicate_atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     }
     if build.parameters == 4 {
         emit_slice_comparison(source, build, scratch);
+        return;
+    }
+    if build.parameters == 3 {
+        emit_slice_range_atom(source, build, scratch);
         return;
     }
     let original: usize = build.cursor;
@@ -1384,21 +1426,119 @@ fn predicate_or(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     finish_predicate_chain(build, scratch, pending);
 }
 
+// A checked borrow forwards exactly the caller's pointer/len pair and
+// a freshly evaluated usize offset. It cannot replace or widen the slice.
+// Only a previously declared slice/usize/byte/byte predicate is callable.
+fn emit_borrowed_predicate_call(source: &[u8], build: &mut Build, scratch: &mut [u8],
+    helper: usize) {
+    if !word(source, build) || parameter_index(source, build) != 1 {
+        build.bad = true; return;
+    }
+    expect(source, build, 44);
+    emit_predicate_index(source, build, scratch);
+    expect(source, build, 44);
+    let first: i32 = byte_literal(source, build);
+    expect(source, build, 44);
+    let second: i32 = byte_literal(source, build);
+    expect(source, build, 41);
+    if build.bad { return; }
+    emit(build, scratch, 0x48); emit(build, scratch, 0x89);
+    emit(build, scratch, 0xC2); // mov rdx,rax
+    emit(build, scratch, 0x48); emit(build, scratch, 0x8B);
+    emit(build, scratch, 0x7D); emit(build, scratch, 0xF8); // mov rdi,[rbp-8]
+    emit(build, scratch, 0x48); emit(build, scratch, 0x8B);
+    emit(build, scratch, 0x75); emit(build, scratch, 0xF0); // mov rsi,[rbp-16]
+    emit_byte_arguments(build, scratch, first, second);
+    emit_call(build, scratch, helper & 65535);
+}
+
+fn emit_unsigned_comparison(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    emit_predicate_index(source, build, scratch);
+    let signed_inverse: u8 = false_branch(source, build);
+    if build.bad { return; }
+    save_left(build, scratch);
+    emit_predicate_index(source, build, scratch);
+    if build.bad { return; }
+    emit(build, scratch, 0x59); // pop rcx
+    build.stack = build.stack - 1;
+    emit(build, scratch, 0x48); emit(build, scratch, 0x39);
+    emit(build, scratch, 0xC1); // cmp rcx,rax
+    var unsigned_inverse: u8 = signed_inverse;
+    if signed_inverse == 0x8F { unsigned_inverse = 0x87; } // > → above
+    if signed_inverse == 0x8D { unsigned_inverse = 0x83; } // >= → above/equal
+    if signed_inverse == 0x8C { unsigned_inverse = 0x82; } // < → below
+    if signed_inverse == 0x8E { unsigned_inverse = 0x86; } // <= → below/equal
+    emit_predicate_result(build, scratch, unsigned_inverse);
+}
+
+fn emit_slice_range_atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    let original: usize = build.cursor;
+    if word(source, build) {
+        let slot: usize = parameter_index(source, build);
+        if slot == 0 {
+            let yes: bool = word_is(source, build, "true");
+            if yes || word_is(source, build, "false") {
+                emit(build, scratch, 0xB8);
+                if yes { immediate(build, scratch, 1); }
+                else { immediate(build, scratch, 0); }
+                return;
+            }
+            let helper: usize = lookup(source, build, scratch);
+            if helper >> 16 != 4 { build.bad = true; return; }
+            expect(source, build, 40);
+            emit_borrowed_predicate_call(source, build, scratch, helper);
+            return;
+        }
+        build.cursor = original;
+        if slot >= 2 {
+            emit_unsigned_comparison(source, build, scratch);
+            return;
+        }
+    }
+    build.cursor = original;
+    emit_slice_comparison(source, build, scratch);
+}
+
+// A small statement layer: consecutive if/return blocks, then the
+// required ordinary terminal return. Both selected and skipped branches
+// are parsed and emitted. No extra declaration scopes or else grammar.
+fn emit_early_predicate_returns(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    var start: usize = build.cursor;
+    while !build.bad && word(source, build) && word_is(source, build, "if") {
+        predicate_or(source, build, scratch);
+        expect(source, build, 123);
+        if build.bad { return; }
+        emit(build, scratch, 0x85); emit(build, scratch, 0xC0); // test eax,eax
+        let skip: usize = near_jump(build, scratch, 0x84); // je next statement
+        keyword(source, build, "return");
+        predicate_or(source, build, scratch);
+        expect(source, build, 59); expect(source, build, 125);
+        if build.bad { return; }
+        emit(build, scratch, 0xC9); emit(build, scratch, 0xC3); // leave; ret
+        patch_here(build, scratch, skip);
+        start = build.cursor;
+    }
+    build.cursor = start;
+}
+
 fn emit_byte_predicate(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     keyword(source, build, "bool");
     expect(source, build, 123);
-    keyword(source, build, "return");
     if build.bad { return; }
     // System V: preserve the incoming byte across nested calls and keep
     // the stack 16-byte aligned at each call site.
     emit(build, scratch, 0x55); emit(build, scratch, 0x48);
     emit(build, scratch, 0x89); emit(build, scratch, 0xE5);
-    if build.parameters == 4 {
+    if build.parameters >= 3 {
         spill_slice_arguments(build, scratch);
     } else {
         emit_stack_frame(build, scratch, 16);
         emit(build, scratch, 0x89); emit(build, scratch, 0x7D); emit(build, scratch, 0xFC);
     }
+    if build.parameters == 3 {
+        emit_early_predicate_returns(source, build, scratch);
+    }
+    keyword(source, build, "return");
     predicate_or(source, build, scratch);
     expect(source, build, 59); expect(source, build, 125);
     if build.bad || build.depth != 0 || build.stack != 0 { build.bad = true; return; }

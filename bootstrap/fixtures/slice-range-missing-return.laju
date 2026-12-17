@@ -1,0 +1,9 @@
+fn invalid(bytes: &[u8], start: usize, len: usize) bool {
+    if len == 2 {
+        return true;
+    }
+}
+
+fn main() i32 {
+    return if invalid("fn", 0, 2) { 42 } else { 0 };
+}

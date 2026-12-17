@@ -1,0 +1,14 @@
+fn bytes_eq(source: &[u8], start: usize, a: u8, b: u8) bool {
+    return source[start] == a && source[start + 1] == b;
+}
+
+fn checked(bytes: &[u8], start: usize, len: usize) bool {
+    if len == 2 {
+        return bytes_eq(bytes, start + 1, 102, 110);
+    }
+    return false;
+}
+
+fn main() i32 {
+    return if checked("fn", 18446744073709551615, 2) { 42 } else { 0 };
+}
