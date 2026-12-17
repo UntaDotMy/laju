@@ -58,10 +58,12 @@ explicit casts, memory operations, bounds checks, calls, branches, switch,
 trap, and return. Lowering covers scalar expressions, bindings, assignment
 to named locals, calls, branches, loops, break, continue, and returns.
 
-The validator rejects missing terminators, invalid targets, duplicate SSA
-definitions, and operands used before definition in block order. A later
-dominance pass may accept a value defined in a dominating predecessor; it
-must never accept a use with no definition.
+The validator rejects invalid targets, terminators, instruction ownership and
+chains, and duplicate or missing SSA definitions. Within a block the definition
+must precede use. A cross-block definition must dominate its reachable use
+regardless of block storage order. The
+[LIR validator cases](../tests/lir-validation/README.md) document the
+development checks and native tests still to run.
 
 ## Acceptance boundary
 
