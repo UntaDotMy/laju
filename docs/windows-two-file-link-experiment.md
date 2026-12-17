@@ -26,3 +26,7 @@ The associated scoped CI job checks the exact two independently
 verified PEs on a native Windows x64 runner. A green result there
 would qualify only these target fixtures, not compile Laju code on
 Windows, reproduce the compiler in CI, or qualify production support.
+
+A result qualifies this narrow target only when the Windows job logs
+both pinned SHA-256 values and exact child exit codes 42 and 137, with
+empty standard streams. A queued or unavailable runner is not a pass.
