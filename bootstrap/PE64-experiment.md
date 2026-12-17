@@ -88,8 +88,8 @@ guaranteed to terminate. Overflow or a computed return outside 0–255
 terminates with status 101; that runtime check is not the frozen
 compile-time constant-evaluation contract.
 
-Non-literal emission requires at least 1400 scratch bytes and accepts at
-most 512 bytes of machine code; input still has the 64 KiB bound. All
+Non-literal emission requires at least 1400 scratch bytes. This milestone
+originally allowed at most 512 bytes of machine code; input still has the 64 KiB bound. All
 three buffers are caller-owned and non-aliasing. Failure leaves output
 unchanged. The entry uses a fixed 56-byte Win64 frame with 32 bytes of
 home space and nonoverlapping temporary slots. The PE includes a
@@ -206,9 +206,51 @@ The separately preserved stdin verifier has SHA-256
 LAJU_CHECKOUT=/path/to/stdin/laju python3 /path/to/external/verify_stage0_pe64_stdin.py /path/to/seed-prototype --export /path/to/empty/export
 ```
 
+These exact echo bytes [passed with anonymous pipes on Windows Server 2022 x64](https://github.com/UntaDotMy/laju/actions/runs/50075499352/job/154381960264).
 This is an echo of **one byte**, not an implementation of streaming
 standard I/O or a calculator. The calculator needs repeated reads and
 writes within functions/loops, additional locals, helper calls, broader
 control flow, signed division for parsing and formatting, distinct
 stderr output, and suitable buffering/flush behavior. The compiler
 still runs on Linux only.
+
+## Variable-size .text and relocated imports
+
+The fixed-base PE pilot now accepts up to 16 KiB of emitted machine code
+for this source subset, provided caller scratch and output fit. The
+input still has a 64 KiB bound; computed scratch includes an 888-byte
+prefix and requires at least 1400 bytes. The target reserves up to 64
+import fixup records, validates bounded code sizes before alignment,
+then aligns section file locations to 512 bytes and image RVAs to
+4096 bytes. The import, unwind and section metadata use those computed
+locations. Programs fitting in the old 512-byte sector use exactly
+the earlier layout. No relocations or ASLR are claimed by this pilot.
+See Microsoft's [PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format).
+
+The source-created test images contain 704 and 4348 bytes of machine
+code. The latter moves the import address table from the first
+adjacent page to RVA `0x3050`, and exercises that address through the
+stdout and exit calls. Windows proof for these two images is tracked
+separately from the compiler itself.
+
+Two clean Linux compiler builds matched
+`c1f233d1f6e88b6b818a4abb693a13f114ad7e253c39b51cea543d332136bd84`,
+from source/adapter SHA-256
+`8dc040bd61e9d319536a45c83f244caacb910a8d0fff7cba7e8d621683621af9`.
+The replay ran 12 machine-code cases via a Win64 import stand-in,
+verified ten exact alignment/capacity boundaries and four native
+output-buffer sentinels, and rejected over-limit inputs on both builds.
+Prior Linux exit images and prior Windows literal, computed, stdout
+and stdin outputs matched byte-for-byte.
+
+The external layout verifier SHA-256 is
+`987f43099005c3325350aaf68b7cbd5bd5485dbe8bdee958764299c7aba51e98`.
+Reproduce with the same trusted development seed:
+
+```sh
+LAJU_CHECKOUT=/path/to/paged/laju python3 /path/to/external/verify_stage0_pe64_layout.py /path/to/seed-prototype --export /path/to/empty/export
+```
+
+See [fixture expectations](../tests/windows-layout/README.md). This change
+does not add additional language forms, a Windows host compiler, or a
+calculator.

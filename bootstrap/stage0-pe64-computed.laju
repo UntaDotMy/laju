@@ -6,6 +6,7 @@ struct PeProgram {
     trap_head: usize,
     finish_head: usize,
     stdin: bool,
+    imports: usize,
     operations: usize,
 }
 
@@ -94,7 +95,7 @@ fn pe_local(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeP
         expect(source, build, 41);
         if build.bad { return; }
         program.stdin = true;
-        pe_stdin_byte(build, code);
+        pe_stdin_byte(build, code, program);
     } else {
         pe_expression(source, build, code, program);
     }
@@ -149,11 +150,39 @@ fn pe_if_return(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut
     patch_branch(build, code, skip, build.next);
 }
 
-// Encode a RIP-relative call through the image's named import address table.
-fn pe_call_import(build: &mut Build, code: &mut [u8], index: usize, io: u8) {
+// Leave a rel32 placeholder and record the import and code offset in the
+// scratch prefix. It is resolved only after .text is sized and .idata placed.
+fn pe_call_import(build: &mut Build, code: &mut [u8], program: &mut PeProgram, import: usize) {
+    if program.imports == 64 { build.bad = true; return; }
     emit(build, code, 0xff); emit(build, code, 0x15);
-    let next_rva: usize = 0x1000 + build.next - 888 + 4;
-    immediate(build, code, (pe_iat_rva(index, io) - next_rva) as u32);
+    let at: usize = build.next;
+    immediate(build, code, 0);
+    if build.bad { return; }
+    let slot: usize = program.imports * 8;
+    put32(code, slot, at as u32);
+    put32(code, slot + 4, import as u32);
+    program.imports = program.imports + 1;
+}
+
+fn pe_patch_imports(build: &mut Build, code: &mut [u8], program: &PeProgram, layout: &PeLayout, io: u8) {
+    var maximum: usize = 0;
+    if io == 2 { maximum = 5; } else { if io == 1 { maximum = 2; } }
+    var i: usize = 0;
+    while i < program.imports {
+        let at: usize = get32(code, i * 8) as usize;
+        let import: usize = get32(code, i * 8 + 4) as usize;
+        if at < 890 || at > build.next - 4 || import > maximum
+            || code[at - 2] != 0xff || code[at - 1] != 0x15 {
+            build.bad = true; return;
+        }
+        let next_rva: usize = 0x1000 + at - 888 + 4;
+        let target: usize = layout.idata_rva + pe_iat_offset(import, io);
+        if target < next_rva || target - next_rva > 2147483647 {
+            build.bad = true; return;
+        }
+        put32(code, at, (target - next_rva) as u32);
+        i = i + 1;
+    }
 }
 
 fn pe_io_args(build: &mut Build, code: &mut [u8]) {
@@ -168,10 +197,10 @@ fn pe_io_args(build: &mut Build, code: &mut [u8]) {
 // Terminal one-byte write. The selected form does not use local values or
 // spills after this point, so the first spill area can serve as stack arg 5.
 // Failures branch to the same status-101 path as attempt to return -2.
-fn pe_stdout_byte(build: &mut Build, code: &mut [u8], program: &mut PeProgram, io: u8) {
+fn pe_stdout_byte(build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
     pe_slot(build, code, 0x88, 40); // mov [rsp+40],al
     emit(build, code, 0xb9); immediate(build, code, 0xfffffff5); // STD_OUTPUT_HANDLE
-    pe_call_import(build, code, 1, io);
+    pe_call_import(build, code, program, 1);
     emit(build, code, 0x48); emit(build, code, 0x85); emit(build, code, 0xc0); // test rax,rax
     pe_trap_jump(build, code, program, 0x84);
     immediate(build, code, 0xfff88348); // cmp rax,-1 (INVALID_HANDLE_VALUE)
@@ -179,7 +208,7 @@ fn pe_stdout_byte(build: &mut Build, code: &mut [u8], program: &mut PeProgram, i
 
     emit(build, code, 0x48); emit(build, code, 0x89); emit(build, code, 0xc1); // HANDLE in rcx
     pe_io_args(build, code);
-    pe_call_import(build, code, 2, io);
+    pe_call_import(build, code, program, 2);
     emit(build, code, 0x85); emit(build, code, 0xc0); // test WriteFile's BOOL
     pe_trap_jump(build, code, program, 0x84);
     immediate(build, code, 0x2c247c83); emit(build, code, 1); // cmp dword [rsp+44],1
@@ -190,9 +219,9 @@ fn pe_stdout_byte(build: &mut Build, code: &mut [u8], program: &mut PeProgram, i
 // The initializer has no live expression temporaries. Use byte [rsp+41] for
 // the FILE_TYPE_PIPE flag, qword [rsp+48] for the handle, and pe_io_args slots
 // for the Win32 call. Return the language result in eax (byte, -1 EOF, -2 error).
-fn pe_stdin_byte(build: &mut Build, code: &mut [u8]) {
+fn pe_stdin_byte(build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
     emit(build, code, 0xb9); immediate(build, code, 0xfffffff6); // STD_INPUT_HANDLE
-    pe_call_import(build, code, 1, 2);
+    pe_call_import(build, code, program, 1);
     var fail: usize = 0;
     emit(build, code, 0x48); emit(build, code, 0x85); emit(build, code, 0xc0); // test rax,rax
     fail = pe_link_jump(build, code, fail, 0x84);
@@ -200,14 +229,14 @@ fn pe_stdin_byte(build: &mut Build, code: &mut [u8]) {
     fail = pe_link_jump(build, code, fail, 0x84);
     emit(build, code, 0x48); pe_slot(build, code, 0x89, 48); // save handle across imports
     emit(build, code, 0x48); emit(build, code, 0x89); emit(build, code, 0xc1); // rcx = handle
-    pe_call_import(build, code, 5, 2); // GetFileType
+    pe_call_import(build, code, program, 5); // GetFileType
     emit(build, code, 0x83); emit(build, code, 0xf8); emit(build, code, 3); // FILE_TYPE_PIPE
     immediate(build, code, 0x2444940f); emit(build, code, 41); // sete byte [rsp+41]
 
     let again: usize = build.next;
     emit(build, code, 0x48); immediate(build, code, 0x30244c8b); // mov rcx,[rsp+48]
     pe_io_args(build, code);
-    pe_call_import(build, code, 3, 2); // ReadFile
+    pe_call_import(build, code, program, 3); // ReadFile
     emit(build, code, 0x85); emit(build, code, 0xc0); // test eax,eax
     let read_failed: usize = near_jump(build, code, 0x84);
     immediate(build, code, 0x2c247c83); emit(build, code, 1); // cmp dword [rsp+44],1
@@ -222,7 +251,7 @@ fn pe_stdin_byte(build: &mut Build, code: &mut [u8]) {
     var eof: usize = pe_link_jump(build, code, 0, 0xe9);
 
     patch_branch(build, code, read_failed, build.next);
-    pe_call_import(build, code, 4, 2); // GetLastError immediately after failure
+    pe_call_import(build, code, program, 4); // GetLastError immediately after failure
     emit(build, code, 0x83); emit(build, code, 0xf8); emit(build, code, 38); // ERROR_HANDLE_EOF
     eof = pe_link_jump(build, code, eof, 0x84);
     emit(build, code, 0x83); emit(build, code, 0xf8); emit(build, code, 109); // ERROR_BROKEN_PIPE
@@ -262,10 +291,12 @@ pub fn compile_standalone_pe64_computed(source: &[u8], code: &mut [u8], out: &mu
     let literal: i32 = compile_standalone_pe64(source, out);
     if literal >= 0 { return literal; }
     if code.len < 1400 { return -1; }
+    var limit: usize = 888 + pe_text_limit();
+    if code.len < limit { limit = code.len; }
 
     var build: Build = Build {
         cursor: 0, word_start: 0, word_size: 0, next: 888,
-        limit: 1400, locals: 0, mutable_locals: 0, buffered_stdio: false,
+        limit: limit, locals: 0, mutable_locals: 0, buffered_stdio: false,
         functions: 0, stack: 0, depth: 0, bad: false,
         known_i32: false, known_value: 0,
         parameters: 0,
@@ -273,7 +304,7 @@ pub fn compile_standalone_pe64_computed(source: &[u8], code: &mut [u8], out: &mu
         second_parameter_start: 0, second_parameter_size: 0,
     };
     var program: PeProgram = PeProgram {
-        local_start: 0, local_size: 0, trap_head: 0, finish_head: 0, stdin: false, operations: 0,
+        local_start: 0, local_size: 0, trap_head: 0, finish_head: 0, stdin: false, imports: 0, operations: 0,
     };
     keyword(source, &mut build, "fn");
     keyword(source, &mut build, "main");
@@ -313,7 +344,7 @@ pub fn compile_standalone_pe64_computed(source: &[u8], code: &mut [u8], out: &mu
     var io: u8 = 0;
     if program.stdin { io = 2; } else { if stdout { io = 1; } }
     pe_exit_range(&mut build, code, &mut program);
-    if stdout { pe_stdout_byte(&mut build, code, &mut program, io); }
+    if stdout { pe_stdout_byte(&mut build, code, &mut program); }
     let clean: usize = near_jump(&mut build, code, 0xe9);
     let trap: usize = build.next;
     emit(&mut build, code, 0xb8); immediate(&mut build, code, 101);
@@ -323,16 +354,22 @@ pub fn compile_standalone_pe64_computed(source: &[u8], code: &mut [u8], out: &mu
     patch_branch(&mut build, code, clean, finish);
     pe_patch_jumps(&mut build, code, program.finish_head, finish);
     emit(&mut build, code, 0x89); emit(&mut build, code, 0xc1); // mov ecx,eax
-    pe_call_import(&mut build, code, 0, io);
+    pe_call_import(&mut build, code, &mut program, 0);
     emit(&mut build, code, 0xcc); // ExitProcess never returns
     if build.bad { return -1; }
 
     let length: usize = build.next - 888;
-    pe_image_layout(out, length as u32, 0x6204, io); // UWOP_ALLOC_SMALL (56 bytes)
+    var layout: PeLayout = PeLayout {
+        text_size: 0, text_raw: 0, idata_rva: 0, idata_file: 0, file_size: 0, image_size: 0,
+    };
+    if !pe_plan_layout(length, &mut layout) || out.len < layout.file_size { return -1; }
+    pe_patch_imports(&mut build, code, &program, &layout, io);
+    if build.bad { return -1; }
+    pe_image_layout(out, &layout, 0x6204, io); // UWOP_ALLOC_SMALL (56 bytes)
     var index: usize = 0;
     while index < length {
         out[0x400 + index] = code[888 + index];
         index = index + 1;
     }
-    return 0xc00;
+    return layout.file_size as i32;
 }
