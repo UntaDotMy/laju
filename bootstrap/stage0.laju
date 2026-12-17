@@ -147,6 +147,21 @@ fn emit_call(build: &mut Build, scratch: &mut [u8], target: usize) {
     }
 }
 
+// Reads an unadorned decimal integer after the caller checks its first digit.
+fn decimal(source: &[u8], build: &mut Build) i32 {
+    var number: i32 = 0;
+    while digit(peek(source, build)) {
+        let next_digit: i32 = (peek(source, build) - 48) as i32;
+        if number > (2147483647 - next_digit) / 10 {
+            build.bad = true;
+            return 0;
+        }
+        number = number * 10 + next_digit;
+        build.cursor = build.cursor + 1;
+    }
+    return number;
+}
+
 fn atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     if build.bad { return; }
     if take(source, build, 40) {
@@ -159,18 +174,9 @@ fn atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
         expect(source, build, 41);
         return;
     }
-    let first: u8 = peek(source, build);
-    if digit(first) {
-        var number: i32 = 0;
-        while digit(peek(source, build)) {
-            let next_digit: i32 = (peek(source, build) - 48) as i32;
-            if number > (2147483647 - next_digit) / 10 {
-                build.bad = true;
-                return;
-            }
-            number = number * 10 + next_digit;
-            build.cursor = build.cursor + 1;
-        }
+    if digit(peek(source, build)) {
+        let number: i32 = decimal(source, build);
+        if build.bad { return; }
         emit(build, scratch, 0xB8);
         immediate(build, scratch, number as u32);
         return;
@@ -288,7 +294,7 @@ fn emit_function(source: &[u8], build: &mut Build, scratch: &mut [u8]) usize {
     return position;
 }
 
-fn elf(scratch: &mut [u8], size: u32, entry: u32) {
+fn elf(scratch: &mut [u8], size: u32, entry: u32, literal_layout: bool) {
     var cursor: usize = 768;
     while cursor < 888 { scratch[cursor] = 0; cursor = cursor + 1; }
     put32(scratch, 768, 0x464C457F);
@@ -306,10 +312,16 @@ fn elf(scratch: &mut [u8], size: u32, entry: u32) {
     put32(scratch, 864, size);
     put32(scratch, 872, size);
     put32(scratch, 880, 4096);
+    if literal_layout {
+        // Keep the historical 132-byte layout for any standalone literal.
+        // There is no section table; Linux loads the virtual, not physical, address.
+        scratch[826] = 64;
+        put32(scratch, 856, 0x4000);
+    }
 }
 
 // A successful result is the ELF length. Failure returns -1 without touching output.
-// Main is last and requires one previously defined zero-argument helper.
+// Main is last and accepts the same return expression grammar as helpers.
 pub fn compile_standalone(source: &[u8], scratch: &mut [u8], output: &mut [u8]) i32 {
     if source.len > 65536 || scratch.len < 888 || scratch.len > 65536 { return -1; }
     var build: Build = Build {
@@ -335,28 +347,43 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], output: &mut [u8]) 
     keyword(source, &mut build, "i32");
     expect(source, &mut build, 123);
     keyword(source, &mut build, "return");
-    if !word(source, &mut build) { return -1; }
-    let target: usize = lookup(source, &build, scratch);
-    if target == 0 { return -1; }
-    expect(source, &mut build, 40);
-    expect(source, &mut build, 41);
-    expect(source, &mut build, 59);
+    if build.bad { return -1; }
+
+    // Linux initializes _start with a 16-byte-aligned stack. General
+    // expressions use the same call alignment bookkeeping as helper bodies.
+    let entry: usize = build.next - 768;
+    space(source, &mut build);
+    let expression_start: usize = build.cursor;
+    var literal_exit: bool = false;
+    var status: i32 = 0;
+    if digit(peek(source, &build)) {
+        status = decimal(source, &mut build);
+        if build.bad { return -1; }
+        // Only a complete literal statement qualifies. Discard the probe
+        // and parse normally if an operator or anything else follows.
+        literal_exit = take(source, &mut build, 59);
+        if !literal_exit { build.cursor = expression_start; }
+    }
+    if literal_exit {
+        if status > 255 { return -1; }
+        exit_code(&mut build, scratch, status as u32);
+    } else {
+        expression(source, &mut build, scratch);
+        expect(source, &mut build, 59);
+        // Unsigned comparison catches negative i32 exit values as well.
+        emit(&mut build, scratch, 0x3D); immediate(&mut build, scratch, 255);
+        emit(&mut build, scratch, 0x76); emit(&mut build, scratch, 12);
+        exit_code(&mut build, scratch, 101);
+        emit(&mut build, scratch, 0x89); emit(&mut build, scratch, 0xC7);
+        emit(&mut build, scratch, 0xB8); immediate(&mut build, scratch, 60);
+        emit(&mut build, scratch, 0x0F); emit(&mut build, scratch, 0x05);
+    }
     expect(source, &mut build, 125);
     space(source, &mut build);
-    if build.bad || build.cursor != source.len { return -1; }
-
-    let entry: usize = build.next - 768;
-    emit_call(&mut build, scratch, target);
-    // Checked conversion to a Linux status: unsigned comparison catches negative i32 too.
-    emit(&mut build, scratch, 0x3D); immediate(&mut build, scratch, 255);
-    emit(&mut build, scratch, 0x76); emit(&mut build, scratch, 12);
-    exit_code(&mut build, scratch, 101);
-    emit(&mut build, scratch, 0x89); emit(&mut build, scratch, 0xC7);
-    emit(&mut build, scratch, 0xB8); immediate(&mut build, scratch, 60);
-    emit(&mut build, scratch, 0x0F); emit(&mut build, scratch, 0x05);
+    if build.bad || build.stack != 0 || build.cursor != source.len { return -1; }
     let length: usize = build.next - 768;
     if build.bad || output.len < length { return -1; }
-    elf(scratch, length as u32, entry as u32);
+    elf(scratch, length as u32, entry as u32, literal_exit && build.functions == 0);
     var index: usize = 0;
     while index < length {
         output[index] = scratch[768 + index];

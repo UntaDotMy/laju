@@ -13,27 +13,43 @@ assembler, linker, libc, or external compiler is part of the implementation.
 
 The experimental grammar is deliberately narrower than frozen Laju v1:
 up to 64 named zero-argument `i32` helper functions, each with a single return
-expression, followed by `fn main() i32 { return helper(); }`. Helper expressions
-can contain decimal literals, calls to previously declared helpers, parentheses,
+expression, followed by `fn main() i32 { return expression; }`. Expressions can
+contain decimal literals, calls to previously declared helpers, parentheses,
 and left-associative addition, subtraction, and multiplication with ordinary
 precedence. Forward calls, recursive calls, and trailing items are rejected.
 ASCII whitespace and line comments are recognized. Input and scratch are each
 bounded at 64 KiB and nested parentheses at depth 32. The first 768 scratch
-bytes are the symbol table; the remaining space holds the staged ELF. A signed
-arithmetic overflow or an exit value outside 0–255 traps with status 101.
+bytes are the symbol table; the remaining space holds the staged ELF.
 
-Illustrative acceptance cases (not yet run through this Laju source):
+A main that returns a bare decimal literal rejects values above 255 at
+compile time. With no helper functions, a valid bare literal emits the compact,
+historical 132-byte ELF for any status 0–255. That layout retains the historical
+`e_shentsize=64` despite there being no section table and `p_paddr=0x4000` despite
+`p_vaddr=0x400000`. Linux uses the virtual address for this userspace load.
+General expressions use normal code generation and a runtime status check;
+signed overflow or an exit value outside 0–255 traps with status 101. An
+expression such as `20 + 22` exits 42 but is not claimed to match the 132-byte
+literal layout.
 
-- `arithmetic-calls.laju`: produce a real ELF exiting 37, including a call with
-  a pending left operand on the evaluation stack.
-- `overflow.laju`: produce an ELF that exits 101 for signed multiplication overflow.
-- `forward-call.laju`: reject, preserving prior output unchanged.
+## Development verification
+
+- `tests/exit42.laju`: the 132 emitted bytes matched the documented fixture, with
+  SHA-256 `de7c40a2373b1f7e6c4a42113cea1a4c3d2f19aabd9ce559cb535c70e0453179`.
+- `tests/canary/return41.laju`: emitted native ELF exited 41.
+- `arithmetic-calls.laju` and `main-expression.laju`: exited 37, including a
+  helper call with a pending left operand on the evaluation stack.
+- `overflow.laju`: exited 101 for signed multiplication overflow.
+- `forward-call.laju` and `out-of-range-exit.laju`: rejected without writing output.
+
+An external test-only source-translation harness checked 364 deterministic
+native ELF executions, including all 256 literal statuses, and 12 rejections
+that preserved the output sentinel. Reproduction on Linux x86-64:
+`node laju-standalone-main-qa.mjs /path/to/pinned/laju-checkout`. The harness is
+not part of the repository, verifies the input hashes, and does not invoke a
+Laju compiler. SHA-256 of the tested `bootstrap/stage0.laju`:
+`b9063e5dffc7987c806956dd956dda68576bb6f450c13fe50a630ea4f133e484`.
+These checks are not seed qualification or acceptance-gate results.
 
 The next executable milestone must implement host argv/read/write/exit and
 pin a source-shaped bootstrap input plus an independently auditable Seed A
 that actually compiles it. This narrower prototype does not supply that input.
-
-Development checks used a temporary source-translation harness, not a Laju
-compiler: 102 emitted ELFs ran on Linux x86-64 with expected exit statuses, and
-10 rejection cases preserved pre-existing output. These checks do not satisfy
-the bootstrap CI gate.
