@@ -1,150 +1,1364 @@
-use ast::{Program, Stmt};
-use diagnostics::CheckError;
+use ast::{
+    BinaryOp, ExprKind, Program, StmtKind, TypeKind, UnaryOp,
+};
+use diagnostics::{
+    Diagnostic, DiagnosticCode, Span, error_diagnostic,
+};
 
-// Static checker, first enforceable layer: every type and expression
-// index must resolve inside the program tables, function names must be
-// unique, and a main function must exist. Ownership, borrowing, definite
-// initialization, and bounds proof layers build on this pass and must
-// reject, never silently accept, anything they cannot prove.
-fn check_expr_index(program: &Program, expr: usize) Result<bool, CheckError> {
-    if expr >= program.expr_count {
-        return Err(CheckError::UnknownExpression(expr));
-    }
-    return Ok(true);
+// Semantic checker for the executable bootstrap slice. Name resolution and
+// exact type checking are implemented for functions, lexical bindings,
+// calls, branches, loops, returns, and scalar expressions. Constructs
+// outside the slice produce diagnostics instead of being silently accepted.
+// Ownership, borrowing, definite initialization, and bounds proof remain
+// later layers and are not claimed by this pass.
+pub enum CheckedType {
+    Unknown,
+    Unit,
+    Bool,
+    I8,
+    I16,
+    I32,
+    I64,
+    U8,
+    U16,
+    U32,
+    U64,
+    Usize,
+    ByteSlice,
+    MutByteSlice,
+    Named(Span),
+    Generic(Span, usize, usize),
+    Reference(usize),
+    MutReference(usize),
+    Pointer(usize),
+    Slice(usize),
+    MutSlice(usize),
+    Array(usize, usize),
 }
 
-fn check_statements(program: &Program, body: &[Stmt]) Result<bool, CheckError> {
+pub struct LocalBinding {
+    name: Span,
+    ty: CheckedType,
+    mutable: bool,
+    depth: usize,
+    definition_id: usize,
+}
+
+fn spans_equal(source: &[u8], left: Span, right: Span) bool {
+    if left.len != right.len {
+        return false;
+    }
     var i: usize = 0;
-    while i < body.len {
-        match body[i] {
-            Stmt::Let(name, expr) => {
-                if name >= program.expr_count {
-                    return Err(CheckError::UnknownExpression(name));
-                }
-                let ok: Result<bool, CheckError> = check_expr_index(program, expr);
-                match ok {
-                    Ok(value) => {
-                        if !value {
-                            return Err(CheckError::UnknownExpression(expr));
-                        }
-                    }
-                    Err(error) => {
-                        return Err(error);
-                    }
-                }
-            }
-            Stmt::Var(name, expr) => {
-                if name >= program.expr_count {
-                    return Err(CheckError::UnknownExpression(name));
-                }
-                if expr >= program.expr_count {
-                    return Err(CheckError::UnknownExpression(expr));
-                }
-            }
-            Stmt::Assign(name, expr) => {
-                if name >= program.expr_count || expr >= program.expr_count {
-                    return Err(CheckError::UnknownExpression(expr));
-                }
-            }
-            Stmt::Return(expr) => {
-                if expr >= program.expr_count {
-                    return Err(CheckError::UnknownExpression(expr));
-                }
-            }
-            Stmt::Expr(expr) => {
-                if expr >= program.expr_count {
-                    return Err(CheckError::UnknownExpression(expr));
-                }
-            }
-            Stmt::If(condition, then_body, else_body) => {
-                if condition >= program.expr_count {
-                    return Err(CheckError::UnknownExpression(condition));
-                }
-                let then_ok: Result<bool, CheckError> = check_statements(program, then_body);
-                match then_ok {
-                    Ok(value) => {
-                        if !value {
-                            return Err(CheckError::UnknownExpression(condition));
-                        }
-                    }
-                    Err(error) => {
-                        return Err(error);
-                    }
-                }
-                let else_ok: Result<bool, CheckError> = check_statements(program, else_body);
-                match else_ok {
-                    Ok(value) => {
-                        if !value {
-                            return Err(CheckError::UnknownExpression(condition));
-                        }
-                    }
-                    Err(error) => {
-                        return Err(error);
-                    }
-                }
-            }
-            Stmt::While(condition, loop_body) => {
-                if condition >= program.expr_count {
-                    return Err(CheckError::UnknownExpression(condition));
-                }
-                let loop_ok: Result<bool, CheckError> = check_statements(program, loop_body);
-                match loop_ok {
-                    Ok(value) => {
-                        if !value {
-                            return Err(CheckError::UnknownExpression(condition));
-                        }
-                    }
-                    Err(error) => {
-                        return Err(error);
-                    }
-                }
-            }
+    while i < left.len {
+        if source[left.start + i] != source[right.start + i] {
+            return false;
         }
         i = i + 1;
     }
-    return Ok(true);
+    return true;
 }
 
-pub fn check_program(program: &Program) Result<bool, CheckError> {
-    var found_main: bool = false;
+fn span_is(source: &[u8], span: Span, word: &[u8]) bool {
+    if span.len != word.len {
+        return false;
+    }
+    var i: usize = 0;
+    while i < word.len {
+        if source[span.start + i] != word[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn report(
+    diagnostics: &mut Vec<Diagnostic>,
+    code: DiagnosticCode,
+    span: Span,
+) {
+    diagnostics.push(error_diagnostic(code, span));
+}
+
+fn checked_type_code(ty: CheckedType) usize {
+    match ty {
+        CheckedType::Unknown => { return 0; }
+        CheckedType::Unit => { return 1; }
+        CheckedType::Bool => { return 2; }
+        CheckedType::I8 => { return 3; }
+        CheckedType::I16 => { return 4; }
+        CheckedType::I32 => { return 5; }
+        CheckedType::I64 => { return 6; }
+        CheckedType::U8 => { return 7; }
+        CheckedType::U16 => { return 8; }
+        CheckedType::U32 => { return 9; }
+        CheckedType::U64 => { return 10; }
+        CheckedType::Usize => { return 11; }
+        CheckedType::ByteSlice => { return 12; }
+        CheckedType::MutByteSlice => { return 13; }
+        CheckedType::Named(span) => { return 14; }
+        CheckedType::Generic(span, first, count) => { return 15; }
+        CheckedType::Reference(inner) => { return 16; }
+        CheckedType::MutReference(inner) => { return 17; }
+        CheckedType::Pointer(inner) => { return 18; }
+        CheckedType::Slice(inner) => { return 19; }
+        CheckedType::MutSlice(inner) => { return 20; }
+        CheckedType::Array(inner, length) => { return 21; }
+    }
+}
+
+fn checked_type_payload(ty: CheckedType) usize {
+    match ty {
+        CheckedType::Generic(span, first, count) => { return first; }
+        CheckedType::Reference(inner) => { return inner; }
+        CheckedType::MutReference(inner) => { return inner; }
+        CheckedType::Pointer(inner) => { return inner; }
+        CheckedType::Slice(inner) => { return inner; }
+        CheckedType::MutSlice(inner) => { return inner; }
+        CheckedType::Array(inner, length) => { return inner; }
+        CheckedType::Unknown => { return 0; }
+        CheckedType::Unit => { return 0; }
+        CheckedType::Bool => { return 0; }
+        CheckedType::I8 => { return 0; }
+        CheckedType::I16 => { return 0; }
+        CheckedType::I32 => { return 0; }
+        CheckedType::I64 => { return 0; }
+        CheckedType::U8 => { return 0; }
+        CheckedType::U16 => { return 0; }
+        CheckedType::U32 => { return 0; }
+        CheckedType::U64 => { return 0; }
+        CheckedType::Usize => { return 0; }
+        CheckedType::ByteSlice => { return 0; }
+        CheckedType::MutByteSlice => { return 0; }
+        CheckedType::Named(span) => { return 0; }
+    }
+}
+
+fn checked_type_payload2(ty: CheckedType) usize {
+    match ty {
+        CheckedType::Generic(span, first, count) => { return count; }
+        CheckedType::Array(inner, length) => { return length; }
+        CheckedType::Unknown => { return 0; }
+        CheckedType::Unit => { return 0; }
+        CheckedType::Bool => { return 0; }
+        CheckedType::I8 => { return 0; }
+        CheckedType::I16 => { return 0; }
+        CheckedType::I32 => { return 0; }
+        CheckedType::I64 => { return 0; }
+        CheckedType::U8 => { return 0; }
+        CheckedType::U16 => { return 0; }
+        CheckedType::U32 => { return 0; }
+        CheckedType::U64 => { return 0; }
+        CheckedType::Usize => { return 0; }
+        CheckedType::ByteSlice => { return 0; }
+        CheckedType::MutByteSlice => { return 0; }
+        CheckedType::Named(span) => { return 0; }
+        CheckedType::Reference(inner) => { return 0; }
+        CheckedType::MutReference(inner) => { return 0; }
+        CheckedType::Pointer(inner) => { return 0; }
+        CheckedType::Slice(inner) => { return 0; }
+        CheckedType::MutSlice(inner) => { return 0; }
+    }
+}
+
+fn checked_type_name(ty: CheckedType) Span {
+    match ty {
+        CheckedType::Named(span) => { return span; }
+        CheckedType::Generic(span, first, count) => { return span; }
+        CheckedType::Unknown => { return Span { start: 0, len: 0 }; }
+        CheckedType::Unit => { return Span { start: 0, len: 0 }; }
+        CheckedType::Bool => { return Span { start: 0, len: 0 }; }
+        CheckedType::I8 => { return Span { start: 0, len: 0 }; }
+        CheckedType::I16 => { return Span { start: 0, len: 0 }; }
+        CheckedType::I32 => { return Span { start: 0, len: 0 }; }
+        CheckedType::I64 => { return Span { start: 0, len: 0 }; }
+        CheckedType::U8 => { return Span { start: 0, len: 0 }; }
+        CheckedType::U16 => { return Span { start: 0, len: 0 }; }
+        CheckedType::U32 => { return Span { start: 0, len: 0 }; }
+        CheckedType::U64 => { return Span { start: 0, len: 0 }; }
+        CheckedType::Usize => { return Span { start: 0, len: 0 }; }
+        CheckedType::ByteSlice => { return Span { start: 0, len: 0 }; }
+        CheckedType::MutByteSlice => { return Span { start: 0, len: 0 }; }
+        CheckedType::Reference(inner) => {
+            return Span { start: 0, len: 0 };
+        }
+        CheckedType::MutReference(inner) => {
+            return Span { start: 0, len: 0 };
+        }
+        CheckedType::Pointer(inner) => {
+            return Span { start: 0, len: 0 };
+        }
+        CheckedType::Slice(inner) => {
+            return Span { start: 0, len: 0 };
+        }
+        CheckedType::MutSlice(inner) => {
+            return Span { start: 0, len: 0 };
+        }
+        CheckedType::Array(inner, length) => {
+            return Span { start: 0, len: 0 };
+        }
+    }
+}
+
+fn types_equal(source: &[u8], left: CheckedType, right: CheckedType) bool {
+    let left_code: usize = checked_type_code(left);
+    let right_code: usize = checked_type_code(right);
+    if left_code == 0 || right_code == 0 {
+        return true;
+    }
+    if left_code != right_code {
+        return false;
+    }
+    if checked_type_payload(left) != checked_type_payload(right) {
+        return false;
+    }
+    if checked_type_payload2(left) != checked_type_payload2(right) {
+        return false;
+    }
+    if left_code == 14 || left_code == 15 {
+        return spans_equal(
+            source, checked_type_name(left), checked_type_name(right),
+        );
+    }
+    return true;
+}
+
+fn is_numeric(ty: CheckedType) bool {
+    let code: usize = checked_type_code(ty);
+    return code == 0 || code >= 3 && code <= 11;
+}
+
+
+fn is_bool(ty: CheckedType) bool {
+    let code: usize = checked_type_code(ty);
+    return code == 0 || code == 2;
+}
+
+
+fn resolve_type(
+    source: &[u8],
+    program: &Program,
+    ty: usize,
+    diagnostics: &mut Vec<Diagnostic>,
+) CheckedType {
+    if ty >= program.types.len {
+        report(
+            diagnostics,
+            DiagnosticCode::UndefinedName,
+            Span { start: 0, len: 0 },
+        );
+        return CheckedType::Unknown;
+    }
+    match program.types[ty].kind {
+        TypeKind::Unit => { return CheckedType::Unit; }
+        TypeKind::Bool => { return CheckedType::Bool; }
+        TypeKind::I8 => { return CheckedType::I8; }
+        TypeKind::I16 => { return CheckedType::I16; }
+        TypeKind::I32 => { return CheckedType::I32; }
+        TypeKind::I64 => { return CheckedType::I64; }
+        TypeKind::U8 => { return CheckedType::U8; }
+        TypeKind::U16 => { return CheckedType::U16; }
+        TypeKind::U32 => { return CheckedType::U32; }
+        TypeKind::U64 => { return CheckedType::U64; }
+        TypeKind::Usize => { return CheckedType::Usize; }
+        TypeKind::ByteSlice => { return CheckedType::ByteSlice; }
+        TypeKind::MutByteSlice => { return CheckedType::MutByteSlice; }
+        TypeKind::Named(span) => { return CheckedType::Named(span); }
+        TypeKind::Generic(span, first, count) => {
+            return CheckedType::Generic(span, first, count);
+        }
+        TypeKind::Reference(inner) => {
+            return CheckedType::Reference(inner);
+        }
+        TypeKind::MutReference(inner) => {
+            return CheckedType::MutReference(inner);
+        }
+        TypeKind::Pointer(inner) => { return CheckedType::Pointer(inner); }
+        TypeKind::Slice(inner) => { return CheckedType::Slice(inner); }
+        TypeKind::MutSlice(inner) => { return CheckedType::MutSlice(inner); }
+        TypeKind::Array(inner, length) => {
+            return CheckedType::Array(inner, length);
+        }
+    }
+}
+
+fn find_function(
+    source: &[u8],
+    program: &Program,
+    name: Span,
+) usize {
+    var i: usize = 0;
+    while i < program.functions.len {
+        if spans_equal(source, program.functions[i].name, name) {
+            return i;
+        }
+        i = i + 1;
+    }
+    return program.functions.len;
+}
+
+fn find_local(
+    source: &[u8],
+    locals: &[LocalBinding],
+    name: Span,
+) usize {
+    var i: usize = locals.len;
+    while i > 0 {
+        i = i - 1;
+        if spans_equal(source, locals[i].name, name) {
+            return i;
+        }
+    }
+    return locals.len;
+}
+
+// i32::MIN is spelled as a unary minus on a positive magnitude that
+// cannot itself default to i32. The optional second form detects applying
+// one more minus, which would produce an out-of-range positive value.
+fn is_i32_min_operand(program: &Program, expr: usize, signed: bool) bool {
+    if expr >= program.exprs.len {
+        return false;
+    }
+    match program.exprs[expr].kind {
+        ExprKind::Int(value) => { return !signed && value == 2147483648; }
+        ExprKind::Unary(op, inner) => {
+            return signed && op == UnaryOp::Negate
+                && is_i32_min_operand(program, inner, false);
+        }
+        ExprKind::Bool(value) => { return false; }
+        ExprKind::Name(name) => { return false; }
+        ExprKind::String(value_span) => { return false; }
+        ExprKind::Binary(left, op, right) => { return false; }
+        ExprKind::Call(callee, first, count) => { return false; }
+        ExprKind::Field(inner, field) => { return false; }
+        ExprKind::Index(inner, index) => { return false; }
+        ExprKind::Cast(inner, ty) => { return false; }
+        ExprKind::ArrayLiteral(first, count) => { return false; }
+    }
+}
+
+fn check_expr(
+    source: &[u8],
+    program: &Program,
+    expr: usize,
+    locals: &[LocalBinding],
+    diagnostics: &mut Vec<Diagnostic>,
+    expected: CheckedType,
+) CheckedType {
+    if expr >= program.exprs.len {
+        report(
+            diagnostics,
+            DiagnosticCode::UndefinedName,
+            Span { start: 0, len: 0 },
+        );
+        return CheckedType::Unknown;
+    }
+    let span: Span = program.exprs[expr].span;
+    match program.exprs[expr].kind {
+        ExprKind::Int(value) => {
+            var literal_type: CheckedType = expected;
+            var valid: bool = true;
+            match expected {
+                CheckedType::I8 => { valid = value >= -128 && value <= 127; }
+                CheckedType::I16 => { valid = value >= -32768 && value <= 32767; }
+                CheckedType::I32 => { valid = value >= -2147483648 && value <= 2147483647; }
+                CheckedType::I64 => { valid = true; }
+                CheckedType::U8 => { valid = value >= 0 && value <= 255; }
+                CheckedType::U16 => { valid = value >= 0 && value <= 65535; }
+                CheckedType::U32 => { valid = value >= 0 && value <= 4294967295; }
+                CheckedType::U64 => { valid = value >= 0; }
+                CheckedType::Usize => { valid = value >= 0; }
+                CheckedType::Unknown => {
+                    literal_type = CheckedType::I32;
+                    valid = value >= -2147483648 && value <= 2147483647;
+                }
+                CheckedType::Unit => { return CheckedType::I32; }
+                CheckedType::Bool => { return CheckedType::I32; }
+                CheckedType::ByteSlice => { return CheckedType::I32; }
+                CheckedType::MutByteSlice => { return CheckedType::I32; }
+                CheckedType::Named(name) => { return CheckedType::I32; }
+                CheckedType::Generic(name, first, count) => { return CheckedType::I32; }
+                CheckedType::Reference(inner) => { return CheckedType::I32; }
+                CheckedType::MutReference(inner) => { return CheckedType::I32; }
+                CheckedType::Pointer(inner) => { return CheckedType::I32; }
+                CheckedType::Slice(inner) => { return CheckedType::I32; }
+                CheckedType::MutSlice(inner) => { return CheckedType::I32; }
+                CheckedType::Array(inner, length) => { return CheckedType::I32; }
+            }
+            if !valid {
+                report(
+                    diagnostics,
+                    DiagnosticCode::IntegerOutOfRange,
+                    span,
+                );
+            }
+            return literal_type;
+        }
+        ExprKind::Bool(value) => { return CheckedType::Bool; }
+        ExprKind::String(value_span) => { return CheckedType::ByteSlice; }
+        ExprKind::Name(name) => {
+            let local: usize = find_local(source, locals, name);
+            if local < locals.len {
+                return locals[local].ty;
+            }
+            report(diagnostics, DiagnosticCode::UndefinedName, name);
+            return CheckedType::Unknown;
+        }
+        ExprKind::Unary(op, inner) => {
+            if op == UnaryOp::Negate
+                && (checked_type_code(expected) == 0 || checked_type_code(expected) == 5) {
+                if is_i32_min_operand(program, inner, false) {
+                    return CheckedType::I32;
+                }
+                if is_i32_min_operand(program, inner, true) {
+                    report(diagnostics, DiagnosticCode::IntegerOutOfRange, span);
+                    return CheckedType::I32;
+                }
+            }
+            let inner_type: CheckedType = check_expr(
+                source,
+                program,
+                inner,
+                locals,
+                diagnostics,
+                CheckedType::Unknown,
+            );
+            match op {
+                UnaryOp::Negate => {
+                    if !is_numeric(inner_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return inner_type;
+                }
+                UnaryOp::Not => {
+                    if !is_bool(inner_type) && !is_numeric(inner_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return inner_type;
+                }
+                UnaryOp::BitNot => {
+                    if !is_numeric(inner_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return inner_type;
+                }
+                UnaryOp::Reference => { return inner_type; }
+                UnaryOp::MutReference => { return inner_type; }
+                UnaryOp::Dereference => { return inner_type; }
+            }
+        }
+        ExprKind::Binary(left, op, right) => {
+            var operand_expected: CheckedType = CheckedType::Unknown;
+            match op {
+                BinaryOp::Add => { operand_expected = expected; }
+                BinaryOp::Sub => { operand_expected = expected; }
+                BinaryOp::Mul => { operand_expected = expected; }
+                BinaryOp::Div => { operand_expected = expected; }
+                BinaryOp::Mod => { operand_expected = expected; }
+                BinaryOp::Eq => {}
+                BinaryOp::NotEq => {}
+                BinaryOp::Lt => {}
+                BinaryOp::LtEq => {}
+                BinaryOp::Gt => {}
+                BinaryOp::GtEq => {}
+                BinaryOp::And => { operand_expected = CheckedType::Bool; }
+                BinaryOp::Or => { operand_expected = CheckedType::Bool; }
+                BinaryOp::BitAnd => { operand_expected = expected; }
+                BinaryOp::BitOr => { operand_expected = expected; }
+                BinaryOp::BitXor => { operand_expected = expected; }
+                BinaryOp::ShiftLeft => { operand_expected = expected; }
+                BinaryOp::ShiftRight => { operand_expected = expected; }
+            }
+            let left_type: CheckedType = check_expr(
+                source,
+                program,
+                left,
+                locals,
+                diagnostics,
+                operand_expected,
+            );
+            let right_type: CheckedType = check_expr(
+                source,
+                program,
+                right,
+                locals,
+                diagnostics,
+                left_type,
+            );
+            match op {
+                BinaryOp::Add => {
+                    if !is_numeric(left_type)
+                        || !types_equal(source, left_type, right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return left_type;
+                }
+                BinaryOp::Sub => {
+                    if !is_numeric(left_type)
+                        || !types_equal(source, left_type, right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return left_type;
+                }
+                BinaryOp::Mul => {
+                    if !is_numeric(left_type)
+                        || !types_equal(source, left_type, right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return left_type;
+                }
+                BinaryOp::Div => {
+                    if !is_numeric(left_type)
+                        || !types_equal(source, left_type, right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return left_type;
+                }
+                BinaryOp::Mod => {
+                    if !is_numeric(left_type)
+                        || !types_equal(source, left_type, right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return left_type;
+                }
+                BinaryOp::BitAnd => {
+                    if !is_numeric(left_type) && !is_bool(left_type)
+                        || !types_equal(source, left_type, right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return left_type;
+                }
+                BinaryOp::BitOr => {
+                    if !is_numeric(left_type) && !is_bool(left_type)
+                        || !types_equal(source, left_type, right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return left_type;
+                }
+                BinaryOp::BitXor => {
+                    if !is_numeric(left_type)
+                        || !types_equal(source, left_type, right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return left_type;
+                }
+                BinaryOp::ShiftLeft => {
+                    if !is_numeric(left_type) || !is_numeric(right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return left_type;
+                }
+                BinaryOp::ShiftRight => {
+                    if !is_numeric(left_type) || !is_numeric(right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return left_type;
+                }
+                BinaryOp::Eq => {
+                    if !types_equal(source, left_type, right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return CheckedType::Bool;
+                }
+                BinaryOp::NotEq => {
+                    if !types_equal(source, left_type, right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return CheckedType::Bool;
+                }
+                BinaryOp::Lt => {
+                    if !is_numeric(left_type)
+                        || !types_equal(source, left_type, right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return CheckedType::Bool;
+                }
+                BinaryOp::LtEq => {
+                    if !is_numeric(left_type)
+                        || !types_equal(source, left_type, right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return CheckedType::Bool;
+                }
+                BinaryOp::Gt => {
+                    if !is_numeric(left_type)
+                        || !types_equal(source, left_type, right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return CheckedType::Bool;
+                }
+                BinaryOp::GtEq => {
+                    if !is_numeric(left_type)
+                        || !types_equal(source, left_type, right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return CheckedType::Bool;
+                }
+                BinaryOp::And => {
+                    if !is_bool(left_type) || !is_bool(right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return CheckedType::Bool;
+                }
+                BinaryOp::Or => {
+                    if !is_bool(left_type) || !is_bool(right_type) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::InvalidOperands,
+                            span,
+                        );
+                    }
+                    return CheckedType::Bool;
+                }
+            }
+        }
+        ExprKind::Call(callee, first_arg, arg_count) => {
+            var callee_name: Span = span;
+            var is_name: bool = false;
+            if callee < program.exprs.len {
+                match program.exprs[callee].kind {
+                    ExprKind::Name(name) => {
+                        callee_name = name;
+                        is_name = true;
+                    }
+                    ExprKind::Int(value) => {}
+                    ExprKind::Bool(value) => {}
+                    ExprKind::String(value_span) => {}
+                    ExprKind::Unary(op, inner) => {}
+                    ExprKind::Binary(left, op, right) => {}
+                    ExprKind::Call(inner_callee, inner_first, inner_count) => {}
+                    ExprKind::Field(inner, field) => {}
+                    ExprKind::Index(inner, index) => {}
+                    ExprKind::Cast(inner, ty) => {}
+                    ExprKind::ArrayLiteral(first, count) => {}
+                }
+            }
+            if !is_name {
+                report(
+                    diagnostics,
+                    DiagnosticCode::UnsupportedConstruct,
+                    span,
+                );
+                return CheckedType::Unknown;
+            }
+            let function_index: usize = find_function(
+                source, program, callee_name,
+            );
+            if function_index >= program.functions.len {
+                report(
+                    diagnostics,
+                    DiagnosticCode::UndefinedName,
+                    callee_name,
+                );
+                var arg: usize = first_arg;
+                var checked: usize = 0;
+                while checked < arg_count && arg < program.exprs.len {
+                    let ignored: CheckedType = check_expr(
+                        source,
+                        program,
+                        arg,
+                        locals,
+                        diagnostics,
+                        CheckedType::Unknown,
+                    );
+                    if !program.exprs[arg].has_next_sibling {
+                        checked = arg_count;
+                    } else {
+                        arg = program.exprs[arg].next_sibling;
+                        checked = checked + 1;
+                    }
+                }
+                return CheckedType::Unknown;
+            }
+            let function = program.functions[function_index];
+            if arg_count != function.param_count {
+                report(diagnostics, DiagnosticCode::WrongArity, span);
+            }
+            var arg: usize = first_arg;
+            var checked: usize = 0;
+            while checked < arg_count && arg < program.exprs.len {
+                var expected_arg: CheckedType = CheckedType::Unknown;
+                if checked < function.param_count {
+                    let param = program.params[
+                        function.param_first + checked
+                    ];
+                    expected_arg = resolve_type(
+                        source, program, param.ty, diagnostics,
+                    );
+                }
+                let actual: CheckedType = check_expr(
+                    source,
+                    program,
+                    arg,
+                    locals,
+                    diagnostics,
+                    expected_arg,
+                );
+                if !types_equal(source, expected_arg, actual) {
+                    report(
+                        diagnostics,
+                        DiagnosticCode::TypeMismatch,
+                        program.exprs[arg].span,
+                    );
+                }
+                if !program.exprs[arg].has_next_sibling {
+                    checked = arg_count;
+                } else {
+                    arg = program.exprs[arg].next_sibling;
+                    checked = checked + 1;
+                }
+            }
+            if function.has_return_type {
+                return resolve_type(
+                    source, program, function.return_type, diagnostics,
+                );
+            }
+            return CheckedType::Unit;
+        }
+        ExprKind::Field(inner, field) => {
+            let inner_type: CheckedType = check_expr(
+                source,
+                program,
+                inner,
+                locals,
+                diagnostics,
+                CheckedType::Unknown,
+            );
+            if span_is(source, field, "len") {
+                return CheckedType::Usize;
+            }
+            report(
+                diagnostics,
+                DiagnosticCode::UnsupportedConstruct,
+                field,
+            );
+            return CheckedType::Unknown;
+        }
+        ExprKind::Index(inner, index) => {
+            let inner_type: CheckedType = check_expr(
+                source,
+                program,
+                inner,
+                locals,
+                diagnostics,
+                CheckedType::Unknown,
+            );
+            let index_type: CheckedType = check_expr(
+                source,
+                program,
+                index,
+                locals,
+                diagnostics,
+                CheckedType::Usize,
+            );
+            if !is_numeric(index_type) {
+                report(
+                    diagnostics,
+                    DiagnosticCode::InvalidOperands,
+                    span,
+                );
+            }
+            return inner_type;
+        }
+        ExprKind::Cast(inner, ty) => {
+            let inner_type: CheckedType = check_expr(
+                source,
+                program,
+                inner,
+                locals,
+                diagnostics,
+                CheckedType::Unknown,
+            );
+            let target: CheckedType = resolve_type(
+                source, program, ty, diagnostics,
+            );
+            if !is_numeric(inner_type) || !is_numeric(target) {
+                report(
+                    diagnostics,
+                    DiagnosticCode::InvalidOperands,
+                    span,
+                );
+            }
+            return target;
+        }
+        ExprKind::ArrayLiteral(first, count) => {
+            var item: usize = first;
+            var checked: usize = 0;
+            var element_type: CheckedType = CheckedType::Unknown;
+            while checked < count && item < program.exprs.len {
+                let actual: CheckedType = check_expr(
+                    source,
+                    program,
+                    item,
+                    locals,
+                    diagnostics,
+                    element_type,
+                );
+                if checked == 0 {
+                    element_type = actual;
+                } else if !types_equal(source, element_type, actual) {
+                    report(
+                        diagnostics,
+                        DiagnosticCode::TypeMismatch,
+                        program.exprs[item].span,
+                    );
+                }
+                if !program.exprs[item].has_next_sibling {
+                    checked = count;
+                } else {
+                    item = program.exprs[item].next_sibling;
+                    checked = checked + 1;
+                }
+            }
+            return element_type;
+        }
+    }
+}
+
+fn check_stmt_list(
+    source: &[u8],
+    program: &Program,
+    first_stmt: usize,
+    return_type: CheckedType,
+    locals: &mut Vec<LocalBinding>,
+    diagnostics: &mut Vec<Diagnostic>,
+    depth: usize,
+    loop_depth: usize,
+    next_definition_id: &mut usize,
+) {
+    let scope_start: usize = locals.len;
+    var stmt: usize = first_stmt;
+    var guard: usize = 0;
+    while stmt < program.stmts.len && guard <= program.stmts.len {
+        guard = guard + 1;
+        let span: Span = program.stmts[stmt].span;
+        match program.stmts[stmt].kind {
+            StmtKind::Let(name, has_type, ty, value) => {
+                var declared: CheckedType = CheckedType::Unknown;
+                if has_type {
+                    declared = resolve_type(
+                        source, program, ty, diagnostics,
+                    );
+                }
+                let actual: CheckedType = check_expr(
+                    source,
+                    program,
+                    value,
+                    locals,
+                    diagnostics,
+                    declared,
+                );
+                if has_type && !types_equal(source, declared, actual) {
+                    report(
+                        diagnostics,
+                        DiagnosticCode::TypeMismatch,
+                        program.exprs[value].span,
+                    );
+                }
+                var duplicate: bool = false;
+                var i: usize = scope_start;
+                while i < locals.len {
+                    if locals[i].depth == depth
+                        && spans_equal(source, locals[i].name, name) {
+                        duplicate = true;
+                    }
+                    i = i + 1;
+                }
+                if duplicate {
+                    report(
+                        diagnostics,
+                        DiagnosticCode::DuplicateName,
+                        name,
+                    );
+                } else {
+                    var binding_type: CheckedType = actual;
+                    if has_type {
+                        binding_type = declared;
+                    }
+                    locals.push(LocalBinding {
+                        name: name,
+                        ty: binding_type,
+                        mutable: false,
+                        depth: depth,
+                        definition_id: *next_definition_id,
+                    });
+                    *next_definition_id = *next_definition_id + 1;
+                }
+            }
+            StmtKind::Var(name, has_type, ty, value) => {
+                var declared: CheckedType = CheckedType::Unknown;
+                if has_type {
+                    declared = resolve_type(
+                        source, program, ty, diagnostics,
+                    );
+                }
+                let actual: CheckedType = check_expr(
+                    source,
+                    program,
+                    value,
+                    locals,
+                    diagnostics,
+                    declared,
+                );
+                if has_type && !types_equal(source, declared, actual) {
+                    report(
+                        diagnostics,
+                        DiagnosticCode::TypeMismatch,
+                        program.exprs[value].span,
+                    );
+                }
+                var duplicate: bool = false;
+                var i: usize = scope_start;
+                while i < locals.len {
+                    if locals[i].depth == depth
+                        && spans_equal(source, locals[i].name, name) {
+                        duplicate = true;
+                    }
+                    i = i + 1;
+                }
+                if duplicate {
+                    report(
+                        diagnostics,
+                        DiagnosticCode::DuplicateName,
+                        name,
+                    );
+                } else {
+                    var binding_type: CheckedType = actual;
+                    if has_type {
+                        binding_type = declared;
+                    }
+                    locals.push(LocalBinding {
+                        name: name,
+                        ty: binding_type,
+                        mutable: true,
+                        depth: depth,
+                        definition_id: *next_definition_id,
+                    });
+                    *next_definition_id = *next_definition_id + 1;
+                }
+            }
+            StmtKind::Assign(target, value) => {
+                var target_type: CheckedType = CheckedType::Unknown;
+                var handled: bool = false;
+                if target < program.exprs.len {
+                    match program.exprs[target].kind {
+                        ExprKind::Name(name) => {
+                            handled = true;
+                            let local: usize = find_local(
+                                source, locals, name,
+                            );
+                            if local >= locals.len {
+                                report(
+                                    diagnostics,
+                                    DiagnosticCode::UndefinedName,
+                                    name,
+                                );
+                            } else {
+                                target_type = locals[local].ty;
+                                if !locals[local].mutable {
+                                    report(
+                                        diagnostics,
+                                        DiagnosticCode::AssignToImmutable,
+                                        name,
+                                    );
+                                }
+                            }
+                        }
+                        ExprKind::Index(inner, index) => {
+                            handled = true;
+                            target_type = check_expr(
+                                source,
+                                program,
+                                target,
+                                locals,
+                                diagnostics,
+                                CheckedType::Unknown,
+                            );
+                        }
+                        ExprKind::Field(inner, field) => {
+                            handled = true;
+                            target_type = check_expr(
+                                source,
+                                program,
+                                target,
+                                locals,
+                                diagnostics,
+                                CheckedType::Unknown,
+                            );
+                        }
+                        ExprKind::Int(value_inner) => {}
+                        ExprKind::Bool(value_inner) => {}
+                        ExprKind::String(value_span) => {}
+                        ExprKind::Unary(op, inner) => {}
+                        ExprKind::Binary(left, op, right) => {}
+                        ExprKind::Call(callee, first_arg, arg_count) => {}
+                        ExprKind::Cast(inner, ty) => {}
+                        ExprKind::ArrayLiteral(first, count) => {}
+                    }
+                }
+                if !handled {
+                    report(
+                        diagnostics,
+                        DiagnosticCode::UnsupportedConstruct,
+                        span,
+                    );
+                }
+                let actual: CheckedType = check_expr(
+                    source,
+                    program,
+                    value,
+                    locals,
+                    diagnostics,
+                    target_type,
+                );
+                if !types_equal(source, target_type, actual) {
+                    report(
+                        diagnostics,
+                        DiagnosticCode::TypeMismatch,
+                        program.exprs[value].span,
+                    );
+                }
+            }
+            StmtKind::Return(has_value, value) => {
+                if has_value {
+                    let actual: CheckedType = check_expr(
+                        source,
+                        program,
+                        value,
+                        locals,
+                        diagnostics,
+                        return_type,
+                    );
+                    if !types_equal(source, return_type, actual) {
+                        report(
+                            diagnostics,
+                            DiagnosticCode::TypeMismatch,
+                            program.exprs[value].span,
+                        );
+                    }
+                } else if !types_equal(
+                    source, return_type, CheckedType::Unit,
+                ) {
+                    report(
+                        diagnostics,
+                        DiagnosticCode::TypeMismatch,
+                        span,
+                    );
+                }
+            }
+            StmtKind::If(condition, then_first, has_else, else_first) => {
+                let condition_type: CheckedType = check_expr(
+                    source,
+                    program,
+                    condition,
+                    locals,
+                    diagnostics,
+                    CheckedType::Bool,
+                );
+                if !is_bool(condition_type) {
+                    report(
+                        diagnostics,
+                        DiagnosticCode::ConditionNotBool,
+                        program.exprs[condition].span,
+                    );
+                }
+                check_stmt_list(
+                    source,
+                    program,
+                    then_first,
+                    return_type,
+                    locals,
+                    diagnostics,
+                    depth + 1,
+                    loop_depth,
+                    next_definition_id,
+                );
+                if has_else {
+                    check_stmt_list(
+                        source,
+                        program,
+                        else_first,
+                        return_type,
+                        locals,
+                        diagnostics,
+                        depth + 1,
+                        loop_depth,
+                        next_definition_id,
+                    );
+                }
+            }
+            StmtKind::While(condition, body_first) => {
+                let condition_type: CheckedType = check_expr(
+                    source,
+                    program,
+                    condition,
+                    locals,
+                    diagnostics,
+                    CheckedType::Bool,
+                );
+                if !is_bool(condition_type) {
+                    report(
+                        diagnostics,
+                        DiagnosticCode::ConditionNotBool,
+                        program.exprs[condition].span,
+                    );
+                }
+                check_stmt_list(
+                    source,
+                    program,
+                    body_first,
+                    return_type,
+                    locals,
+                    diagnostics,
+                    depth + 1,
+                    loop_depth + 1,
+                    next_definition_id,
+                );
+            }
+            StmtKind::Block(has_first, first) => {
+                if has_first {
+                    check_stmt_list(
+                        source,
+                        program,
+                        first,
+                        return_type,
+                        locals,
+                        diagnostics,
+                        depth + 1,
+                        loop_depth,
+                        next_definition_id,
+                    );
+                }
+            }
+            StmtKind::Expr(expr) => {
+                let ignored: CheckedType = check_expr(
+                    source,
+                    program,
+                    expr,
+                    locals,
+                    diagnostics,
+                    CheckedType::Unknown,
+                );
+            }
+            StmtKind::Break => {
+                if loop_depth == 0 {
+                    report(
+                        diagnostics,
+                        DiagnosticCode::UnsupportedConstruct,
+                        span,
+                    );
+                }
+            }
+            StmtKind::Continue => {
+                if loop_depth == 0 {
+                    report(
+                        diagnostics,
+                        DiagnosticCode::UnsupportedConstruct,
+                        span,
+                    );
+                }
+            }
+        }
+        if !program.stmts[stmt].has_next_sibling {
+            stmt = program.stmts.len;
+        } else {
+            stmt = program.stmts[stmt].next_sibling;
+        }
+    }
+    locals.len = scope_start;
+}
+
+pub fn check_program(
+    source: &[u8],
+    program: &Program,
+    locals: &mut Vec<LocalBinding>,
+    diagnostics: &mut Vec<Diagnostic>,
+) bool {
+    let initial_diagnostics: usize = diagnostics.len;
+    var main_index: usize = program.functions.len;
     var i: usize = 0;
     while i < program.functions.len {
         let function = program.functions[i];
-        if function.name == program.main_name {
-            found_main = true;
+        if span_is(source, function.name, "main") {
+            main_index = i;
         }
         var j: usize = i + 1;
         while j < program.functions.len {
-            if program.functions[j].name == function.name {
-                return Err(CheckError::DuplicateFunction(function.name));
+            if spans_equal(
+                source, function.name, program.functions[j].name,
+            ) {
+                report(
+                    diagnostics,
+                    DiagnosticCode::DuplicateName,
+                    program.functions[j].name,
+                );
             }
             j = j + 1;
         }
-        if function.return_type.id >= program.type_count {
-            return Err(CheckError::UnknownType(function.return_type.id as usize));
-        }
-        var p: usize = 0;
-        while p < function.params.len {
-            if function.params[p].ty.id >= program.type_count {
-                return Err(CheckError::UnknownType(function.params[p].ty.id as usize));
-            }
-            p = p + 1;
-        }
-        let body_ok: Result<bool, CheckError> = check_statements(program, function.body);
-        match body_ok {
-            Ok(value) => {
-                if !value {
-                    return Err(CheckError::UnknownExpression(function.name));
-                }
-            }
-            Err(error) => {
-                return Err(error);
-            }
-        }
         i = i + 1;
     }
-    if !found_main {
-        return Err(CheckError::MissingMain);
+    if main_index >= program.functions.len {
+        report(
+            diagnostics,
+            DiagnosticCode::MissingMain,
+            Span { start: 0, len: 0 },
+        );
+    } else {
+        let main_function = program.functions[main_index];
+        var valid_main: bool = main_function.param_count == 0
+            && main_function.has_return_type;
+        if valid_main {
+            let main_return: CheckedType = resolve_type(
+                source,
+                program,
+                main_function.return_type,
+                diagnostics,
+            );
+            valid_main = types_equal(
+                source, main_return, CheckedType::I32,
+            );
+        }
+        if !valid_main {
+            report(
+                diagnostics,
+                DiagnosticCode::InvalidMainSignature,
+                main_function.name,
+            );
+        }
     }
-    return Ok(true);
+    i = 0;
+    while i < program.functions.len {
+        let function = program.functions[i];
+        var return_type: CheckedType = CheckedType::Unit;
+        if function.has_return_type {
+            return_type = resolve_type(
+                source, program, function.return_type, diagnostics,
+            );
+        }
+        var p: usize = 0;
+        while p < function.param_count {
+            let param = program.params[function.param_first + p];
+            let param_type: CheckedType = resolve_type(
+                source, program, param.ty, diagnostics,
+            );
+            var duplicate_param: bool = false;
+            var existing: usize = 0;
+            while existing < locals.len {
+                if spans_equal(source, locals[existing].name, param.name) {
+                    duplicate_param = true;
+                }
+                existing = existing + 1;
+            }
+            if duplicate_param {
+                report(
+                    diagnostics,
+                    DiagnosticCode::DuplicateName,
+                    param.name,
+                );
+            }
+            locals.push(LocalBinding {
+                name: param.name,
+                ty: param_type,
+                mutable: false,
+                depth: 0,
+                definition_id: p,
+            });
+            p = p + 1;
+        }
+        var next_definition_id: usize = function.param_count;
+        check_stmt_list(
+            source,
+            program,
+            function.body_first_stmt,
+            return_type,
+            locals,
+            diagnostics,
+            1,
+            0,
+            &mut next_definition_id,
+        );
+        locals.len = 0;
+        i = i + 1;
+    }
+    return diagnostics.len == initial_diagnostics;
 }

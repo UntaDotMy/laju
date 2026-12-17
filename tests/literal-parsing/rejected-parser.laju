@@ -1,0 +1,17 @@
+fn invalid_array(value: [u8; 0X___]) i32 {
+    return 0;
+}
+
+fn huge_array(value: [u8; 9223372036854775808]) i32 {
+    return 0;
+}
+
+fn main() i32 {
+    let empty = 0x;
+    let decimal: i64 = 9223372036854775808;
+    let hexadecimal: i64 = 0x8000_0000_0000_0000;
+    let junk = 123oops;
+    let known_suffix = 12u8;
+    let unsupported_i64_min: i64 = -9223372036854775808;
+    return 0;
+}

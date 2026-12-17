@@ -1,0 +1,20 @@
+fn narrow_return() i16 {
+    return 32767;
+}
+
+fn narrow_arg(value: u16) i32 {
+    return 0;
+}
+
+fn main() i32 {
+    let narrow: i8 = 127;
+    let signed: i32 = 2147483647;
+    let wide_signed: i64 = 9223372036854775807;
+    let wide_unsigned: u64 = 9223372036854775807;
+    let machine: usize = 0;
+    let hex: u32 = 0xffffffff;
+    var byte: u8 = 0;
+    byte = 255;
+    let check: i16 = narrow_return();
+    return narrow_arg(65535);
+}
