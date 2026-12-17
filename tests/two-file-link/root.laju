@@ -1,0 +1,2 @@
+use dep::value;
+fn main() i32 { return dep::value(); }
