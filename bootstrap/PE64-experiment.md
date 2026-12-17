@@ -47,11 +47,15 @@ Use a trusted experimental native seed supporting `compile` and
 `compile-stage0-stdio`. The development seed is not distributed in this
 repository. The replay uses the Linux test-only stdio adapter to call
 the PE API, and separately runs the default Linux build and both Linux
-canaries. The adapter only marshals buffers; the tested compiler does
+canaries. The verifier is external because this repository tracks only
+Laju implementation and tests. Use the checker's external launch copy
+(SHA-256 `6b3a9c8d2904d38dbb3b6c30a744f0b979959caf8daf4910fa1d4048ebc76502`)
+and check out the recorded literal baseline `0021413` to reproduce the
+compiler hashes below. The adapter only marshals buffers; the tested compiler does
 the parsing and emission. Run without Python's optimization flag:
 
 ```sh
-python3 tests/experimental/verify_stage0_pe64.py /path/to/seed-prototype
+LAJU_CHECKOUT=/path/to/pinned/laju python3 /path/to/external/verify_stage0_pe64.py /path/to/seed-prototype
 ```
 
 | Evidence | SHA-256 |
