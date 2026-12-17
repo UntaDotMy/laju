@@ -1,0 +1,2 @@
+fn f() i64 { return 4294967338; }
+fn main() i32 { return f(); }

@@ -217,7 +217,56 @@ fn pe_local(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeP
     record_local(build, code, 384, name, size, changeable);
 }
 
+// Read one signed decimal i64 and return its exact 64 instruction bits.
+// Stage0's trusted bootstrap supports 64-bit unsigned arithmetic. The
+// split bound below avoids ever forming an overflowing signed value.
+fn pe_i64_bits(source: &[u8], build: &mut Build) usize {
+    let negative: bool = take(source, build, 45);
+    space(source, build);
+    if !digit(peek(source, build)) { build.bad = true; return 0; }
+    let limit: usize = 922337203685477580;
+    var last: usize = 7;
+    if negative { last = 8; }
+    var value: usize = 0;
+    while digit(peek(source, build)) {
+        let next: usize = (peek(source, build) - 48) as usize;
+        if value > limit || (value == limit && next > last) {
+            build.bad = true; return 0;
+        }
+        value = value * 10 + next;
+        build.cursor = build.cursor + 1;
+    }
+    if negative && value != 0 {
+        let all: usize = ((0xffffffff as usize) << 32) | (0xffffffff as usize);
+        return (value ^ all) + 1;
+    }
+    return value;
+}
+
 fn pe_compare(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) usize {
+    // A declared () -> i64 helper may be compared with a signed i64
+    // decimal literal. This path neither folds the helper nor narrows RAX.
+    let original: usize = build.cursor;
+    if word(source, build) {
+        let helper: usize = lookup_at(source, build, code, 512);
+        if helper >> 16 == 3 && parameter_index(source, build) == 0
+            && local_index_at(source, build, code, 384) == 0 {
+            expect(source, build, 40); expect(source, build, 41);
+            let condition: u8 = false_branch(source, build);
+            let bits: usize = pe_i64_bits(source, build);
+            if build.bad { return 0; }
+            emit(build, code, 0xe8);
+            pe_record_fixup(build, code, program, 0x8000 + (helper & 65535));
+            emit(build, code, 0x49); emit(build, code, 0xba); // mov r10,imm64
+            immediate(build, code, (bits & (0xffffffff as usize)) as u32);
+            immediate(build, code, (bits >> 32) as u32);
+            emit(build, code, 0x4c); emit(build, code, 0x39);
+            emit(build, code, 0xd0); // cmp rax,r10 (full width; signed condition)
+            program.operations = program.operations + 1;
+            return near_jump(build, code, condition);
+        }
+    }
+    build.cursor = original;
     pe_expression(source, build, code, program);
     let left: usize = pe_eval_slot(build.depth, 2);
     pe_slot(build, code, 0x89, left); // comparison's separate left slot
@@ -405,6 +454,7 @@ fn pe_patch_calls(build: &mut Build, code: &mut [u8], program: &PeProgram, layou
 fn pe_emit_call_arguments(source: &[u8], build: &mut Build, code: &mut [u8],
                           program: &mut PeProgram, helper: usize, nested: bool) {
     let arity: usize = helper >> 16;
+    if arity > 2 { build.bad = true; return; } // an i64 result is never i32
     let original: usize = build.depth;
     if arity != 0 && nested {
         if program.argument_depth == 4 { build.bad = true; return; }
@@ -565,17 +615,13 @@ fn pe_std_prefix(source: &[u8], build: &mut Build, name: &[u8]) bool {
     return true;
 }
 
-fn pe_wide(program: &PeProgram) bool {
-    return (program.wide_mask & local_flag(program.frames + 1)) != 0;
-}
-
 fn pe_frame_need(program: &PeProgram, slots: usize) usize {
     if program.max_depth != 0 { return 120 + program.max_depth * 16; }
     return pe_frame_size(slots);
 }
 
 fn pe_begin_frame(build: &mut Build, code: &mut [u8], program: &PeProgram) {
-    if pe_wide(program) {
+    if (program.wide_mask & local_flag(program.frames + 1)) != 0 {
         emit(build, code, 0x48); emit(build, code, 0x81); emit(build, code, 0xec);
         immediate(build, code, 0);
     } else {
@@ -587,7 +633,7 @@ fn pe_begin_frame(build: &mut Build, code: &mut [u8], program: &PeProgram) {
 // is enough; any function needing disp32 is replayed before publication.
 fn pe_end_frame(build: &mut Build, code: &mut [u8], program: &PeProgram, frame: usize) {
     emit(build, code, 0x48);
-    if pe_wide(program) {
+    if (program.wide_mask & local_flag(program.frames + 1)) != 0 {
         emit(build, code, 0x81); emit(build, code, 0xc4); immediate(build, code, frame as u32);
     } else {
         emit(build, code, 0x83); emit(build, code, 0xc4); emit(build, code, frame as u8);
@@ -609,7 +655,7 @@ fn pe_record_frame(build: &mut Build, code: &mut [u8], program: &mut PeProgram,
     if frame > 120 {
         program.needed_wide = program.needed_wide | local_flag(program.frames + 1);
     }
-    if pe_wide(program) {
+    if (program.wide_mask & local_flag(program.frames + 1)) != 0 {
         put32(code, start + 3, frame as u32);
     } else {
         code[start + 3] = frame as u8;
@@ -626,6 +672,29 @@ fn pe_emit_helper(source: &[u8], build: &mut Build, code: &mut [u8], program: &m
     }
     let name: usize = build.word_start;
     let len: usize = build.word_size;
+    let signature: usize = build.cursor;
+    if take(source, build, 40) && take(source, build, 41) && word(source, build)
+        && word_is(source, build, "i64") {
+        expect(source, build, 123);
+        keyword(source, build, "return");
+        let bits: usize = pe_i64_bits(source, build);
+        expect(source, build, 59); expect(source, build, 125);
+        if build.bad { return; }
+        let begin: usize = build.next;
+        pe_begin_frame(build, code, program);
+        emit(build, code, 0x48); emit(build, code, 0xb8); // mov rax,imm64
+        immediate(build, code, (bits & (0xffffffff as usize)) as u32);
+        immediate(build, code, (bits >> 32) as u32);
+        pe_end_frame(build, code, program, 56);
+        pe_record_frame(build, code, program, begin, 56);
+        if build.bad { return; }
+        // Ordinary i32 functions use 0..2. Tag 3 is a zero-argument
+        // i64 return, not a three-argument function.
+        build.parameters = 3;
+        record_function_at(build, code, 512, name, len, begin);
+        return;
+    }
+    build.cursor = signature;
     read_function_signature(source, build);
     expect(source, build, 123);
     if build.bad { return; }
