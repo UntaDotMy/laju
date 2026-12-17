@@ -1,0 +1,244 @@
+name: Windows Laju keypad checkpoint
+on:
+  push:
+    branches: [verify/windows-keypad-laju-checkpoint]
+
+permissions: {}
+
+jobs:
+  native-win64:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - name: Run the source-built Laju keypad app in Windows
+        shell: pwsh
+        # Application fixture only; no private seed, compiler, or Rust baseline.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class GuiProbe {
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; }
+            public delegate bool EnumProc(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder b, int n);
+            [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h,int id);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out RECT r);
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern bool PostMessageW(IntPtr h,uint m,IntPtr w,IntPtr l);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageTimeoutW")]
+            static extern IntPtr TextMsg(IntPtr h,uint m,IntPtr w,StringBuilder l,uint f,uint ms,out UIntPtr result);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageTimeoutW")]
+            public static extern IntPtr Call(IntPtr h,uint m,IntPtr w,IntPtr l,uint f,uint ms,out UIntPtr result);
+            public static string Class(IntPtr h) {
+              var b = new StringBuilder(100);
+              return GetClassNameW(h,b,b.Capacity) == 0 ? "" : b.ToString();
+            }
+            public static IntPtr Find(uint id) {
+              IntPtr found=IntPtr.Zero;
+              EnumWindows((h,l) => {
+                uint pid;
+                GetWindowThreadProcessId(h,out pid);
+                if (pid == id && IsWindowVisible(h) && Class(h) == "#32770") {
+                  found=h; return false;
+                }
+                return true;
+              },IntPtr.Zero);
+              return found;
+            }
+            public static string Text(IntPtr h) {
+              var b = new StringBuilder(128);
+              UIntPtr result;
+              if (TextMsg(h,13,(IntPtr)b.Capacity,b,2,1500,out result)==IntPtr.Zero)
+                throw new Exception("WM_GETTEXT timed out");
+              return b.ToString();
+            }
+          }
+          '@
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
+            throw 'Expected Windows x64'
+          }
+          $payload = @'
+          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
+          '@
+          $zip = [System.IO.MemoryStream]::new([Convert]::FromBase64String($payload))
+          $str = [System.IO.Compression.GZipStream]::new($zip, [System.IO.Compression.CompressionMode]::Decompress)
+          $bytes = [byte[]]::new(33792)
+          $offset = 0
+          while ($offset -lt 33792) {
+            $received = $str.Read($bytes,$offset,33792-$offset)
+            if ($received -le 0) { throw 'Truncated fixture' }
+            $offset += $received
+          }
+          if ($str.ReadByte() -ne -1) { throw 'Oversized fixture' }
+          $str.Dispose()
+          $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+          if ($hash -ne 'ab6ed79ec010ce8ae9d940d440796835344101246246f90d2293fb2edf253d73') {
+            throw ('Wrong fixture SHA-256: ' + $hash)
+          }
+          $work = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid())
+          $null = New-Item -ItemType Directory -Path $work
+          $exe = Join-Path $work 'laju-keypad.exe'
+          [IO.File]::WriteAllBytes($exe,$bytes)
+          $start = [Diagnostics.ProcessStartInfo]::new($exe)
+          $start.UseShellExecute = $false
+          $start.WorkingDirectory = $work
+          $start.Environment.Clear()
+          $start.Environment['SystemRoot'] = $env:SystemRoot
+          $p = [Diagnostics.Process]::Start($start)
+          try {
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            $window = [IntPtr]::Zero
+            do {
+              if ($p.HasExited) { throw ('Program exited before opening a dialog: ' + $p.ExitCode) }
+              $window = [GuiProbe]::Find([uint32]$p.Id)
+              if ($window -ne [IntPtr]::Zero) { break }
+              Start-Sleep -Milliseconds 75
+            } while ($timer.ElapsedMilliseconds -lt 12000)
+            if ($window -eq [IntPtr]::Zero) { throw 'No visible native dialog on this runner desktop' }
+            if ([GuiProbe]::Text($window) -ne 'Calculator') { throw 'Wrong native title' }
+            $expr = [GuiProbe]::GetDlgItem($window,101)
+            $result = [GuiProbe]::GetDlgItem($window,102)
+            if ([GuiProbe]::Class($expr) -ne 'Edit' -or [GuiProbe]::Class($result) -ne 'Edit') { throw 'Wrong display controls' }
+            $keyCode = 'C~%/789*456-123+_0.='
+            $keyLabel = @('C','±','%','÷','7','8','9','×','4','5','6','−','1','2','3','+','⌫','0','.','=')
+            $buttons = @()
+            for ($i=0; $i -lt 20; $i++) {
+              $button = [GuiProbe]::GetDlgItem($window,201+$i)
+              if ([GuiProbe]::Class($button) -ne 'Button' -or [GuiProbe]::Text($button) -cne $keyLabel[$i]) {
+                throw "Wrong native key $i"
+              }
+              $buttons += $button
+            }
+            function Press([string]$keys) {
+              foreach ($k in $keys.ToCharArray()) {
+                $i = $keyCode.IndexOf($k)
+                if ($i -lt 0) { throw "Unknown test key $k" }
+                $r = [UIntPtr]::Zero
+                if ([GuiProbe]::Call($buttons[$i],0xf5,[IntPtr]::Zero,[IntPtr]::Zero,2,1500,[ref]$r) -eq [IntPtr]::Zero) {
+                  throw "BM_CLICK $k timed out"
+                }
+              }
+            }
+            $vectors = @'
+          C	0
+          .5+1.25=	1.75
+          2+3*4=	14
+          3-5=+1=	-1
+          2.5*0.2=	0.5
+          1/3=	0.333
+          1~/3=	-0.333
+          200+10%=	200.1
+          2+*3=	6
+          2+=	2
+          2+==3=	5
+          9/0=	Cannot divide by zero
+          9/0=7	7
+          9/0=~	Cannot divide by zero
+          9/0=C	0
+          2147483.647+0.001=	Overflow
+          2147483.648	Overflow
+          2147483.647*1=	2147483.647
+          2147483.647~*1=	-2147483.647
+          2147483.647/2147483.647=	1
+          .1234	0.123
+          3..14	3.14
+          82_	8
+          12+_3=	15
+          2+3==	5
+          2+3=7	7
+          10/2*3=	15
+          9-6-2=	1
+          1.001~*.5=	-0.5
+          1/0.001=	1000
+          10%	0.1
+          0~.005=	-0.005
+          .5___	0
+          3~_	0
+          0.003*0.001=	0
+          3.25~=	-3.25
+          9+2~*3=	3
+          0.5+0.500=	1
+          1.999/0.001=	1999
+          '@
+            $count = 0
+            foreach ($line in $vectors -split '\r?\n') {
+              $cols = $line.Split([char]9)
+              if ($cols.Count -ne 2) { continue }
+              Press ("C"+$cols[0])
+              $observed = [GuiProbe]::Text($result)
+              if ($observed -cne $cols[1]) { throw "Keys $($cols[0]): expected '$($cols[1])' observed '$observed'" }
+              $count++
+            }
+            if ($count -ne 39) { throw "Fixture count $count" }
+            $rng = [Random]::new(18452)
+            $ops = '+-*/'
+            for ($case=0; $case -lt 64; $case++) {
+              $a = $rng.Next(10,610)
+              $b = $rng.Next(2,913)
+              if (($case % 2) -eq 1) { $a = -$a }
+              if (($case % 3) -eq 2) { $b = -$b }
+              $op = $ops[$case % 4]
+              $expected = switch ($op) {
+                '+' { [decimal]$a + [decimal]$b }
+                '-' { [decimal]$a - [decimal]$b }
+                '*' { [decimal]$a * [decimal]$b }
+                '/' { [decimal]::Truncate(([decimal]$a / [decimal]$b)*1000) / 1000 }
+              }
+              $lhs = if ($a -lt 0) { "$(-$a)~" } else { "$a" }
+              $rhs = if ($b -lt 0) { "$(-$b)~" } else { "$b" }
+              Press ("C$lhs$op$rhs=")
+              $exp = $expected.ToString('0.###',[Globalization.CultureInfo]::InvariantCulture)
+              $actual = [GuiProbe]::Text($result)
+              if ($actual -cne $exp) { throw "$a$op$b expected $exp; got $actual" }
+            }
+            Press 'C'
+            foreach ($vk in @(0x63,0x6b,0x65,0x6a,0x62,0x0d)) { # numpad 3 + 5 * 2 Enter
+              if (-not [GuiProbe]::PostMessageW($expr,0x100,[IntPtr]$vk,[IntPtr]1)) { throw 'Post WM_KEYDOWN failed' }
+              if (-not [GuiProbe]::PostMessageW($expr,0x101,[IntPtr]$vk,[IntPtr]1)) { throw 'Post WM_KEYUP failed' }
+            }
+            $keyTimer = [Diagnostics.Stopwatch]::StartNew()
+            while ([GuiProbe]::Text($result) -ne '13' -and $keyTimer.ElapsedMilliseconds -lt 3000) { Start-Sleep -Milliseconds 40 }
+            if ([GuiProbe]::Text($result) -cne '13' -or [GuiProbe]::Text($expr) -cne '3 + 5 × 2 =') {
+              throw ('Native keyboard dispatch got ' + [GuiProbe]::Text($expr) + ' / ' + [GuiProbe]::Text($result))
+            }
+            Write-Host 'Native x64 keypad input pass: 20 controls, 39 shared vectors, 64 independently computed cases, and numpad/Enter through Windows key messages'
+            Press 'C2.5*0.2='
+            if ([GuiProbe]::Text($expr) -cne '2.5 × 0.2 =' -or [GuiProbe]::Text($result) -cne '0.5') {
+              throw 'Canonical screenshot values differ'
+            }
+            try {
+              Add-Type -AssemblyName System.Drawing
+              $rect = [GuiProbe+RECT]::new()
+              if (-not [GuiProbe]::GetWindowRect($window,[ref]$rect)) { throw 'Cannot measure dialog' }
+              $bitmap = [Drawing.Bitmap]::new($rect.R-$rect.L,$rect.B-$rect.T)
+              $g = [Drawing.Graphics]::FromImage($bitmap)
+              $dc = $g.GetHdc()
+              try { $painted = [GuiProbe]::PrintWindow($window,$dc,2) }
+              finally { $g.ReleaseHdc($dc); $g.Dispose() }
+              if (-not $painted) { throw 'PrintWindow could not capture this runner desktop' }
+              $png = Join-Path $env:RUNNER_TEMP 'laju-keypad-native.png'
+              $bitmap.Save($png,[Drawing.Imaging.ImageFormat]::Png)
+              $bitmap.Dispose()
+              Write-Host ('Window-only render SHA-256: ' + (Get-FileHash $png).Hash)
+            } catch {
+              Write-Warning ('Runner screenshot not available: ' + $_.Exception.Message)
+            }
+            if (-not [GuiProbe]::PostMessageW($window,0x10,[IntPtr]::Zero,[IntPtr]::Zero)) { throw 'Post WM_CLOSE failed' }
+            if (-not $p.WaitForExit(6000) -or $p.ExitCode -ne 0) { throw 'WM_CLOSE did not close cleanly' }
+            Write-Host ('Native Laju keypad checkpoint passed including clean close; ' + $hash)
+          } finally {
+            if (-not $p.HasExited) { $p.Kill(); $null = $p.WaitForExit(3000) }
+            $p.Dispose()
+          }
+      - name: Keep actual calculator window
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: laju-keypad-native
+          path: ${{ runner.temp }}/laju-keypad-native.png
+          if-no-files-found: warn
+          retention-days: 7

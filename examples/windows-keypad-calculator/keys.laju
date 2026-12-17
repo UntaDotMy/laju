@@ -1,0 +1,218 @@
+// Shared-state ABI, owned by the Laju app.
+// bytes 0/1/2/3: phase/prefix_len_low/operand_len/display_len_low;
+// bytes 4/5/6/7/8: prefix/display high bytes, operator count, finished, replace.
+// prefix at 16, operand / answer / error at 352, formatted expression at 384.
+// The native callback only maps keystrokes and transports the display bytes.
+fn key_prefix(s: &[u8]) usize { return (s[1] as usize) + (s[4] as usize) * 256; }
+fn key_setprefix(s: &mut [u8], n: usize) {
+    s[1] = (n % 256) as u8; s[4] = (n / 256) as u8;
+}
+fn key_reset(s: &mut [u8]) {
+    s[0] = 0; key_setprefix(s, 0); s[2] = 1; s[3] = 0; s[5] = 0; s[6] = 0; s[7] = 0; s[8] = 0;
+    s[352] = 48;
+}
+fn key_reset_operand(s: &mut [u8]) {
+    s[0] = 0; s[2] = 1; s[352] = 48; s[7] = 0; s[8] = 0;
+}
+fn key_is_op(k: u8) bool { return k == 43 || k == 45 || k == 42 || k == 47; }
+
+fn key_render(s: &mut [u8]) {
+    let len: usize = key_prefix(s);
+    var i: usize = 0;
+    var w: usize = 384;
+    var want_operand: bool = true;
+    while i < len {
+        let x: u8 = s[16 + i];
+        if key_is_op(x) && !want_operand {
+            s[w] = 32;
+            s[w + 1] = x;
+            s[w + 2] = 32;
+            w = w + 3;
+            want_operand = true;
+        } else {
+            s[w] = x;
+            w = w + 1;
+            if x != 45 && x != 43 { want_operand = false; }
+        }
+        i = i + 1;
+    }
+    if s[7] == 1 {
+        s[w] = 32; s[w + 1] = 61; w = w + 2;
+    } else {
+        if w != 384 && s[w - 1] == 32 { w = w - 1; }
+    }
+    s[3] = ((w - 384) % 256) as u8; s[5] = ((w - 384) / 256) as u8;
+}
+fn key_error(s: &mut [u8], message: &[u8]) {
+    var i: usize = 0;
+    while i < message.len {
+        s[352 + i] = message[i];
+        i = i + 1;
+    }
+    s[2] = i as u8;
+    s[0] = 3;
+}
+fn key_show(value: i64, s: &mut [u8]) {
+    let n: i64 = magnitude(value);
+    let whole: i64 = n / scale();
+    var fraction: i64 = n % scale();
+    var i: usize = 352;
+    if value < 0 { s[i] = 45; i = i + 1; }
+    var place: i64 = 1;
+    while place <= whole / 10 { place = place * 10; }
+    while place > 0 {
+        s[i] = ((whole / place) % 10 + 48) as u8;
+        i = i + 1;
+        place = place / 10;
+    }
+    if fraction != 0 {
+        s[i] = 46; i = i + 1;
+        place = 100;
+        while fraction != 0 {
+            s[i] = (fraction / place + 48) as u8;
+            i = i + 1;
+            fraction = fraction % place;
+            place = place / 10;
+        }
+    }
+    s[2] = (i - 352) as u8;
+}
+fn key_validate(s: &mut [u8]) bool {
+    let end: usize = 352 + (s[2] as usize);
+    var r: ReadState = ReadState { cursor: 352, end: end, depth: 0, error: 0, };
+    let value: i64 = expression(s, &mut r);
+    if r.error != 0 || r.cursor != end { key_read_error(s, r.error); return false; }
+    return true;
+}
+fn key_commit(s: &mut [u8], normalize: bool) bool {
+    let original: usize = s[2] as usize;
+    if normalize {
+        let end: usize = 352 + original;
+        var r: ReadState = ReadState { cursor: 352, end: end, depth: 0, error: 0, };
+        let v: i64 = expression(s, &mut r);
+        if r.error != 0 || r.cursor != end { key_read_error(s, r.error); return false; }
+        var backup: usize = 0;
+        while backup < original { s[980 + backup] = s[352 + backup]; backup = backup + 1; }
+        key_show(v, s);
+    }
+    let cur: usize = s[2] as usize;
+    let prev: usize = key_prefix(s);
+    if cur > 20 || prev + cur > 330 { key_error(s, "Expression too long"); return false; }
+    var i: usize = 0;
+    while i < cur {
+        s[16 + prev + i] = s[352 + i];
+        i = i + 1;
+    }
+    key_setprefix(s, prev + cur);
+    if normalize {
+        i = 0;
+        while i < original { s[352 + i] = s[980 + i]; i = i + 1; }
+        s[2] = original as u8;
+    }
+    return true;
+}
+fn key_begin(s: &mut [u8]) {
+    // On evaluation or error, a new operand starts a new expression.
+    if s[0] == 2 || s[0] == 3 { key_reset(s); }
+    else { if s[0] == 1 || s[8] != 0 { key_reset_operand(s); } }
+}
+fn key_digit(s: &mut [u8], k: u8) {
+    key_begin(s);
+    let n: usize = s[2] as usize;
+    let negative: bool = s[352] == 45;
+    var digits: usize = 352;
+    if negative { digits = 353; }
+    var dot: usize = 0;
+    var i: usize = digits;
+    while i < 352 + n {
+        if s[i] == 46 { dot = i; break; }
+        i = i + 1;
+    }
+    if dot != 0 {
+        if k == 46 || 352 + n - dot == 4 { return; }
+    }
+    if k != 46 && 352 + n == digits + 1 && s[digits] == 48 {
+        s[digits] = k;
+        let ok: bool = key_validate(s);
+        return;
+    }
+    if n < 20 { s[352 + n] = k; s[2] = (n + 1) as u8; let ok: bool = key_validate(s); }
+}
+fn key_sign(s: &mut [u8]) {
+    if s[0] == 3 { return; }
+    if s[0] == 1 { key_reset_operand(s); }
+    if s[0] == 2 { s[0] = 0; key_setprefix(s, 0); s[6] = 0; s[7] = 0; }
+    s[8] = 0;
+    var n: usize = s[2] as usize;
+    if s[352] == 45 {
+        var i: usize = 1;
+        while i < n {
+            s[352 + i - 1] = s[352 + i];
+            i = i + 1;
+        }
+        s[2] = (n - 1) as u8;
+        return;
+    }
+    if n >= 20 { return; }
+    while n > 0 { s[352 + n] = s[352 + n - 1]; n = n - 1; }
+    s[352] = 45;
+    s[2] = s[2] + 1;
+}
+fn key_back(s: &mut [u8]) {
+    if s[0] != 0 { return; }
+    s[8] = 0;
+    if s[2] <= 1 || (s[2] == 2 && s[352] == 45) { key_reset_operand(s); }
+    else { s[2] = s[2] - 1; }
+}
+fn key_operator(s: &mut [u8], k: u8) {
+    if s[0] == 3 { return; }
+    if s[0] == 1 { s[15 + key_prefix(s)] = k; return; }
+    if s[0] == 2 { key_setprefix(s, 0); s[6] = 0; s[7] = 0; }
+    if s[6] == 24 { key_error(s, "Expression too long"); return; }
+    if !key_commit(s, true) { return; }
+    let n: usize = key_prefix(s);
+    if n >= 330 { key_error(s, "Expression too long"); return; }
+    s[16 + n] = k;
+    key_setprefix(s, n + 1);
+    s[0] = 1; s[6] = s[6] + 1; s[8] = 0;
+}
+fn key_read_error(s: &mut [u8], e: i32) {
+    if e == 2 { key_error(s, "Overflow"); return; }
+    if e == 3 { key_error(s, "Cannot divide by zero"); return; }
+    key_error(s, "Invalid expression");
+}
+fn key_percent(s: &mut [u8]) {
+    if s[0] == 3 { return; }
+    if s[0] == 1 { key_reset_operand(s); }
+    if s[0] == 2 { s[0] = 0; key_setprefix(s, 0); s[6] = 0; s[7] = 0; }
+    s[8] = 0;
+    let end: usize = 352 + (s[2] as usize);
+    var r: ReadState = ReadState { cursor: 352, end: end, depth: 0, error: 0, };
+    let value: i64 = expression(s, &mut r);
+    if r.error != 0 || r.cursor != end { key_read_error(s, r.error); return; }
+    key_show(percent(value), s); s[8] = 1;
+}
+fn key_equal(s: &mut [u8]) {
+    if s[0] != 0 { return; }
+    if !key_commit(s, false) { return; }
+    s[7] = 1;
+    let end: usize = 16 + key_prefix(s);
+    var r: ReadState = ReadState { cursor: 16, end: end, depth: 0, error: 0, };
+    let value: i64 = expression(s, &mut r);
+    if r.error != 0 || r.cursor != end { key_read_error(s, r.error); return; }
+    key_show(value, s);
+    s[0] = 2;
+}
+
+pub fn calculator_press(key: u8, state: &mut [u8]) i32 {
+    if state.len < 1024 || state[0] > 3 || key_prefix(state) > 330 || state[2] > 30 { return -1; }
+    if key == 67 || state[2] == 0 { key_reset(state); }
+    if numeric(key) || key == 46 { key_digit(state, key); }
+    if key_is_op(key) { key_operator(state, key); }
+    if key == 126 { key_sign(state); }
+    if key == 95 { key_back(state); }
+    if key == 37 { key_percent(state); }
+    if key == 61 { key_equal(state); }
+    key_render(state);
+    return 0;
+}

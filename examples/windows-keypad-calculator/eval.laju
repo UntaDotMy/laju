@@ -1,0 +1,199 @@
+// Pure calculator engine: no OS I/O or GUI dependencies.
+// A signed i64 fixed decimal with six fractional digits.
+// Every public error is returned as result text; no partial result is published.
+struct ReadState { cursor: usize, end: usize, depth: usize, error: i32, }
+
+fn scale() i64 { return 1000; }
+fn max_scaled() i64 { return 2147483647; }
+fn skip(src: &[u8], state: &mut ReadState) {
+    while state.cursor < state.end {
+        let c: u8 = src[state.cursor];
+        if c != 32 && c != 9 { return; }
+        state.cursor = state.cursor + 1;
+    }
+}
+fn peek(src: &[u8], state: &ReadState) u8 {
+    if state.cursor == state.end { return 0; }
+    return src[state.cursor];
+}
+fn numeric(c: u8) bool { return c >= 48 && c <= 57; }
+
+fn check(v: i64, s: &mut ReadState) i64 {
+    if v > max_scaled() || v < (0 - max_scaled()) {
+        s.error = 2; return 0;
+    }
+    return v;
+}
+fn magnitude(v: i64) i64 {
+    if v < 0 { return 0 - v; }
+    return v;
+}
+fn signed(n: i64, a: i64, b: i64) i64 {
+    if (a < 0 && b > 0) || (a > 0 && b < 0) { return 0 - n; }
+    return n;
+}
+fn times(a: i64, b: i64, s: &mut ReadState) i64 {
+    let lhs: i64 = magnitude(a);
+    let rhs: i64 = magnitude(b);
+    let whole: i64 = lhs / scale();
+    let frac: i64 = lhs % scale();
+    if whole != 0 && rhs > max_scaled() / whole {
+        s.error = 2; return 0;
+    }
+    let digit_product: i64 = frac * (rhs % scale());
+    var result: i64 = whole * rhs + frac * (rhs / scale()) + digit_product / scale();
+    return check(signed(result, a, b), s);
+}
+fn over(a: i64, b: i64, s: &mut ReadState) i64 {
+    if b == 0 { s.error = 3; return 0; }
+    let lhs: i64 = magnitude(a);
+    let rhs: i64 = magnitude(b);
+    let whole: i64 = lhs / rhs;
+    if whole > max_scaled() / scale() { s.error = 2; return 0; }
+    var remainder: i64 = lhs % rhs;
+    var place: i64 = 100;
+    var result: i64 = whole * scale();
+    while place > 0 {
+        remainder = remainder * 10;
+        result = result + (remainder / rhs) * place;
+        remainder = remainder % rhs;
+        place = place / 10;
+    }
+    return check(signed(result, a, b), s);
+}
+fn percent(a: i64) i64 {
+    let n: i64 = magnitude(a) / 100;
+    if a < 0 { return 0 - n; }
+    return n;
+}
+
+fn number(src: &[u8], s: &mut ReadState) i64 {
+    var n: i64 = 0;
+    var any: bool = false;
+    while numeric(peek(src, s)) {
+        n = n * 10 + (peek(src, s) as i64) - 48;
+        if n > max_scaled() / scale() { s.error = 2; return 0; }
+        s.cursor = s.cursor + 1;
+        any = true;
+    }
+    n = n * scale();
+    if peek(src, s) == 46 {
+        s.cursor = s.cursor + 1;
+        var place: i64 = 100;
+        while numeric(peek(src, s)) {
+            if place == 0 { s.error = 1; return 0; }
+            n = n + ((peek(src, s) as i64) - 48) * place;
+            place = place / 10;
+            s.cursor = s.cursor + 1;
+            any = true;
+        }
+    }
+    if !any { s.error = 1; return 0; }
+    return check(n, s);
+}
+fn factor(src: &[u8], s: &mut ReadState) i64 {
+    skip(src, s);
+    var negative: bool = false;
+    var op: u8 = peek(src, s);
+    // Multiple adjacent signs are not accepted.
+    if op == 43 || op == 45 {
+        negative = op == 45;
+        s.cursor = s.cursor + 1;
+        skip(src, s);
+        op = peek(src, s);
+    }
+    var val: i64 = 0;
+    if op == 40 {
+        if s.depth == 12 { s.error = 1; return 0; }
+        s.cursor = s.cursor + 1;
+        s.depth = s.depth + 1;
+        val = expression(src, s);
+        s.depth = s.depth - 1;
+        if s.error != 0 { return 0; }
+        if peek(src, s) != 41 { s.error = 1; return 0; }
+        s.cursor = s.cursor + 1;
+    } else {
+        val = number(src, s);
+    }
+    if s.error != 0 { return 0; }
+    skip(src, s);
+    if peek(src, s) == 37 {
+        s.cursor = s.cursor + 1;
+        val = percent(val);
+        skip(src, s);
+    }
+    if negative { return 0 - val; }
+    return val;
+}
+fn term(src: &[u8], s: &mut ReadState) i64 {
+    var lhs: i64 = factor(src, s);
+    var op: u8 = peek(src, s);
+    while s.error == 0 && (op == 42 || op == 47) {
+        s.cursor = s.cursor + 1;
+        let rhs: i64 = factor(src, s);
+        if s.error != 0 { return 0; }
+        if op == 42 { lhs = times(lhs, rhs, s); }
+        else { lhs = over(lhs, rhs, s); }
+        op = peek(src, s);
+    }
+    return lhs;
+}
+fn expression(src: &[u8], s: &mut ReadState) i64 {
+    var lhs: i64 = term(src, s);
+    var op: u8 = peek(src, s);
+    while s.error == 0 && (op == 43 || op == 45) {
+        s.cursor = s.cursor + 1;
+        let rhs: i64 = term(src, s);
+        if s.error != 0 { return 0; }
+        if op == 43 { lhs = check(lhs + rhs, s); }
+        else { lhs = check(lhs - rhs, s); }
+        op = peek(src, s);
+    }
+    return lhs;
+}
+
+fn copy(text: &[u8], out: &mut [u8]) i32 {
+    var i: usize = 0;
+    if text.len > out.len { return -1; }
+    while i < text.len {
+        out[i] = text[i];
+        i = i + 1;
+    }
+    return i as i32;
+}
+fn show(val: i64, out: &mut [u8]) i32 {
+    let n: i64 = magnitude(val);
+    let whole: i64 = n / scale();
+    var fraction: i64 = n % scale();
+    var i: usize = 0;
+    if out.len < 20 { return -1; }
+    if val < 0 { out[i] = 45; i = i + 1; }
+    var place: i64 = 1;
+    while place <= whole / 10 { place = place * 10; }
+    while place > 0 {
+        out[i] = ((whole / place) % 10 + 48) as u8;
+        i = i + 1;
+        place = place / 10;
+    }
+    if fraction != 0 {
+        out[i] = 46; i = i + 1;
+        place = 100;
+        while fraction != 0 {
+            out[i] = (fraction / place + 48) as u8;
+            i = i + 1;
+            fraction = fraction % place;
+            place = place / 10;
+        }
+    }
+    return i as i32;
+}
+
+pub fn compile_standalone(source: &[u8], scratch: &mut [u8], out: &mut [u8]) i32 {
+    if source.len > 160 { return copy("Expression too long", out); }
+    var s: ReadState = ReadState { cursor: 0, end: source.len, depth: 0, error: 0, };
+    let value: i64 = expression(source, &mut s);
+    if s.error == 2 { return copy("Overflow", out); }
+    if s.error == 3 { return copy("Cannot divide by zero", out); }
+    if s.error != 0 || s.cursor != source.len { return copy("Invalid expression", out); }
+    return show(value, out);
+}
