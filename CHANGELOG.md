@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Linux raw read/write result classification and a no-clobber CLI output
+  contract. This is a source prerequisite; no runnable CLI or host I/O
+  runtime is claimed.
+
 - In-memory Linux x86-64 constant-return driver connecting the frontend,
   validated LIR, and ELF writer. Range, invalid input, and output sentinel
   behavior are specified; the driver still awaits execution by a compiler

@@ -1,0 +1,28 @@
+use linux_io::{LinuxTransfer, linux_read_step, linux_write_step};
+
+fn transfer_code(result: LinuxTransfer) i64 {
+    match result {
+        LinuxTransfer::Progress(bytes) => { return bytes as i64; }
+        LinuxTransfer::EndOfInput => { return 0; }
+        LinuxTransfer::RetryInterrupted => { return -4; }
+        LinuxTransfer::NoWriteProgress => { return -4096; }
+        LinuxTransfer::KernelError(errno) => { return 0 - errno; }
+        LinuxTransfer::InvalidResult => { return -4097; }
+    }
+}
+
+fn main() i32 {
+    if transfer_code(linux_read_step(16, 5)) != 5 { return 1; }
+    if transfer_code(linux_read_step(16, 0)) != 0 { return 2; }
+    if transfer_code(linux_write_step(16, 5)) != 5 { return 3; }
+    if transfer_code(linux_write_step(16, 0)) != -4096 { return 4; }
+    if transfer_code(linux_write_step(16, -4)) != -4 { return 5; }
+    if transfer_code(linux_write_step(16, -11)) != -11 { return 6; }
+    if transfer_code(linux_write_step(16, -28)) != -28 { return 7; }
+    if transfer_code(linux_write_step(16, 17)) != -4097 { return 8; }
+    if transfer_code(linux_read_step(0, 0)) != -4097 { return 9; }
+    if transfer_code(linux_read_step(16, -4096)) != -4097 { return 10; }
+    if transfer_code(linux_read_step(16, -4)) != -4 { return 11; }
+    if transfer_code(linux_read_step(16, 16)) != 16 { return 12; }
+    return 0;
+}
