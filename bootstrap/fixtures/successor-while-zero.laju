@@ -1,0 +1,7 @@
+fn main() i32 {
+    var total: i32 = 42;
+    while total < 0 {
+        total = total / 0;
+    }
+    return total;
+}

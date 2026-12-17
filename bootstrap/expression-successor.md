@@ -35,23 +35,52 @@ signed-i32 literals, parentheses, and binary `+`, `-`, `*`, `/`.
 Both precedence levels associate left to right; division truncates
 toward zero. The fixed signature and one terminal return are required.
 Before the return, the single function body may contain up to eight
-immutable `let NAME: i32 = expression;` declarations. A name becomes
-visible after its initializer and semicolon, not during initialization.
-Forward references, duplicates, reserved names and assignment are
-rejected. Identifiers are case sensitive, with 1–10 ASCII characters:
-`[A-Za-z_][A-Za-z0-9_]*`. The table compares exact spellings as two
-packed base-64 chunks; it does not use a hash. This subset has no nested
-scopes, unary operators, comments, modules or library calls.
+`let NAME: i32 = expression;` or `var NAME: i32 = expression;`
+declarations. A name becomes visible only after its initializer and
+semicolon. Forward references, duplicates and reserved names are rejected.
+Identifiers are case sensitive, with 1–10 ASCII characters:
+`[A-Za-z_][A-Za-z0-9_]*`. The symbol table compares exact spellings as
+two packed base-64 chunks; it does not use a hash.
 
-The shared limits are 4,096 source bytes, 16 simultaneous operator/marker
-cells, 48 postfix records total (including each binding's store and all
-local reads), and 16 evaluation stack cells. Every limit rejects before
-serializing output. The native host builds the parser with two bounded
-checked arrays: its postfix arena and its binding table. It accepts the
-same single-array syntax as before.
+After the declarations, `NAME = expression;` can update an existing
+`var` but never a `let`. The body can also contain one `while`
+statement; it compares two arithmetic expressions with one signed
+`==`, `!=`, `<`, `<=`, `>`, or `>=` and reevaluates the condition
+on every iteration. The loop body can hold zero or more assignments
+to existing mutable bindings. Both operands and the entire body are
+checked before emission, including a body that will never run.
 
-Integer arithmetic is checked. The compiler rejects a known,
-non-trapping return outside 0–255. It does not erase a trapping
+```laju
+fn main() i32 {
+    let stop: i32 = 6;
+    var index: i32 = 0;
+    var total: i32 = 0;
+    while index < stop {
+        total = total + 7;
+        index = index + 1;
+    }
+    return total;
+}
+```
+
+There is no automatic runtime iteration limit. The program must make
+its own progress. This subset has no nested scopes or loops, late
+declarations, early return, break/continue, boolean values, chained
+comparisons, unary operators, comments, modules, or library calls.
+Parenthesize individual comparison operands, not the whole condition.
+
+The shared compiler limits are 4,096 source bytes, 16 simultaneous
+operator/marker cells, 48 total postfix records (including loads,
+stores and loop records), 16 evaluation stack cells, and 2,048 emitted
+ELF bytes. Limits reject before serializing output. The native Stage0
+host is unchanged: it builds the successor with two checked arrays,
+one for postfix records and one for symbols and bounded parser state.
+
+Integer arithmetic is checked. Without a loop, the compiler rejects a
+known, non-trapping return outside 0–255, including across sequential
+assignments. Once a loop is present, values after its entry are not
+folded: a non-trapping result outside 0–255 is then trapped at runtime
+with status 101. The compiler does not erase a trapping
 subexpression: overflow, division by zero or signed minimum divided
 by -1 produces a controlled status 101 when the generated executable
 runs. An unused initializer still executes in source order and can trap.
@@ -122,6 +151,36 @@ Use `successor-let-bindings.laju` (exit 42), `successor-let-unused-trap.laju`
 (exit 101), or `successor-let-forward-reject.laju` (compile status 65,
 no output) to exercise the native successor; `array-two-frame.laju`
 exercises two arrays directly via Stage0.
+
+## Mutable bindings and while replay (one Linux x86-64 worker)
+
+The direct parent is `96937ecdf018079e9c4b96cd1d4d749cbf1a4137`.
+A hash-verified scratch seed reproduced the same Stage0 image in two
+clean build directories, and both built this successor to identical
+native bytes. No changes to Stage0 were needed.
+
+| Material | SHA-256 |
+| --- | --- |
+| Stage0 ELF (unchanged) | `949867a875092d5d64058261088fe8ce589c7f7add598a16f78b0cd8e29a7054` |
+| Successor Laju source | `07cd75018bb4c0fc53135779fca0c0054652088a8c5581ed63c850340dbcdf68` |
+| Successor ELF (23,632 bytes) | `c123f5086463d8fd5fdc2159cdf7dcf85d566d86686c2802024d34f4b7036ad3` |
+
+The successor compiled and ran 420 new Linux child programs, including
+315 loop executions. An independent signed-comparison oracle covered
+zero through multi-iteration cases across all six comparisons, including
+negative operands. 63 invalid or oversized programs emitted no bytes.
+Disassembly and byte-level checks confirmed the comparison and inverse
+conditional jump, the backwards jump to re-evaluate the condition,
+displacements beyond 256 bytes, and real stack loads and stores.
+Both paths reach a balanced evaluation stack; the compiler verifies
+that property before writing ELF. The 886 previous accepted programs
+were byte-identical and reran, and the 347 previous negative cases
+continued to reject. Both frozen fixtures remained exact.
+
+See `successor-var-while.laju` (exit 42), `successor-while-zero.laju`
+(exit 42 without evaluating the body) and
+`successor-while-immutable-reject.laju` (status 65 and no output
+even though the body would not run).
 
 The proof stops at the bounded successor grammar. It does not compile
 the current production compiler module graph, satisfy the frozen subset,

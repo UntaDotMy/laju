@@ -60,12 +60,12 @@ produces records `id:sum_2`, `sym:=`, `sym:(`, `int:40`, `sym:+`,
 The later [expression successor](expression-successor.md) uses a bounded
 postfix arena and its own x86-64/ELF writer. The host compiler adds typed
 conditional update blocks so that the parser can update state naturally.
-It progressed from constant-expression programs to a bounded sequence of
-immutable local bindings and a terminal return. A second fixed array in
-the host compiler lets the successor keep a symbol table independently
-of the postfix arena. The emitted local loads and stores execute
-natively. This does not accept the full production source or prove
-a Stage1 build.
+It progressed from constant-expression programs to local bindings,
+assignments and one signed, assignment-only loop before a terminal return.
+The second fixed array in the host compiler lets the successor keep a
+symbol table independently of the postfix arena. The emitted local
+loads, stores and jumps execute natively. This does not accept the full
+production source or prove a Stage1 build.
 
 ## Next implementable sequence
 
