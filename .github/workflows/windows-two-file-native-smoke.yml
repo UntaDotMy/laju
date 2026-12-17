@@ -1,0 +1,60 @@
+name: Native Windows two-file target smoke
+
+on:
+  push:
+    branches: [verify/windows-two-file-native-smoke]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-loader:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - name: Run exact generated PE fixtures on Windows x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64') { throw 'Native Windows x64 required' }
+          $fixtures = @(
+            @{ name='value42.exe'; exit=42; sha='05d4ed56802ff8f9119f288e3aa81b9b6b8d0b7229b658e8f0e9a36ab10d5c79'; gzip='H4sIAAAAAAACA/ONYiAbNDBQDgJcGRhS2lhQxD4wKDNwMwEZIMwGEWMTABICYKYDIwOUzQSXhtMMAUAMNY6ZgYERpglGYfJRmAwMCgwMGsh8AwYGHir400IBzR40oFeSWlECpFWQ/MaAGiwgpyXoZaYkliQCwwwqgBxGMODAwHBArwCijgfqB7A6Dgx1DnoVEHUcUAGwOi5MdQyjYFiCHVpA4rBH8xuNFx////9v+x/ILWPdkQqkOg/+FxUFJsUzo6E0fIGGAoLtoQApp7CBMAX8fG/XID9XH2MjvZScHBDftSKzJKAoPzm1uHg0kAcxANWrKgIMoyX8CAWMLIwMLE6j4TBSAQDjjVMzAAwAAA==' }
+            @{ name='value137.exe'; exit=137; sha='c8d5432cd6e9f5b6857d842463648eaa4a17d4e96ffe8895a27fd19523dc0bed'; gzip='H4sIAAAAAAACA/ONYiAbNDBQDgJcGRhS2lhQxD4wKDNwMwEZIMwGEWMTABICYKYDIwOUzQSXhtMMAUAMNY6ZgYERpglGYfJRmAwMCgwMGsh8AwYGHir400IBzR40oFeSWlECpFWQ/MaAGiwgpyXoZaYkliQCwwwqgBxGMODAwHBArwCijgfqB7A6Dgx1DnoVEHUcUAGwOi5MdQyjYFiCHZ1A4rBH8xuNFx////9v+x/ILWPdkQqkOg/+FxUFJsUzo6E0fIGGAoLtoQApp7CBMAX8fG/XID9XH2MjvZScHBDftSKzJKAoPzm1uHg0kAcxANWrKgIMoyX8CAWMLIwMLE6j4TBSAQBtGWc1AAwAAA==' }
+          )
+          foreach ($f in $fixtures) {
+            $packed = [IO.MemoryStream]::new([Convert]::FromBase64String($f.gzip))
+            $unzip = [IO.Compression.GZipStream]::new($packed, [IO.Compression.CompressionMode]::Decompress)
+            $raw = [IO.MemoryStream]::new()
+            try {
+              $unzip.CopyTo($raw)
+              $bytes = $raw.ToArray()
+            } finally {
+              $unzip.Dispose()
+              $packed.Dispose()
+              $raw.Dispose()
+            }
+            $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+            if ($bytes.Length -ne 3072 -or $hash -ne $f.sha) { throw 'PE size or hash mismatch' }
+            $path = Join-Path $env:RUNNER_TEMP $f.name
+            [IO.File]::WriteAllBytes($path, $bytes)
+            $start = [Diagnostics.ProcessStartInfo]::new($path)
+            $start.UseShellExecute = $false
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $p = [Diagnostics.Process]::Start($start)
+            try {
+              $stdout = $p.StandardOutput.ReadToEndAsync()
+              $stderr = $p.StandardError.ReadToEndAsync()
+              if (-not $p.WaitForExit(10000)) {
+                $p.Kill($true)
+                throw 'PE execution timed out'
+              }
+              if ($p.ExitCode -ne $f.exit -or $stdout.GetAwaiter().GetResult().Length -ne 0 -or $stderr.GetAwaiter().GetResult().Length -ne 0) {
+                throw "Unexpected PE output or status: $($p.ExitCode)"
+              }
+              Write-Output "Verified $($f.name) bytes=$($bytes.Length) sha256=$hash exit=$($p.ExitCode)"
+            } finally {
+              $p.Dispose()
+              Remove-Item -LiteralPath $path -Force
+            }
+          }
