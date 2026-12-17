@@ -1,0 +1,4 @@
+fn main() i32 {
+    let cells: [i32; 2] = [41, 42];
+    return cells[2];
+}

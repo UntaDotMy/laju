@@ -1,0 +1,10 @@
+fn identity(value: i32) i32 {
+    return value;
+}
+
+fn main() i32 {
+    let index: i32 = 2;
+    var cells: [i32; 3] = [10, 20, 30];
+    cells[index] = identity(cells[0] + cells[1] + 12);
+    return cells[index];
+}

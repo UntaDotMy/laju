@@ -18,6 +18,8 @@ struct Build {
     second_parameter_start: usize,
     second_parameter_size: usize,
     locals: usize,
+    array_index: usize,
+    array_length: usize,
     mutable_locals: u32,
     buffered_stdio: bool,
 }
@@ -213,6 +215,38 @@ fn local_displacement(index: usize) u8 {
     return (248 - index * 4) as u8;
 }
 
+// One fixed array may extend the normal 80-byte locals frame. Its
+// storage is 16-byte aligned and is disjoint from every scalar slot.
+fn array_frame(length: usize) usize {
+    return ((length * 4 + 15) / 16) * 16;
+}
+
+fn array_base(length: usize) i32 {
+    return 0 - (80 + array_frame(length)) as i32;
+}
+
+fn array_index_expression(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    expect(source, build, 91);
+    if build.bad || build.depth == 32 { build.bad = true; return; }
+    build.depth = build.depth + 1;
+    expression(source, build, scratch);
+    build.depth = build.depth - 1;
+    expect(source, build, 93);
+    if build.bad { return; }
+    // Unsigned compare rejects negative i32 values as well as >= length.
+    emit(build, scratch, 0x3D); immediate(build, scratch, build.array_length as u32);
+    emit(build, scratch, 0x72); emit(build, scratch, 12); // jb in_bounds
+    exit_code(build, scratch, 101);
+}
+
+fn array_load(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    array_index_expression(source, build, scratch);
+    if build.bad { return; }
+    emit(build, scratch, 0x8B); emit(build, scratch, 0x84); emit(build, scratch, 0x85);
+    immediate(build, scratch, array_base(build.array_length) as u32); // mov eax,[rbp+rax*4+disp32]
+    build.known_i32 = false;
+}
+
 fn emit_arguments(source: &[u8], build: &mut Build, scratch: &mut [u8], arity: usize) {
     expression(source, build, scratch);
     if build.bad { return; }
@@ -274,6 +308,10 @@ fn atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     }
     let parameter: usize = parameter_index(source, build);
     let local: usize = local_index(source, build, scratch);
+    if local != 0 && local == build.array_index {
+        array_load(source, build, scratch);
+        return;
+    }
     if !take(source, build, 40) {
         if parameter == 0 && local == 0 { build.bad = true; return; }
         emit(build, scratch, 0x8B); emit(build, scratch, 0x45); // mov eax, [rbp+disp8]
@@ -906,6 +944,38 @@ fn store_local(build: &mut Build, scratch: &mut [u8], index: usize) {
     emit(build, scratch, local_displacement(index));
 }
 
+// Called only after consuming the opening '[' of the type. The name
+// does not enter scope until the entire initializer has been emitted.
+fn read_array(source: &[u8], build: &mut Build, scratch: &mut [u8]) usize {
+    if build.array_index != 0 { build.bad = true; return 0; }
+    keyword(source, build, "i32");
+    expect(source, build, 59);
+    space(source, build);
+    if build.bad || !digit(peek(source, build)) { build.bad = true; return 0; }
+    let count: i32 = decimal(source, build);
+    if build.bad || count < 1 || count > 64 { build.bad = true; return 0; }
+    expect(source, build, 93);
+    expect(source, build, 61);
+    expect(source, build, 91);
+    if build.bad { return 0; }
+    let length: usize = count as usize;
+    emit(build, scratch, 0x48); emit(build, scratch, 0x81); emit(build, scratch, 0xEC);
+    immediate(build, scratch, array_frame(length) as u32); // sub rsp, aligned extension
+    var index: usize = 0;
+    while !build.bad && index < length {
+        if index != 0 { expect(source, build, 44); }
+        expression(source, build, scratch);
+        if build.bad { return 0; }
+        emit(build, scratch, 0x89); emit(build, scratch, 0x85); // mov [rbp+disp32],eax
+        let offset: i32 = array_base(length) + (index * 4) as i32;
+        immediate(build, scratch, offset as u32);
+        index = index + 1;
+    }
+    expect(source, build, 93);
+    expect(source, build, 59);
+    return length;
+}
+
 fn read_local(source: &[u8], build: &mut Build, scratch: &mut [u8], changeable: bool) {
     if build.locals == 16 || !word(source, build) || reserved(source, build)
         || parameter_index(source, build) != 0 || local_index(source, build, scratch) != 0 {
@@ -914,28 +984,56 @@ fn read_local(source: &[u8], build: &mut Build, scratch: &mut [u8], changeable: 
     let start: usize = build.word_start;
     let size: usize = build.word_size;
     expect(source, build, 58);
-    keyword(source, build, "i32");
-    expect(source, build, 61);
     if build.bad { return; }
-    expression(source, build, scratch);
-    expect(source, build, 59);
-    if build.bad { return; }
-    store_local(build, scratch, build.locals + 1);
+    var length: usize = 0;
+    if take(source, build, 91) {
+        length = read_array(source, build, scratch);
+    } else {
+        keyword(source, build, "i32");
+        expect(source, build, 61);
+        if build.bad { return; }
+        expression(source, build, scratch);
+        expect(source, build, 59);
+        if build.bad { return; }
+        store_local(build, scratch, build.locals + 1);
+    }
     if build.bad { return; }
     // Only earlier declarations are visible while parsing this initializer.
     let slot: usize = build.limit + build.locals * 8;
     put32(scratch, slot, start as u32);
     put32(scratch, slot + 4, size as u32);
     build.locals = build.locals + 1;
+    if length != 0 {
+        build.array_index = build.locals;
+        build.array_length = length;
+    }
     if changeable {
         build.mutable_locals = build.mutable_locals | local_flag(build.locals);
     }
+}
+
+fn assign_array_element(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    array_index_expression(source, build, scratch);
+    expect(source, build, 61);
+    if build.bad { return; }
+    save_left(build, scratch); // keep the checked index across arbitrary RHS calls
+    expression(source, build, scratch);
+    expect(source, build, 59);
+    if build.bad { return; }
+    emit(build, scratch, 0x59); // pop rcx
+    build.stack = build.stack - 1;
+    emit(build, scratch, 0x89); emit(build, scratch, 0x84); emit(build, scratch, 0x8D);
+    immediate(build, scratch, array_base(build.array_length) as u32); // mov [rbp+rcx*4+disp32],eax
 }
 
 fn assign_local(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     let index: usize = local_index(source, build, scratch);
     if index == 0 || (build.mutable_locals & local_flag(index)) == 0 {
         build.bad = true; return;
+    }
+    if index == build.array_index {
+        assign_array_element(source, build, scratch);
+        return;
     }
     expect(source, build, 61);
     expression(source, build, scratch);
@@ -1047,6 +1145,8 @@ fn emit_function(source: &[u8], build: &mut Build, scratch: &mut [u8]) usize {
     build.functions = build.functions + 1;
     build.parameters = 0;
     build.locals = 0;
+    build.array_index = 0;
+    build.array_length = 0;
     build.mutable_locals = 0;
     build.limit = scratch.len;
     return position;
@@ -1104,7 +1204,8 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], output: &mut [u8]) 
     if source.len > 65536 || scratch.len < 888 || scratch.len > 65536 { return -1; }
     var build: Build = Build {
         cursor: 0, word_start: 0, word_size: 0, next: 888,
-        limit: scratch.len, locals: 0, mutable_locals: 0, buffered_stdio: false,
+        limit: scratch.len, locals: 0, array_index: 0, array_length: 0,
+        mutable_locals: 0, buffered_stdio: false,
         functions: 0, stack: 0, depth: 0, bad: false,
         known_i32: false, known_value: 0,
         parameters: 0,

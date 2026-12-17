@@ -1,0 +1,101 @@
+// Bounded streaming lexer component. Reads ASCII expressions from stdin.
+// Outputs one "id:", "int:", or "sym:" record per validated lexeme.
+fn digit(byte: i32) i32 {
+    return if byte < 48 { 0 } else { if byte > 57 { 0 } else { 1 } };
+}
+
+fn letter(byte: i32) i32 {
+    return if byte == 95 { 1 } else {
+        if byte < 65 { 0 } else {
+            if byte <= 90 { 1 } else {
+                if byte < 97 { 0 } else { if byte <= 122 { 1 } else { 0 } }
+            }
+        }
+    };
+}
+
+fn kind_of(byte: i32) i32 {
+    return if letter(byte) == 1 { 1 } else {
+        if digit(byte) == 1 { 2 } else {
+            if byte == 32 { 0 } else {
+                if byte >= 9 {
+                    if byte <= 13 { 0 } else {
+                        if byte >= 40 {
+                            if byte <= 43 { 3 } else {
+                                if byte == 45 { 3 } else {
+                                    if byte == 47 { 3 } else {
+                                        if byte == 59 { 3 } else {
+                                            if byte == 61 { 3 } else { 0 - 1 }
+                                        }
+                                    }
+                                }
+                            }
+                        } else { 0 - 1 }
+                    }
+                } else { 0 - 1 }
+            }
+        }
+    };
+}
+
+fn belongs(kind: i32, byte: i32) i32 {
+    return if kind == 1 {
+        if letter(byte) == 1 { 1 } else { digit(byte) }
+    } else {
+        if kind == 2 { digit(byte) } else { 0 }
+    };
+}
+
+fn prefix(kind: i32) i32 {
+    return if kind == 1 { std::write_stdout("id:") } else {
+        if kind == 2 { std::write_stdout("int:") } else { std::write_stdout("sym:") }
+    };
+}
+
+fn main() i32 {
+    var lexeme: [i32; 32] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ];
+    var byte: i32 = std::read_stdin_byte_buffered();
+    var kind: i32 = 0;
+    var count: i32 = 0;
+    var taking: i32 = 0;
+    var too_long: i32 = 0;
+    var result: i32 = 0;
+    var emit_count: i32 = 0;
+    var io: i32 = 0;
+    var index: i32 = 0;
+    while byte >= 0 {
+        kind = kind_of(byte);
+        count = 0;
+        taking = if kind > 0 { 1 } else { 0 };
+        while taking == 1 {
+            lexeme[count] = byte;
+            count = count + 1;
+            byte = std::read_stdin_byte_buffered();
+            taking = if count < 32 { belongs(kind, byte) } else { 0 };
+        }
+        too_long = if count == 32 { belongs(kind, byte) } else { 0 };
+        result = if kind < 0 { 65 } else {
+            if too_long == 1 { 65 } else { if byte == (0 - 2) { 74 } else { 0 } }
+        };
+        emit_count = if result == 0 { count } else { 0 };
+        io = if emit_count > 0 { prefix(kind) } else { 0 };
+        index = 0;
+        while index < emit_count {
+            io = if io == 0 { std::write_stdout_byte_buffered(lexeme[index]) } else { io };
+            index = index + 1;
+        }
+        io = if emit_count > 0 {
+            if io == 0 { std::write_stdout_byte_buffered(10) } else { io }
+        } else { io };
+        io = if emit_count > 0 { if io == 0 { std::flush_stdout() } else { io } } else { io };
+        byte = if result != 0 { 0 - 3 } else {
+            if io != 0 { 0 - 2 } else { if kind == 0 { std::read_stdin_byte_buffered() } else { byte } }
+        };
+    }
+    return if byte == (0 - 1) { 0 } else {
+        if byte == (0 - 2) { 74 } else { result }
+    };
+}

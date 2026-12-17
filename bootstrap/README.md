@@ -15,7 +15,8 @@ The experimental grammar is deliberately narrower than frozen Laju v1:
 up to 64 named helpers returning `i32`, each with zero, one, or two
 explicitly typed `i32` parameters. The zero-argument `fn main() i32` is
 last. Each body starts with zero or more initialized `let name: i32 = expression;`
-or `var name: i32 = expression;` declarations, then zero or more assignments
+or `var name: i32 = expression;` declarations (plus the fixed array described
+below), then zero or more assignments
 or `while` statements, then one terminal `return expression;`.
 Expressions can contain
 decimal literals, local and parameter reads, calls to previously declared helpers,
@@ -52,6 +53,24 @@ declarations, compound assignments, and assigning through references are
 rejected. Functions with locals reserve one 80-byte frame; a local uses a
 four-byte slot. Initializers run in source order, and a local read is not
 folded even if its initializer is a constant.
+
+One local per body may instead have type `[i32; N]` with a decimal
+length of 1–64. It takes one of the 16 local names and owns a separate
+stack region. Its initializer must list exactly N `i32` expressions,
+evaluated in source order before the name becomes visible. For example:
+
+```laju
+var values: [i32; 3] = [20, 21, 0];
+values[2] = values[0] + values[1] + 1;
+```
+
+Index reads and `var` element assignments require `i32` indices. Negative
+indices and indices at or past N trap with status 101. Assignment checks
+the index before evaluating the value; `let` element writes are rejected.
+Whole-array operations, multiple arrays in one body, inferred length,
+nested arrays, non-`i32` elements, aliasing and slice conversion are not
+part of the prototype. Arrays maintain the same 16-byte call alignment as
+ordinary locals.
 
 A `while left < right { ... }` statement uses the same signed `i32`
 comparison grammar as `if` and tests the condition before each iteration.
@@ -127,7 +146,7 @@ No general string/slice I/O or portable API is implied.
 
 ASCII whitespace and line comments are recognized. Input and scratch are
 each bounded at 64 KiB. Parentheses, argument-bearing calls, conditionals,
-and loops share the depth limit of 32. The first 768 scratch bytes are the helper symbol table;
+array index expressions, and loops share the depth limit of 32. The first 768 scratch bytes are the helper symbol table;
 the staged ELF grows above it. While emitting a body with locals, the last
 128 scratch bytes hold its name spans; that tail is reclaimed after each
 helper.
@@ -202,6 +221,13 @@ match the 132-byte literal layout.
 - `stdio-literal-after-flush.laju`: sends buffered output before direct
   stdout and stderr literals.
 - `stdio-literal-malformed.laju`: rejects an unsupported escape.
+- `array-write-and-call.laju`: assigns and reads a checked element across
+  a helper call, and exits 42.
+- `array-bounds-trap.laju`: terminates at the checked out-of-bounds access.
+- `array-immutable-reject.laju`: rejects an update through a `let` array.
+- [Streaming lexer component](components/tokenize-expr.laju): stages lexical
+  bytes in a 32-element array and emits identifier, integer and
+  punctuation records. This is not the full compiler lexer.
 
 The preceding main-expression milestone used an external test-only
 source-translation harness that checked 364 deterministic
@@ -400,6 +426,25 @@ Five nonblocking runs forced a true short write and a second syscall
 attempt for the suffix before a would-block error. The source contract
 does not promise a resumable literal after a returned error. No Windows
 execution, calculator changes, or performance claim follows.
+
+### Fixed i32 array and streaming lexer native replay
+
+The rebuilt checksum-checked seed compiled the previous pinned
+revision and built the array compiler twice on one Linux x86-64
+worker. Source SHA-256:
+`ac8c829905fcfef34f3fba84eb54320b3f790df3d47b65154626976257443401`.
+Native Stage0 ELF SHA-256:
+`794f76868abf6194266171978a4867d64a1d311f303b3eea4a65c69b7d07cd3c`.
+
+All 1,490 previously accepted cases remained byte-identical and ran;
+430 prior rejection cases stayed rejected. New tests compiled 157
+programs, rejected 27, and ran 392 Linux executions, including
+237 tokenizer input/error streams. An independent byte scanner checked
+tokens and output behavior. Exact scratch/output capacity and
+failure-sentinel checks passed on 58 native buffer probes. The
+representative disassembly walk verified alignment at three calls and
+both helper returns. This is one added component, not the complete
+Stage0-to-Stage1 transition. See [source closure](source-closure.md).
 
 The next executable milestone must implement host argv/read/write/exit and
 pin a source-shaped bootstrap input plus an independently auditable Seed A
