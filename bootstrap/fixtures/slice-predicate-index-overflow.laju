@@ -1,0 +1,7 @@
+fn shifted(bytes: &[u8], offset: usize, first: u8, second: u8) bool {
+    return bytes[offset + 1] == first && bytes[offset] == second;
+}
+
+fn main() i32 {
+    return if shifted("xy", 18446744073709551615, 120, 121) { 1 } else { 0 };
+}

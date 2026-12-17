@@ -1,0 +1,7 @@
+fn wrong(bytes: &[u8], offset: usize, first: u8, second: u8) bool {
+    return bytes[first] == second;
+}
+
+fn main() i32 {
+    return if wrong("xy", 0, 120, 121) { 1 } else { 0 };
+}

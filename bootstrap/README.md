@@ -480,8 +480,58 @@ while [ "$v" -lt 256 ]; do
 done
 ```
 
-This is native execution of four lexer functions. The next lexer helper,
-`bytes_eq`, takes a byte slice, a `usize` offset and two `u8` parameters, and
-needs checked indexing. The full lexer also needs data structures and
-imports that the standalone compiler cannot yet compile. The test seed
-remains experimental.
+This is native execution of four lexer functions. The checked-slice extension below adds the next lexer helper. The full
+lexer still needs compiler features absent from this experiment. The test
+seed remains experimental.
+
+### Internal checked-slice predicates (Linux experimental profile)
+
+A second exact predicate signature is `(&[u8], usize, u8, u8) -> bool`. It
+accepts the same `&&`, `||` and grouping rules. Comparison operands can be
+byte literals, either byte parameter, or a byte from the slice. The index
+is the `usize` parameter or a decimal `usize` literal; it may be followed
+by one checked addition with a decimal `usize` literal. Byte parameters and
+indexes are not interchangeable. The declaration's names are resolved;
+its identifier and parameter names need not match any particular fixture.
+
+A call from an ordinary condition uses a string-literal slice and three
+typed decimal literals. The first numeric argument can span the complete
+64-bit unsigned range; the two byte arguments are limited to 0 through
+255. The existing string decoder accepts at most 8,192 decoded bytes and
+supports the same escapes as the literal I/O path. The bytes are embedded
+in the ELF's read-only load segment. The caller cannot supply a raw
+pointer, cast an integer to a slice, or use arbitrary address arithmetic.
+
+The internal Linux System V ABI passes the slice's address and byte length
+in RDI/RSI, the 64-bit index in RDX, and the two zero-extended byte arguments
+in ECX/R8D. A predicate returns a canonical Boolean in EAX. Index addition
+is checked for carry, then an unsigned bounds check precedes every load.
+An executed invalid load exits 101; a skipped operand does not access
+memory. This is a private generated-code contract, not a public C ABI or
+Win64 FFI promise.
+
+`lexer-bytes-eq.laju` uses the exact helper from `src/compiler/lexer.laju`
+and must exit 42, including a short-circuited second load. The
+`slice-predicate-out-of-bounds.laju` and `slice-predicate-index-overflow.laju`
+programs compile but must exit 101. The invalid-index and raw-address
+fixtures must not produce executables. For example, to compile the exact
+helper directly, run this from the checkout root with the absolute path
+of an independently built stdin/stdout compiler in `$STAGE0`:
+
+```sh
+set -eu
+d=$(mktemp -d)
+trap 'rm -f "$d/input" "$d/main"; rmdir "$d"' EXIT
+sed -n '/^fn bytes_eq(/,/^}/p' src/compiler/lexer.laju > "$d/input"
+test -s "$d/input"
+printf 'fn main() i32 { return if bytes_eq("prefixfn", 6, 102, 110) { 42 } else { 1 }; }\n' >> "$d/input"
+"$STAGE0" < "$d/input" > "$d/main"
+chmod u+x "$d/main"
+actual=0; "$d/main" || actual=$?
+test "$actual" -eq 42
+```
+
+The next helper, `is_keyword`, needs a different signature, forwarding an
+existing slice with computed offsets, and statement-level conditional
+returns. This milestone neither compiles the complete lexer nor adds
+Windows support.

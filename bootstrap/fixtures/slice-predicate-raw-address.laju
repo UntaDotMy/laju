@@ -1,0 +1,7 @@
+fn bytes_eq(source: &[u8], start: usize, a: u8, b: u8) bool {
+    return source[start] == a && source[start + 1] == b;
+}
+
+fn main() i32 {
+    return if bytes_eq(4096, 0, 102, 110) { 1 } else { 0 };
+}
