@@ -58,10 +58,27 @@ explicit casts, memory operations, bounds checks, calls, branches, switch,
 trap, and return. Lowering covers scalar expressions, bindings, assignment
 to named locals, calls, branches, loops, break, continue, and returns.
 
-The validator rejects missing terminators, invalid targets, duplicate SSA
-definitions, and operands used before definition in block order. A later
-dominance pass may accept a value defined in a dominating predecessor; it
-must never accept a use with no definition.
+The validator rejects missing terminators, invalid targets, malformed
+instruction chains, and duplicate or missing SSA definitions. Within a
+block, a definition must precede its use. Across reachable blocks, the
+defining block must be on every path from entry to the use, regardless
+of block storage order. Unreachable uses still require a real definition
+and must respect order within their own block.
+
+The caller supplies a reusable vector of boolean flags. Its peak capacity
+in flags is `max(instruction_count, max_result_id_plus_one + 2 * block_count)`;
+`max_result_id_plus_one` is zero if there are no results. The first phase
+checks instruction ownership; the other phases reuse that storage for
+definitions, entry reachability, and reachability with one block omitted.
+Cross-block uses may scan the instruction arena to find a definition and
+repeat full edge scans when the defining block changes. Consecutive uses
+of the same defining block reuse the last bypass map. This is a
+memory/time tradeoff, not a compile-speed claim.
+
+[Validator cases](../tests/lir-validation/README.md) document source and
+direct-IR fixtures and a development check on a translated validator.
+The native Laju fixtures have not run in this pipeline; these checks do
+not establish a working end-to-end compiler.
 
 ## Constant-return driver
 
