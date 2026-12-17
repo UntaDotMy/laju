@@ -10,7 +10,7 @@ interpreter, or fixture search is used by the generated compiler.
 
 ## Interface
 
-Read an ASCII, single-function program from stdin:
+Read an ASCII, single-module program from stdin:
 
 ```laju
 fn main() i32 {
@@ -33,8 +33,8 @@ sent a prefix. Linux's default SIGPIPE still applies.
 This parser permits ASCII whitespace and uses decimal nonnegative
 signed-i32 literals, parentheses, and binary `+`, `-`, `*`, `/`.
 Both precedence levels associate left to right; division truncates
-toward zero. The fixed signature and one terminal return are required.
-Before the return, the single function body may contain up to eight
+toward zero. The final function must be `fn main() i32`, with one terminal
+return. Before that return, the main body may contain up to eight
 `let NAME: i32 = expression;` or `var NAME: i32 = expression;`
 declarations. A name becomes visible only after its initializer and
 semicolon. Forward references, duplicates and reserved names are rejected.
@@ -66,21 +66,47 @@ fn main() i32 {
 There is no automatic runtime iteration limit. The program must make
 its own progress. This subset has no nested scopes or loops, late
 declarations, early return, break/continue, boolean values, chained
-comparisons, unary operators, comments, modules, or library calls.
+comparisons, unary operators, comments, imports, or library calls.
 Parenthesize individual comparison operands, not the whole condition.
 
+Up to four top-level helpers may precede main. A helper returns
+`i32` and has zero, one, or two uniquely named `i32` parameters; its
+body is one return expression. Calls in any expression target an
+earlier, fully parsed helper and must supply precisely its arity.
+A call can have arithmetic argument expressions, but cannot appear
+inside another call's argument. Neither forward calls nor recursion
+are accepted. Helpers may call already declared helpers, with bounded
+acyclic call depth. Parameter names are immutable and in scope only
+inside that helper. A main local can share a helper name as a value,
+but the shadowed name cannot be called.
+
+```laju
+fn difference(left: i32, right: i32) i32 {
+    return left - right;
+}
+
+fn shifted(value: i32) i32 {
+    return 2 + difference(value * 2, 10);
+}
+
+fn main() i32 {
+    return shifted(25);
+}
+```
+
 The shared compiler limits are 4,096 source bytes, 16 simultaneous
-operator/marker cells, 48 total postfix records (including loads,
-stores and loop records), 16 evaluation stack cells, and 2,048 emitted
-ELF bytes. Limits reject before serializing output. The native Stage0
+operator/marker cells, 48 total postfix records across the entire
+module (including function/loop records, loads and stores), 16
+evaluation stack cells per body, and 2,048 emitted ELF bytes. Limits reject before serializing output. The native Stage0
 host is unchanged: it builds the successor with two checked arrays,
 one for postfix records and one for symbols and bounded parser state.
 
-Integer arithmetic is checked. Without a loop, the compiler rejects a
-known, non-trapping return outside 0–255, including across sequential
-assignments. Once a loop is present, values after its entry are not
-folded: a non-trapping result outside 0–255 is then trapped at runtime
-with status 101. The compiler does not erase a trapping
+Integer arithmetic is checked. In a helper-free, loop-free program,
+the compiler rejects a known, non-trapping main result outside 0–255,
+including across sequential assignments. It does not fold across a
+loop or through helper bodies or calls. An out-of-range non-trapping
+main result in an emitted program traps with status 101; helper returns
+are ordinary signed i32 values, not process statuses. The compiler does not erase a trapping
 subexpression: overflow, division by zero or signed minimum divided
 by -1 produces a controlled status 101 when the generated executable
 runs. An unused initializer still executes in source order and can trap.
@@ -88,8 +114,8 @@ Arithmetic instructions and trap branches are emitted even when the
 compiler has also checked the constant result. Named bindings use
 separate four-byte RBP-relative stack slots inside a 16- or 32-byte
 aligned frame; evaluation pushes are below it. No loads or stores are
-replaced with constants. A syntactic bare literal **without bindings**
-uses the historical 132-byte ELF layout for every accepted return value,
+replaced with constants. A syntactic bare literal **without bindings
+or helpers** uses the historical 132-byte ELF layout for every accepted return value,
 independent of the filename and literal value.
 
 ## Initial expression milestone (one Linux x86-64 worker)
@@ -181,6 +207,36 @@ See `successor-var-while.laju` (exit 42), `successor-while-zero.laju`
 (exit 42 without evaluating the body) and
 `successor-while-immutable-reject.laju` (status 65 and no output
 even though the body would not run).
+
+## Typed helpers replay (one Linux x86-64 worker)
+
+The direct parent is `062ed68e99b15d12982390912645964a3ff7bedf`.
+Unchanged Stage0 rebuilt from the scratch seed twice and built the
+successor from the exact Laju source. Both successor images matched.
+
+| Material | SHA-256 |
+| --- | --- |
+| Stage0 ELF (unchanged) | `949867a875092d5d64058261088fe8ce589c7f7add598a16f78b0cd8e29a7054` |
+| Successor Laju source | `3054e15041ebe83226135986e9b455a1ee463011cedf19984f6f9fb3abd014c2` |
+| Successor ELF (33,874 bytes) | `2b18f74b334e2347201db29bb6a734192d57eafa43bb8935bfa98ea9f6720bb2` |
+
+The compiler stages helper code before main, sets the ELF entry to
+main, and resolves checked signed rel32 displacements to earlier
+function entries. Calls use Linux x86-64 System V integer registers,
+16-byte stack alignment at the call, and frame-local parameter slots;
+the return value becomes one evaluation-stack cell. No object files,
+system linker or external backend are used.
+
+287 newly compiled native children ran, including 260 deterministic
+helper programs checked against an independent integer oracle. 49 new
+malformed or over-limit sources emitted nothing. Decoded ELF machine
+instructions show real call targets, register spills, padded and
+unpadded call sites, balanced returns, and signed displacements beyond
+256 bytes. The 1,306 earlier legal test programs emitted the exact
+prior bytes and reran; all 410 earlier rejection cases still failed.
+The historical literal outputs remain exact. Use
+`successor-typed-helpers.laju` (exit 42) and the forward/arity
+rejection fixtures for a short replay.
 
 The proof stops at the bounded successor grammar. It does not compile
 the current production compiler module graph, satisfy the frozen subset,

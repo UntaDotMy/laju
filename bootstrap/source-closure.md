@@ -61,11 +61,12 @@ The later [expression successor](expression-successor.md) uses a bounded
 postfix arena and its own x86-64/ELF writer. The host compiler adds typed
 conditional update blocks so that the parser can update state naturally.
 It progressed from constant-expression programs to local bindings,
-assignments and one signed, assignment-only loop before a terminal return.
+assignments, one signed loop, and up to four preceding typed helpers.
 The second fixed array in the host compiler lets the successor keep a
 symbol table independently of the postfix arena. The emitted local
-loads, stores and jumps execute natively. This does not accept the full
-production source or prove a Stage1 build.
+loads, stores, jumps and direct calls execute natively. Helpers accept
+at most two i32 parameters and one terminal return, not the production
+module graph. This does not prove a Stage1 build.
 
 ## Next implementable sequence
 

@@ -1,0 +1,11 @@
+fn difference(left: i32, right: i32) i32 {
+    return left - right;
+}
+
+fn shifted(value: i32) i32 {
+    return 2 + difference(value * 2, 10);
+}
+
+fn main() i32 {
+    return shifted(25);
+}
