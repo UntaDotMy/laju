@@ -1,11 +1,16 @@
-use diagnostics::ParseError;
+use ast::{
+    BinaryOp, ExprKind, ExprNode, Function, Param, Program, StmtKind,
+    StmtNode, TypeKind, TypeNode, UnaryOp,
+};
+use diagnostics::{
+    Diagnostic, DiagnosticCode, ParseError, Span, error_diagnostic,
+};
 use token::{Token, TokenKind};
 
-// Recursive-descent parser for the bootstrap subset. This stage validates
-// program structure: function headers, parameter lists, return types, and
-// balanced blocks with statement keywords. Building the full syntax tree
-// into caller-owned arenas is the next frontend milestone; structure
-// errors are already reported with exact byte offsets here.
+// Recursive-descent parser for the executable bootstrap slice. It builds
+// arena nodes with spans and recovers at statement boundaries. Unsupported
+// constructs fail closed with a diagnostic; the parser never skips a body
+// and reports success for syntax it did not understand.
 pub struct Parser {
     position: usize,
     error_count: usize,
@@ -15,141 +20,1232 @@ pub fn parser_at_end(parser: &Parser, token_count: usize) bool {
     return parser.position >= token_count;
 }
 
+fn current_token(tokens: &[Token], parser: &Parser) Token {
+    if parser.position >= tokens.len {
+        return tokens[tokens.len - 1];
+    }
+    return tokens[parser.position];
+}
+
+fn current_span(tokens: &[Token], parser: &Parser) Span {
+    let token: Token = current_token(tokens, parser);
+    return Span { start: token.start, len: token.len };
+}
+
 fn peek_kind(tokens: &[Token], parser: &Parser) TokenKind {
-    if parser.position >= tokens.len {
-        return TokenKind::End;
-    }
-    return tokens[parser.position].kind;
+    return current_token(tokens, parser).kind;
 }
 
-fn peek_offset(tokens: &[Token], parser: &Parser) usize {
-    if parser.position >= tokens.len {
-        return 0;
-    }
-    return tokens[parser.position].start;
+fn advance(parser: &mut Parser) {
+    parser.position = parser.position + 1;
 }
 
-fn symbol_is(source: &[u8], tokens: &[Token], parser: &Parser, byte: u8) bool {
-    if parser.position >= tokens.len {
+fn word_is(source: &[u8], span: Span, word: &[u8]) bool {
+    if span.len != word.len {
         return false;
     }
-    let token: Token = tokens[parser.position];
-    return token.kind == TokenKind::Symbol && token.len == 1 && source[token.start] == byte;
+    var i: usize = 0;
+    while i < word.len {
+        if source[span.start + i] != word[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
 }
 
-fn keyword_is(source: &[u8], tokens: &[Token], parser: &Parser, a: u8, b: u8) bool {
-    if parser.position >= tokens.len {
+fn keyword_is(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &Parser,
+    word: &[u8],
+) bool {
+    return peek_kind(tokens, parser) == TokenKind::Keyword
+        && word_is(source, current_span(tokens, parser), word);
+}
+
+fn symbol_is(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &Parser,
+    byte: u8,
+) bool {
+    let token: Token = current_token(tokens, parser);
+    return token.kind == TokenKind::Symbol && token.len == 1
+        && source[token.start] == byte;
+}
+
+fn next_symbol_is(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &Parser,
+    byte: u8,
+) bool {
+    if parser.position + 1 >= tokens.len {
         return false;
     }
-    let token: Token = tokens[parser.position];
-    return token.kind == TokenKind::Keyword && token.len == 2
-        && source[token.start] == a && source[token.start + 1] == b;
+    let token: Token = tokens[parser.position + 1];
+    return token.kind == TokenKind::Symbol && token.len == 1
+        && source[token.start] == byte;
 }
 
-fn expect_symbol(source: &[u8], tokens: &[Token], parser: &mut Parser, byte: u8) bool {
+fn symbol2_is(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &Parser,
+    first: u8,
+    second: u8,
+) bool {
+    let token: Token = current_token(tokens, parser);
+    return token.kind == TokenKind::Symbol && token.len == 2
+        && source[token.start] == first && source[token.start + 1] == second;
+}
+
+fn report(
+    parser: &mut Parser,
+    diagnostics: &mut Vec<Diagnostic>,
+    code: DiagnosticCode,
+    span: Span,
+) {
+    parser.error_count = parser.error_count + 1;
+    diagnostics.push(error_diagnostic(code, span));
+}
+
+fn expect_symbol(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    diagnostics: &mut Vec<Diagnostic>,
+    byte: u8,
+) bool {
     if symbol_is(source, tokens, parser, byte) {
-        parser.position = parser.position + 1;
+        advance(parser);
         return true;
     }
-    parser.error_count = parser.error_count + 1;
+    report(
+        parser,
+        diagnostics,
+        DiagnosticCode::ExpectedSymbol,
+        current_span(tokens, parser),
+    );
     return false;
 }
 
-// Skips a balanced { ... } block. The opening brace must be current.
-fn skip_block(source: &[u8], tokens: &[Token], parser: &mut Parser) Result<usize, ParseError> {
-    let open_offset: usize = peek_offset(tokens, parser);
-    if !symbol_is(source, tokens, parser, 123) {
-        return Err(ParseError::ExpectedSymbol(open_offset));
-    }
-    var depth: usize = 0;
-    var statements: usize = 0;
-    while parser.position < tokens.len {
-        if symbol_is(source, tokens, parser, 123) {
-            depth = depth + 1;
-        } else if symbol_is(source, tokens, parser, 125) {
-            depth = depth - 1;
-            parser.position = parser.position + 1;
-            if depth == 0 {
-                return Ok(statements);
-            }
-            continue;
-        } else if depth == 1 && peek_kind(tokens, parser) == TokenKind::Keyword {
-            statements = statements + 1;
-        }
-        parser.position = parser.position + 1;
-    }
-    return Err(ParseError::UnterminatedBlock(open_offset));
+fn push_expr(program: &mut Program, kind: ExprKind, span: Span) usize {
+    let index: usize = program.exprs.len;
+    program.exprs.push(ExprNode {
+        kind: kind,
+        span: span,
+        next_sibling: 0,
+        has_next_sibling: false,
+    });
+    return index;
 }
 
-// Parses one function header and body block:
-//   [pub] fn name(param: Type, ...) [ReturnType] { ... }
-// Returns the byte offset of the function name.
-pub fn parse_function(source: &[u8], tokens: &[Token], parser: &mut Parser) Result<usize, ParseError> {
-    if peek_kind(tokens, parser) == TokenKind::Keyword
-        && tokens[parser.position].len == 3
-        && source[tokens[parser.position].start] == 112 {
-        parser.position = parser.position + 1; // pub
+fn push_stmt(program: &mut Program, kind: StmtKind, span: Span) usize {
+    let index: usize = program.stmts.len;
+    program.stmts.push(StmtNode {
+        kind: kind,
+        span: span,
+        next_sibling: 0,
+        has_next_sibling: false,
+    });
+    return index;
+}
+
+fn push_type(program: &mut Program, kind: TypeKind, span: Span) usize {
+    let index: usize = program.types.len;
+    program.types.push(TypeNode {
+        kind: kind,
+        span: span,
+        next_sibling: 0,
+        has_next_sibling: false,
+    });
+    return index;
+}
+
+fn link_expr(program: &mut Program, previous: usize, next: usize) {
+    program.exprs[previous].next_sibling = next;
+    program.exprs[previous].has_next_sibling = true;
+}
+
+fn link_stmt(program: &mut Program, previous: usize, next: usize) {
+    program.stmts[previous].next_sibling = next;
+    program.stmts[previous].has_next_sibling = true;
+}
+
+fn link_type(program: &mut Program, previous: usize, next: usize) {
+    program.types[previous].next_sibling = next;
+    program.types[previous].has_next_sibling = true;
+}
+
+fn primitive_type(source: &[u8], span: Span) TypeKind {
+    if word_is(source, span, "bool") { return TypeKind::Bool; }
+    if word_is(source, span, "i8") { return TypeKind::I8; }
+    if word_is(source, span, "i16") { return TypeKind::I16; }
+    if word_is(source, span, "i32") { return TypeKind::I32; }
+    if word_is(source, span, "i64") { return TypeKind::I64; }
+    if word_is(source, span, "u8") { return TypeKind::U8; }
+    if word_is(source, span, "u16") { return TypeKind::U16; }
+    if word_is(source, span, "u32") { return TypeKind::U32; }
+    if word_is(source, span, "u64") { return TypeKind::U64; }
+    if word_is(source, span, "usize") { return TypeKind::Usize; }
+    return TypeKind::Named(span);
+}
+
+fn parse_type(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+) usize {
+    let span: Span = current_span(tokens, parser);
+    if symbol_is(source, tokens, parser, 38) {
+        advance(parser);
+        var mutable: bool = false;
+        if keyword_is(source, tokens, parser, "mut") {
+            mutable = true;
+            advance(parser);
+        }
+        if symbol_is(source, tokens, parser, 91) {
+            advance(parser);
+            let inner: usize = parse_type(
+                source, tokens, parser, program, diagnostics,
+            );
+            if !expect_symbol(source, tokens, parser, diagnostics, 93) {
+                return push_type(program, TypeKind::Named(span), span);
+            }
+            if mutable {
+                return push_type(program, TypeKind::MutSlice(inner), span);
+            }
+            return push_type(program, TypeKind::Slice(inner), span);
+        }
+        let inner: usize = parse_type(
+            source, tokens, parser, program, diagnostics,
+        );
+        if mutable {
+            return push_type(program, TypeKind::MutReference(inner), span);
+        }
+        return push_type(program, TypeKind::Reference(inner), span);
     }
-    if !keyword_is(source, tokens, parser, 102, 110) {
-        return Err(ParseError::UnexpectedToken(peek_offset(tokens, parser)));
+    if symbol_is(source, tokens, parser, 42) {
+        advance(parser);
+        let inner: usize = parse_type(
+            source, tokens, parser, program, diagnostics,
+        );
+        return push_type(program, TypeKind::Pointer(inner), span);
     }
-    parser.position = parser.position + 1; // fn
+    if symbol_is(source, tokens, parser, 91) {
+        advance(parser);
+        let inner: usize = parse_type(
+            source, tokens, parser, program, diagnostics,
+        );
+        if !expect_symbol(source, tokens, parser, diagnostics, 59) {
+            return push_type(program, TypeKind::Named(span), span);
+        }
+        var length: usize = 0;
+        if peek_kind(tokens, parser) == TokenKind::Int {
+            let integer_span: Span = current_span(tokens, parser);
+            advance(parser);
+            length = parse_integer(source, integer_span, parser, diagnostics) as usize;
+        } else {
+            report(
+                parser,
+                diagnostics,
+                DiagnosticCode::ExpectedType,
+                current_span(tokens, parser),
+            );
+        }
+        if !expect_symbol(source, tokens, parser, diagnostics, 93) {
+            return push_type(program, TypeKind::Named(span), span);
+        }
+        return push_type(program, TypeKind::Array(inner, length), span);
+    }
     if peek_kind(tokens, parser) != TokenKind::Ident {
-        return Err(ParseError::ExpectedIdent(peek_offset(tokens, parser)));
+        report(
+            parser,
+            diagnostics,
+            DiagnosticCode::ExpectedType,
+            span,
+        );
+        return push_type(program, TypeKind::Named(span), span);
     }
-    let name_offset: usize = peek_offset(tokens, parser);
-    parser.position = parser.position + 1;
-    if !expect_symbol(source, tokens, parser, 40) {
-        return Err(ParseError::ExpectedSymbol(name_offset));
-    }
-    while !symbol_is(source, tokens, parser, 41) {
-        if peek_kind(tokens, parser) == TokenKind::End {
-            return Err(ParseError::UnterminatedBlock(name_offset));
-        }
-        if peek_kind(tokens, parser) != TokenKind::Ident {
-            return Err(ParseError::ExpectedIdent(peek_offset(tokens, parser)));
-        }
-        parser.position = parser.position + 1;
-        if !expect_symbol(source, tokens, parser, 58) {
-            return Err(ParseError::ExpectedSymbol(name_offset));
-        }
-        if peek_kind(tokens, parser) != TokenKind::Ident {
-            return Err(ParseError::ExpectedType(peek_offset(tokens, parser)));
-        }
-        parser.position = parser.position + 1;
-        if symbol_is(source, tokens, parser, 44) {
-            parser.position = parser.position + 1;
+    advance(parser);
+    var name_span: Span = span;
+    while symbol2_is(source, tokens, parser, 58, 58) {
+        report(
+            parser,
+            diagnostics,
+            DiagnosticCode::UnsupportedConstruct,
+            current_span(tokens, parser),
+        );
+        advance(parser);
+        if peek_kind(tokens, parser) == TokenKind::Ident {
+            name_span = current_span(tokens, parser);
+            advance(parser);
+        } else {
+            report(
+                parser,
+                diagnostics,
+                DiagnosticCode::ExpectedIdentifier,
+                current_span(tokens, parser),
+            );
         }
     }
-    parser.position = parser.position + 1; // )
-    if peek_kind(tokens, parser) == TokenKind::Ident {
-        parser.position = parser.position + 1; // return type
-    }
-    let body: Result<usize, ParseError> = skip_block(source, tokens, parser);
-    match body {
-        Ok(count) => {
-            if count == 0 && parser.error_count > 0 {
-                return Err(ParseError::UnexpectedToken(name_offset));
+    if symbol_is(source, tokens, parser, 60) {
+        advance(parser);
+        var first: usize = 0;
+        var previous: usize = 0;
+        var count: usize = 0;
+        while !symbol_is(source, tokens, parser, 62)
+            && peek_kind(tokens, parser) != TokenKind::End {
+            let argument: usize = parse_type(
+                source, tokens, parser, program, diagnostics,
+            );
+            if count == 0 {
+                first = argument;
+            } else {
+                link_type(program, previous, argument);
             }
-            return Ok(name_offset);
+            previous = argument;
+            count = count + 1;
+            if symbol_is(source, tokens, parser, 44) {
+                advance(parser);
+            } else if !symbol_is(source, tokens, parser, 62) {
+                report(
+                    parser,
+                    diagnostics,
+                    DiagnosticCode::ExpectedSymbol,
+                    current_span(tokens, parser),
+                );
+                if peek_kind(tokens, parser) != TokenKind::End {
+                    advance(parser);
+                }
+            }
         }
-        Err(error) => {
-            return Err(error);
+        if !expect_symbol(source, tokens, parser, diagnostics, 62) {
+            return push_type(program, TypeKind::Named(name_span), span);
+        }
+        return push_type(
+            program,
+            TypeKind::Generic(name_span, first, count),
+            span,
+        );
+    }
+    return push_type(program, primitive_type(source, name_span), span);
+}
+
+fn digit_value(byte: u8) i64 {
+    if byte >= 48 && byte <= 57 {
+        return (byte - 48) as i64;
+    }
+    if byte >= 65 && byte <= 70 {
+        return (byte - 55) as i64;
+    }
+    if byte >= 97 && byte <= 102 {
+        return (byte - 87) as i64;
+    }
+    return -1;
+}
+
+fn is_integer_suffix(source: &[u8], span: Span) bool {
+    return word_is(source, span, "i8") || word_is(source, span, "i16")
+        || word_is(source, span, "i32") || word_is(source, span, "i64")
+        || word_is(source, span, "u8") || word_is(source, span, "u16")
+        || word_is(source, span, "u32") || word_is(source, span, "u64")
+        || word_is(source, span, "usize");
+}
+
+// A zero returned after reporting is only an arena recovery value. The
+// retained diagnostic invalidates the source, including an array length.
+fn parse_integer(
+    source: &[u8], span: Span, parser: &mut Parser,
+    diagnostics: &mut Vec<Diagnostic>,
+) i64 {
+    if span.start > source.len || span.len > source.len - span.start {
+        report(parser, diagnostics, DiagnosticCode::UnexpectedToken, span);
+        return 0;
+    }
+    var i: usize = span.start;
+    let end: usize = span.start + span.len;
+    var base: i64 = 10;
+    if span.len >= 2 && source[i] == 48
+        && (source[i + 1] == 120 || source[i + 1] == 88) {
+        base = 16;
+        i = i + 2;
+    }
+    var value: i64 = 0;
+    var has_digit: bool = false;
+    while i < end {
+        let byte: u8 = source[i];
+        if byte == 95 {
+            i = i + 1;
+            continue;
+        }
+        let digit: i64 = digit_value(byte);
+        if digit < 0 || digit >= base {
+            let suffix: Span = Span { start: i, len: end - i };
+            if has_digit && is_integer_suffix(source, suffix) {
+                // The AST does not carry an explicit suffix type yet.
+                report(parser, diagnostics, DiagnosticCode::UnsupportedConstruct, span);
+            } else {
+                report(parser, diagnostics, DiagnosticCode::UnexpectedToken, span);
+            }
+            return 0;
+        }
+        if value > (9223372036854775807 - digit) / base {
+            report(parser, diagnostics, DiagnosticCode::IntegerOutOfRange, span);
+            return 0;
+        }
+        has_digit = true;
+        value = value * base + digit;
+        i = i + 1;
+    }
+    if !has_digit {
+        report(parser, diagnostics, DiagnosticCode::UnexpectedToken, span);
+        return 0;
+    }
+    return value;
+}
+
+fn parse_expression(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+) usize {
+    return parse_or(source, tokens, parser, program, diagnostics);
+}
+
+fn parse_or(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+) usize {
+    var left: usize = parse_and(source, tokens, parser, program, diagnostics);
+    while symbol2_is(source, tokens, parser, 124, 124) {
+        let span: Span = current_span(tokens, parser);
+        advance(parser);
+        let right: usize = parse_and(
+            source, tokens, parser, program, diagnostics,
+        );
+        left = push_expr(
+            program,
+            ExprKind::Binary(left, BinaryOp::Or, right),
+            span,
+        );
+    }
+    return left;
+}
+
+fn parse_and(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+) usize {
+    var left: usize = parse_bitwise(
+        source, tokens, parser, program, diagnostics,
+    );
+    while symbol2_is(source, tokens, parser, 38, 38) {
+        let span: Span = current_span(tokens, parser);
+        advance(parser);
+        let right: usize = parse_bitwise(
+            source, tokens, parser, program, diagnostics,
+        );
+        left = push_expr(
+            program,
+            ExprKind::Binary(left, BinaryOp::And, right),
+            span,
+        );
+    }
+    return left;
+}
+
+fn parse_bitwise(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+) usize {
+    var left: usize = parse_equality(
+        source, tokens, parser, program, diagnostics,
+    );
+    while symbol_is(source, tokens, parser, 38)
+        || symbol_is(source, tokens, parser, 124)
+        || symbol_is(source, tokens, parser, 94) {
+        let span: Span = current_span(tokens, parser);
+        var op: BinaryOp = BinaryOp::BitAnd;
+        if symbol_is(source, tokens, parser, 124) {
+            op = BinaryOp::BitOr;
+        } else if symbol_is(source, tokens, parser, 94) {
+            op = BinaryOp::BitXor;
+        }
+        advance(parser);
+        let right: usize = parse_equality(
+            source, tokens, parser, program, diagnostics,
+        );
+        left = push_expr(program, ExprKind::Binary(left, op, right), span);
+    }
+    return left;
+}
+
+fn parse_equality(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+) usize {
+    var left: usize = parse_comparison(
+        source, tokens, parser, program, diagnostics,
+    );
+    while symbol2_is(source, tokens, parser, 61, 61)
+        || symbol2_is(source, tokens, parser, 33, 61) {
+        let span: Span = current_span(tokens, parser);
+        var op: BinaryOp = BinaryOp::Eq;
+        if symbol2_is(source, tokens, parser, 33, 61) {
+            op = BinaryOp::NotEq;
+        }
+        advance(parser);
+        let right: usize = parse_comparison(
+            source, tokens, parser, program, diagnostics,
+        );
+        left = push_expr(program, ExprKind::Binary(left, op, right), span);
+    }
+    return left;
+}
+
+fn parse_comparison(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+) usize {
+    var left: usize = parse_shift(
+        source, tokens, parser, program, diagnostics,
+    );
+    while symbol_is(source, tokens, parser, 60)
+        || symbol_is(source, tokens, parser, 62)
+        || symbol2_is(source, tokens, parser, 60, 61)
+        || symbol2_is(source, tokens, parser, 62, 61) {
+        let span: Span = current_span(tokens, parser);
+        var op: BinaryOp = BinaryOp::Lt;
+        if symbol_is(source, tokens, parser, 62) {
+            op = BinaryOp::Gt;
+        } else if symbol2_is(source, tokens, parser, 60, 61) {
+            op = BinaryOp::LtEq;
+        } else if symbol2_is(source, tokens, parser, 62, 61) {
+            op = BinaryOp::GtEq;
+        }
+        advance(parser);
+        let right: usize = parse_shift(
+            source, tokens, parser, program, diagnostics,
+        );
+        left = push_expr(program, ExprKind::Binary(left, op, right), span);
+    }
+    return left;
+}
+
+fn parse_shift(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+) usize {
+    var left: usize = parse_additive(
+        source, tokens, parser, program, diagnostics,
+    );
+    while symbol_is(source, tokens, parser, 60)
+        && next_symbol_is(source, tokens, parser, 60)
+        || symbol_is(source, tokens, parser, 62)
+        && next_symbol_is(source, tokens, parser, 62) {
+        let span: Span = current_span(tokens, parser);
+        var op: BinaryOp = BinaryOp::ShiftLeft;
+        if symbol_is(source, tokens, parser, 62) {
+            op = BinaryOp::ShiftRight;
+        }
+        advance(parser);
+        if !symbol_is(source, tokens, parser, 60)
+            && !symbol_is(source, tokens, parser, 62) {
+            report(
+                parser,
+                diagnostics,
+                DiagnosticCode::ExpectedSymbol,
+                current_span(tokens, parser),
+            );
+            return left;
+        }
+        advance(parser);
+        let right: usize = parse_additive(
+            source, tokens, parser, program, diagnostics,
+        );
+        left = push_expr(program, ExprKind::Binary(left, op, right), span);
+    }
+    return left;
+}
+
+fn parse_additive(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+) usize {
+    var left: usize = parse_multiplicative(
+        source, tokens, parser, program, diagnostics,
+    );
+    while symbol_is(source, tokens, parser, 43)
+        || symbol_is(source, tokens, parser, 45) {
+        let span: Span = current_span(tokens, parser);
+        var op: BinaryOp = BinaryOp::Add;
+        if symbol_is(source, tokens, parser, 45) {
+            op = BinaryOp::Sub;
+        }
+        advance(parser);
+        let right: usize = parse_multiplicative(
+            source, tokens, parser, program, diagnostics,
+        );
+        left = push_expr(program, ExprKind::Binary(left, op, right), span);
+    }
+    return left;
+}
+
+fn parse_multiplicative(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+) usize {
+    var left: usize = parse_unary(
+        source, tokens, parser, program, diagnostics,
+    );
+    while symbol_is(source, tokens, parser, 42)
+        || symbol_is(source, tokens, parser, 47)
+        || symbol_is(source, tokens, parser, 37) {
+        let span: Span = current_span(tokens, parser);
+        var op: BinaryOp = BinaryOp::Mul;
+        if symbol_is(source, tokens, parser, 47) {
+            op = BinaryOp::Div;
+        } else if symbol_is(source, tokens, parser, 37) {
+            op = BinaryOp::Mod;
+        }
+        advance(parser);
+        let right: usize = parse_unary(
+            source, tokens, parser, program, diagnostics,
+        );
+        left = push_expr(program, ExprKind::Binary(left, op, right), span);
+    }
+    return left;
+}
+
+fn parse_unary(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+) usize {
+    let span: Span = current_span(tokens, parser);
+    if symbol_is(source, tokens, parser, 45) {
+        advance(parser);
+        let inner: usize = parse_unary(
+            source, tokens, parser, program, diagnostics,
+        );
+        return push_expr(
+            program,
+            ExprKind::Unary(UnaryOp::Negate, inner),
+            span,
+        );
+    }
+    if symbol_is(source, tokens, parser, 33) {
+        advance(parser);
+        let inner: usize = parse_unary(
+            source, tokens, parser, program, diagnostics,
+        );
+        return push_expr(program, ExprKind::Unary(UnaryOp::Not, inner), span);
+    }
+    if symbol_is(source, tokens, parser, 126) {
+        advance(parser);
+        let inner: usize = parse_unary(
+            source, tokens, parser, program, diagnostics,
+        );
+        return push_expr(
+            program,
+            ExprKind::Unary(UnaryOp::BitNot, inner),
+            span,
+        );
+    }
+    if symbol_is(source, tokens, parser, 38) {
+        advance(parser);
+        var op: UnaryOp = UnaryOp::Reference;
+        if keyword_is(source, tokens, parser, "mut") {
+            op = UnaryOp::MutReference;
+            advance(parser);
+        }
+        let inner: usize = parse_unary(
+            source, tokens, parser, program, diagnostics,
+        );
+        return push_expr(program, ExprKind::Unary(op, inner), span);
+    }
+    if symbol_is(source, tokens, parser, 42) {
+        advance(parser);
+        let inner: usize = parse_unary(
+            source, tokens, parser, program, diagnostics,
+        );
+        return push_expr(
+            program,
+            ExprKind::Unary(UnaryOp::Dereference, inner),
+            span,
+        );
+    }
+    return parse_postfix(source, tokens, parser, program, diagnostics);
+}
+
+fn parse_postfix(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+) usize {
+    var expr: usize = parse_primary(
+        source, tokens, parser, program, diagnostics,
+    );
+    while true {
+        let span: Span = current_span(tokens, parser);
+        if symbol_is(source, tokens, parser, 40) {
+            advance(parser);
+            var first: usize = 0;
+            var previous: usize = 0;
+            var count: usize = 0;
+            while !symbol_is(source, tokens, parser, 41)
+                && peek_kind(tokens, parser) != TokenKind::End {
+                let argument: usize = parse_expression(
+                    source, tokens, parser, program, diagnostics,
+                );
+                if count == 0 {
+                    first = argument;
+                } else {
+                    link_expr(program, previous, argument);
+                }
+                previous = argument;
+                count = count + 1;
+                if symbol_is(source, tokens, parser, 44) {
+                    advance(parser);
+                } else if !symbol_is(source, tokens, parser, 41) {
+                    report(
+                        parser,
+                        diagnostics,
+                        DiagnosticCode::ExpectedSymbol,
+                        current_span(tokens, parser),
+                    );
+                }
+            }
+            if !expect_symbol(source, tokens, parser, diagnostics, 41) {
+                return expr;
+            }
+            expr = push_expr(
+                program,
+                ExprKind::Call(expr, first, count),
+                span,
+            );
+        } else if symbol_is(source, tokens, parser, 91) {
+            advance(parser);
+            let index: usize = parse_expression(
+                source, tokens, parser, program, diagnostics,
+            );
+            if !expect_symbol(source, tokens, parser, diagnostics, 93) {
+                return expr;
+            }
+            expr = push_expr(program, ExprKind::Index(expr, index), span);
+        } else if symbol_is(source, tokens, parser, 46) {
+            advance(parser);
+            if peek_kind(tokens, parser) != TokenKind::Ident {
+                report(
+                    parser,
+                    diagnostics,
+                    DiagnosticCode::ExpectedIdentifier,
+                    current_span(tokens, parser),
+                );
+                return expr;
+            }
+            let field: Span = current_span(tokens, parser);
+            advance(parser);
+            expr = push_expr(program, ExprKind::Field(expr, field), span);
+        } else if keyword_is(source, tokens, parser, "as") {
+            advance(parser);
+            let ty: usize = parse_type(
+                source, tokens, parser, program, diagnostics,
+            );
+            expr = push_expr(program, ExprKind::Cast(expr, ty), span);
+        } else {
+            return expr;
         }
     }
 }
 
-// Parses a whole program of function definitions and returns how many
-// functions were found. An empty program is an error at offset zero.
-pub fn parse_program(source: &[u8], tokens: &[Token]) Result<usize, ParseError> {
-    var parser: Parser = Parser { position: 0, error_count: 0 };
+fn parse_primary(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+) usize {
+    let span: Span = current_span(tokens, parser);
+    if peek_kind(tokens, parser) == TokenKind::Int {
+        advance(parser);
+        return push_expr(
+            program,
+            ExprKind::Int(parse_integer(source, span, parser, diagnostics)),
+            span,
+        );
+    }
+    if peek_kind(tokens, parser) == TokenKind::String {
+        advance(parser);
+        return push_expr(program, ExprKind::String(span), span);
+    }
+    if keyword_is(source, tokens, parser, "true") {
+        advance(parser);
+        return push_expr(program, ExprKind::Bool(true), span);
+    }
+    if keyword_is(source, tokens, parser, "false") {
+        advance(parser);
+        return push_expr(program, ExprKind::Bool(false), span);
+    }
+    if symbol_is(source, tokens, parser, 40) {
+        advance(parser);
+        let inner: usize = parse_expression(
+            source, tokens, parser, program, diagnostics,
+        );
+        if !expect_symbol(source, tokens, parser, diagnostics, 41) {
+            return inner;
+        }
+        return inner;
+    }
+    if symbol_is(source, tokens, parser, 91) {
+        advance(parser);
+        var first: usize = 0;
+        var previous: usize = 0;
+        var count: usize = 0;
+        while !symbol_is(source, tokens, parser, 93)
+            && peek_kind(tokens, parser) != TokenKind::End {
+            let item: usize = parse_expression(
+                source, tokens, parser, program, diagnostics,
+            );
+            if count == 0 {
+                first = item;
+            } else {
+                link_expr(program, previous, item);
+            }
+            previous = item;
+            count = count + 1;
+            if symbol_is(source, tokens, parser, 44) {
+                advance(parser);
+            } else if !symbol_is(source, tokens, parser, 93) {
+                report(
+                    parser,
+                    diagnostics,
+                    DiagnosticCode::ExpectedSymbol,
+                    current_span(tokens, parser),
+                );
+            }
+        }
+        if !expect_symbol(source, tokens, parser, diagnostics, 93) {
+            return push_expr(
+                program,
+                ExprKind::ArrayLiteral(first, count),
+                span,
+            );
+        }
+        return push_expr(program, ExprKind::ArrayLiteral(first, count), span);
+    }
+    if peek_kind(tokens, parser) == TokenKind::Ident {
+        advance(parser);
+        var name_span: Span = span;
+        while symbol2_is(source, tokens, parser, 58, 58) {
+            report(
+                parser,
+                diagnostics,
+                DiagnosticCode::UnsupportedConstruct,
+                current_span(tokens, parser),
+            );
+            advance(parser);
+            if peek_kind(tokens, parser) == TokenKind::Ident {
+                name_span = current_span(tokens, parser);
+                advance(parser);
+            } else {
+                report(
+                    parser,
+                    diagnostics,
+                    DiagnosticCode::ExpectedIdentifier,
+                    current_span(tokens, parser),
+                );
+            }
+        }
+        return push_expr(program, ExprKind::Name(name_span), span);
+    }
+    report(
+        parser,
+        diagnostics,
+        DiagnosticCode::UnexpectedToken,
+        span,
+    );
+    if peek_kind(tokens, parser) != TokenKind::End {
+        advance(parser);
+    }
+    return push_expr(program, ExprKind::Int(0), span);
+}
+
+fn expect_semicolon(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if symbol_is(source, tokens, parser, 59) {
+        advance(parser);
+        return;
+    }
+    // Recovery is deliberately local: report once at the next token and do
+    // not consume it. A following return or binding is then parsed normally,
+    // which prevents the missing-semicolon cascade in the contract case.
+    report(
+        parser,
+        diagnostics,
+        DiagnosticCode::MissingSemicolon,
+        current_span(tokens, parser),
+    );
+}
+
+fn parse_block(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+) usize {
+    let span: Span = current_span(tokens, parser);
+    if !expect_symbol(source, tokens, parser, diagnostics, 123) {
+        return push_stmt(program, StmtKind::Block(false, 0), span);
+    }
+    var first: usize = 0;
+    var previous: usize = 0;
+    var count: usize = 0;
+    while !symbol_is(source, tokens, parser, 125)
+        && peek_kind(tokens, parser) != TokenKind::End {
+        let stmt: usize = parse_statement(
+            source, tokens, parser, program, diagnostics,
+        );
+        if count == 0 {
+            first = stmt;
+        } else {
+            link_stmt(program, previous, stmt);
+        }
+        previous = stmt;
+        count = count + 1;
+    }
+    if symbol_is(source, tokens, parser, 125) {
+        advance(parser);
+    } else {
+        report(
+            parser,
+            diagnostics,
+            DiagnosticCode::UnterminatedBlock,
+            span,
+        );
+    }
+    if count == 0 {
+        return push_stmt(program, StmtKind::Block(false, 0), span);
+    }
+    return first;
+}
+
+fn parse_binding(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+    mutable: bool,
+) usize {
+    let span: Span = current_span(tokens, parser);
+    advance(parser);
+    if peek_kind(tokens, parser) != TokenKind::Ident {
+        report(
+            parser,
+            diagnostics,
+            DiagnosticCode::ExpectedIdentifier,
+            current_span(tokens, parser),
+        );
+        return push_stmt(program, StmtKind::Expr(0), span);
+    }
+    let name: Span = current_span(tokens, parser);
+    advance(parser);
+    var has_type: bool = false;
+    var ty: usize = 0;
+    if symbol_is(source, tokens, parser, 58) {
+        advance(parser);
+        has_type = true;
+        ty = parse_type(source, tokens, parser, program, diagnostics);
+    }
+    if !expect_symbol(source, tokens, parser, diagnostics, 61) {
+        return push_stmt(program, StmtKind::Expr(0), span);
+    }
+    let value: usize = parse_expression(
+        source, tokens, parser, program, diagnostics,
+    );
+    expect_semicolon(source, tokens, parser, diagnostics);
+    if mutable {
+        return push_stmt(
+            program,
+            StmtKind::Var(name, has_type, ty, value),
+            span,
+        );
+    }
+    return push_stmt(
+        program,
+        StmtKind::Let(name, has_type, ty, value),
+        span,
+    );
+}
+
+fn parse_statement(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+) usize {
+    let span: Span = current_span(tokens, parser);
+    if keyword_is(source, tokens, parser, "let") {
+        return parse_binding(
+            source, tokens, parser, program, diagnostics, false,
+        );
+    }
+    if keyword_is(source, tokens, parser, "var") {
+        return parse_binding(
+            source, tokens, parser, program, diagnostics, true,
+        );
+    }
+    if keyword_is(source, tokens, parser, "return") {
+        advance(parser);
+        if symbol_is(source, tokens, parser, 59) {
+            advance(parser);
+            return push_stmt(program, StmtKind::Return(false, 0), span);
+        }
+        let value: usize = parse_expression(
+            source, tokens, parser, program, diagnostics,
+        );
+        expect_semicolon(source, tokens, parser, diagnostics);
+        return push_stmt(program, StmtKind::Return(true, value), span);
+    }
+    if keyword_is(source, tokens, parser, "if") {
+        advance(parser);
+        let condition: usize = parse_expression(
+            source, tokens, parser, program, diagnostics,
+        );
+        let then_first: usize = parse_block(
+            source, tokens, parser, program, diagnostics,
+        );
+        var else_first: usize = 0;
+        var has_else: bool = false;
+        if keyword_is(source, tokens, parser, "else") {
+            has_else = true;
+            advance(parser);
+            if keyword_is(source, tokens, parser, "if") {
+                else_first = parse_statement(
+                    source, tokens, parser, program, diagnostics,
+                );
+            } else {
+                else_first = parse_block(
+                    source, tokens, parser, program, diagnostics,
+                );
+            }
+        }
+        return push_stmt(
+            program,
+            StmtKind::If(condition, then_first, has_else, else_first),
+            span,
+        );
+    }
+    if keyword_is(source, tokens, parser, "while") {
+        advance(parser);
+        let condition: usize = parse_expression(
+            source, tokens, parser, program, diagnostics,
+        );
+        let body_first: usize = parse_block(
+            source, tokens, parser, program, diagnostics,
+        );
+        return push_stmt(
+            program,
+            StmtKind::While(condition, body_first),
+            span,
+        );
+    }
+    if keyword_is(source, tokens, parser, "break") {
+        advance(parser);
+        expect_semicolon(source, tokens, parser, diagnostics);
+        return push_stmt(program, StmtKind::Break, span);
+    }
+    if keyword_is(source, tokens, parser, "continue") {
+        advance(parser);
+        expect_semicolon(source, tokens, parser, diagnostics);
+        return push_stmt(program, StmtKind::Continue, span);
+    }
+    if symbol_is(source, tokens, parser, 123) {
+        let first: usize = parse_block(
+            source, tokens, parser, program, diagnostics,
+        );
+        return push_stmt(program, StmtKind::Block(true, first), span);
+    }
+    let expr: usize = parse_expression(
+        source, tokens, parser, program, diagnostics,
+    );
+    if symbol_is(source, tokens, parser, 61) {
+        advance(parser);
+        let value: usize = parse_expression(
+            source, tokens, parser, program, diagnostics,
+        );
+        expect_semicolon(source, tokens, parser, diagnostics);
+        return push_stmt(program, StmtKind::Assign(expr, value), span);
+    }
+    expect_semicolon(source, tokens, parser, diagnostics);
+    return push_stmt(program, StmtKind::Expr(expr), span);
+}
+
+pub fn parse_function(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+) Result<usize, ParseError> {
+    let span: Span = current_span(tokens, parser);
+    var is_pub: bool = false;
+    if keyword_is(source, tokens, parser, "pub") {
+        is_pub = true;
+        advance(parser);
+    }
+    if !keyword_is(source, tokens, parser, "fn") {
+        report(
+            parser,
+            diagnostics,
+            DiagnosticCode::UnsupportedConstruct,
+            current_span(tokens, parser),
+        );
+        return Err(ParseError::UnsupportedConstruct(
+            current_span(tokens, parser),
+        ));
+    }
+    advance(parser);
+    if peek_kind(tokens, parser) != TokenKind::Ident {
+        return Err(ParseError::ExpectedIdent(current_span(tokens, parser)));
+    }
+    let name: Span = current_span(tokens, parser);
+    advance(parser);
+    if !expect_symbol(source, tokens, parser, diagnostics, 40) {
+        return Err(ParseError::ExpectedSymbol(current_span(tokens, parser)));
+    }
+    let param_first: usize = program.params.len;
+    var param_count: usize = 0;
+    while !symbol_is(source, tokens, parser, 41)
+        && peek_kind(tokens, parser) != TokenKind::End {
+        if peek_kind(tokens, parser) != TokenKind::Ident {
+            return Err(ParseError::ExpectedIdent(
+                current_span(tokens, parser),
+            ));
+        }
+        let param_span: Span = current_span(tokens, parser);
+        let param_name: Span = param_span;
+        advance(parser);
+        if !expect_symbol(source, tokens, parser, diagnostics, 58) {
+            return Err(ParseError::ExpectedSymbol(
+                current_span(tokens, parser),
+            ));
+        }
+        let param_type: usize = parse_type(
+            source, tokens, parser, program, diagnostics,
+        );
+        program.params.push(Param {
+            name: param_name,
+            ty: param_type,
+            span: param_span,
+        });
+        param_count = param_count + 1;
+        if symbol_is(source, tokens, parser, 44) {
+            advance(parser);
+        } else if !symbol_is(source, tokens, parser, 41) {
+            report(
+                parser,
+                diagnostics,
+                DiagnosticCode::ExpectedSymbol,
+                current_span(tokens, parser),
+            );
+        }
+    }
+    if !expect_symbol(source, tokens, parser, diagnostics, 41) {
+        return Err(ParseError::ExpectedSymbol(current_span(tokens, parser)));
+    }
+    var has_return_type: bool = false;
+    var return_type: usize = 0;
+    if !symbol_is(source, tokens, parser, 123) {
+        has_return_type = true;
+        return_type = parse_type(
+            source, tokens, parser, program, diagnostics,
+        );
+    }
+    let body_first: usize = parse_block(
+        source, tokens, parser, program, diagnostics,
+    );
+    let index: usize = program.functions.len;
+    program.functions.push(Function {
+        name: name,
+        param_first: param_first,
+        param_count: param_count,
+        return_type: return_type,
+        has_return_type: has_return_type,
+        body_first_stmt: body_first,
+        has_body: true,
+        is_pub: is_pub,
+        span: span,
+    });
+    return Ok(index);
+}
+
+// Parses function items into caller-owned arenas. Unsupported items are
+// diagnostics, never skipped success.
+pub fn parse_program(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    diagnostics: &mut Vec<Diagnostic>,
+) Result<usize, ParseError> {
     var functions: usize = 0;
-    while peek_kind(tokens, &parser) != TokenKind::End {
-        let parsed: Result<usize, ParseError> = parse_function(source, tokens, &mut parser);
+    while peek_kind(tokens, parser) != TokenKind::End {
+        let parsed: Result<usize, ParseError> = parse_function(
+            source,
+            tokens,
+            parser,
+            program,
+            diagnostics,
+        );
         match parsed {
-            Ok(name_offset) => {
-                if name_offset == 0 && functions > 0 {
-                    return Err(ParseError::UnexpectedToken(name_offset));
+            Ok(index) => {
+                if index != functions {
+                    return Err(ParseError::UnexpectedToken(
+                        current_span(tokens, parser),
+                    ));
                 }
                 functions = functions + 1;
             }
@@ -159,7 +1255,7 @@ pub fn parse_program(source: &[u8], tokens: &[Token]) Result<usize, ParseError> 
         }
     }
     if functions == 0 {
-        return Err(ParseError::UnexpectedToken(0));
+        return Err(ParseError::UnexpectedToken(Span { start: 0, len: 0 }));
     }
     return Ok(functions);
 }

@@ -6,13 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+### Added
+
+- Added an offline, hash-checked source assembly recipe for the experimental Linux and Windows calculator compiler profiles. It does not build or distribute a compiler.
+
+- Executable compiler slice in Laju source: structured diagnostics with
+  stable codes and spans, arena syntax tree, recursive-descent parser with
+  missing-semicolon recovery, lexical name resolution and exact type
+  checking, typed LIR v1 basic blocks with SSA validation, and lowering for
+  scalar expressions, bindings, calls, branches, loops, and returns. The
+  slice is not yet executed by a compiler stage.
+- Seed manifest and exit42 gate contract, including temporary-seed
+  retirement, three clean builds, return-41 canary, sandbox verification,
+  and error-output sentinel rules. No seed artifact is published and the
+  gate remains unpassed.
+- Core allocator/layout/slice/checksum contracts, I/O open-mode and seek
+  contracts, and a pinned-checksum sorting benchmark kernel.
+
 ### Fixed
+
+- Fail closed on inconsistent lowered scalar widths, out-of-range i32 immediates, and indexed or dereference loads without checked layout. Preserve distinct signed extend/truncate operations; native source-entry verification remains unpassed.
 
 - Freeze v1.2 golden-digest correction: the recorded SHA-256 for the unchanged 132-byte exit42 golden sequence is corrected, and CI now extracts the golden bytes, validates their length and final instruction bytes, and recomputes SHA-256 instead of only searching for a pinned string. The seed exit42 gate remains unpassed until a pinned seed produces the bytes.
 
 ### Added
-
-- Added an offline, hash-checked source assembly recipe for the experimental Linux and Windows calculator compiler profiles. It does not build or distribute a compiler.
 
 - Stage 0 freeze v1.1 (`docs/freeze-stage0.md`): bootstrap syntax subset, System V AMD64 ABI, LIR v1, seed manifest requirements, and the exit42 acceptance gate. Contract frozen; no seed artifact exists yet.
 

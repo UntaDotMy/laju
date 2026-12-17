@@ -110,3 +110,7 @@ cannot be skipped by the harness. The intermediate arithmetic stays
 inside `i32` range for this input, which the workload documents so
 equivalent implementations in opponent languages perform identical
 work.
+
+The sorting kernel in `benchmarks/sort.laju` sorts eight fixed values and
+verifies checksum 52035 before reporting success. It is a second pinned
+workload contract, not a measured result.

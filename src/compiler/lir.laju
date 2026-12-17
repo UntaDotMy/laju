@@ -1,59 +1,498 @@
-// LIR is Laju's own typed low-level intermediate representation. It has
-// no dependency on any external compiler backend: lowering, optimization,
-// and native code generation all operate on these operations directly.
-pub enum LirOp {
-    ConstI32(i32),
-    ConstBool(bool),
-    LoadLocal(usize),
-    StoreLocal(usize),
+use diagnostics::Span;
+
+// LIR v1: typed three-address instructions in basic blocks with explicit
+// terminators. Values are SSA names; mutable locals use explicit stack
+// slots. Instructions and blocks live in caller-owned flat arenas. A block
+// owns a linked instruction list, so lowering can create branch targets
+// without nested allocation for every block.
+pub enum LirType {
+    Unit,
+    Bool,
+    I32,
+    I64,
+    Usize,
+    U8,
+    Pointer,
+    ByteSlice,
+}
+
+pub struct LirValue {
+    id: usize,
+    ty: LirType,
+}
+
+pub enum LirBinaryOp {
     Add,
     Sub,
     Mul,
-    Div,
+    DivS,
+    DivU,
+    RemS,
+    RemU,
     CmpEq,
-    CmpLt,
-    Call(usize),
-    Return,
+    CmpNe,
+    CmpLtS,
+    CmpLtU,
+    CmpLeS,
+    CmpLeU,
+    And,
+    Or,
+    Xor,
+    Shl,
+    ShrS,
+    ShrU,
+}
+
+pub enum LirCastOp { Sext, Zext, Trunc }
+
+pub enum LirInstructionKind {
+    ConstI64(usize, i64),
+    ConstBool(usize, bool),
+    ConstBytes(usize, usize),
+    LoadLocal(usize, usize),
+    StoreLocal(usize, usize),
+    AddrLocal(usize, usize),
+    Binary(usize, LirBinaryOp, usize, usize),
+    Cast(usize, LirCastOp, usize),
+    Load(usize, usize),
+    Store(usize, usize),
+    BoundsCheck(usize, usize),
+    Call(usize, usize, usize, usize),
+}
+
+pub struct LirInstruction {
+    kind: LirInstructionKind,
+    span: Span,
+    next: usize,
+    has_next: bool,
+}
+
+pub enum LirTerminator {
+    Return(bool, usize),
     Jump(usize),
-    Branch(usize, usize),
+    Branch(usize, usize, usize),
+    Switch(usize, usize, usize, usize),
+    Trap,
+    Unreachable,
+}
+
+pub struct LirBlock {
+    first_instruction: usize,
+    instruction_count: usize,
+    terminator: LirTerminator,
+    has_terminator: bool,
+    reachable: bool,
+    span: Span,
+}
+
+pub struct LirParam {
+    name: Span,
+    ty: LirType,
+    slot: usize,
+}
+
+pub struct LirLocal {
+    name: Span,
+    ty: LirType,
+    slot: usize,
+}
+
+pub struct LirCallArg {
+    value: usize,
+    ty: LirType,
+}
+
+pub struct LirSwitchCase {
+    tag: u32,
+    target: usize,
 }
 
 pub struct LirFunction {
-    name: usize,
-    ops: Vec<LirOp>,
+    name: Span,
+    return_type: LirType,
+    params: Vec<LirParam>,
+    locals: Vec<LirLocal>,
+    instructions: Vec<LirInstruction>,
+    blocks: Vec<LirBlock>,
+    call_args: Vec<LirCallArg>,
+    switch_cases: Vec<LirSwitchCase>,
+    entry_block: usize,
 }
 
-// Every jump and branch target must land inside the function. A target
-// outside the operation list is a compiler bug and is rejected here
-// instead of reaching native code generation.
-pub fn validate_lir(function: &LirFunction) bool {
-    var i: usize = 0;
-    while i < function.ops.len {
-        match function.ops[i] {
-            LirOp::Jump(target) => {
-                if target >= function.ops.len {
-                    return false;
-                }
-            }
-            LirOp::Branch(then_target, else_target) => {
-                if then_target >= function.ops.len || else_target >= function.ops.len {
-                    return false;
-                }
-            }
-            LirOp::ConstI32(value) => {}
-            LirOp::ConstBool(value) => {}
-            LirOp::LoadLocal(slot) => {}
-            LirOp::StoreLocal(slot) => {}
-            LirOp::Add => {}
-            LirOp::Sub => {}
-            LirOp::Mul => {}
-            LirOp::Div => {}
-            LirOp::CmpEq => {}
-            LirOp::CmpLt => {}
-            LirOp::Call(symbol) => {}
-            LirOp::Return => {}
-        }
-        i = i + 1;
+fn mark_defined(
+    defined: &mut Vec<bool>,
+    value: usize,
+) bool {
+    if value > 1048576 {
+        return false;
     }
-    return function.ops.len > 0;
+    while defined.len <= value {
+        defined.push(false);
+    }
+    if defined[value] {
+        return false;
+    }
+    defined[value] = true;
+    return true;
+}
+
+enum InstructionResult { None, Value(usize) }
+
+fn instruction_result(kind: LirInstructionKind) InstructionResult {
+    match kind {
+        LirInstructionKind::ConstI64(result, value) => { return InstructionResult::Value(result); }
+        LirInstructionKind::ConstBool(result, value) => { return InstructionResult::Value(result); }
+        LirInstructionKind::ConstBytes(result, symbol) => { return InstructionResult::Value(result); }
+        LirInstructionKind::LoadLocal(result, slot) => { return InstructionResult::Value(result); }
+        LirInstructionKind::StoreLocal(slot, value) => { return InstructionResult::None; }
+        LirInstructionKind::AddrLocal(result, slot) => { return InstructionResult::Value(result); }
+        LirInstructionKind::Binary(result, op, left, right) => { return InstructionResult::Value(result); }
+        LirInstructionKind::Cast(result, op, value) => { return InstructionResult::Value(result); }
+        LirInstructionKind::Load(result, address) => { return InstructionResult::Value(result); }
+        LirInstructionKind::Store(address, value) => { return InstructionResult::None; }
+        LirInstructionKind::BoundsCheck(index, length) => { return InstructionResult::None; }
+        LirInstructionKind::Call(result, symbol, first_arg, arg_count) => {
+            return InstructionResult::Value(result);
+        }
+    }
+}
+
+fn targets_valid(function: &LirFunction, terminator: LirTerminator) bool {
+    match terminator {
+        LirTerminator::Return(has_value, value) => { return true; }
+        LirTerminator::Jump(target) => { return target < function.blocks.len; }
+        LirTerminator::Branch(condition, then_target, else_target) => {
+            return then_target < function.blocks.len && else_target < function.blocks.len;
+        }
+        LirTerminator::Switch(value, first_case, case_count, default) => {
+            if default >= function.blocks.len || first_case > function.switch_cases.len
+                || case_count > function.switch_cases.len - first_case {
+                return false;
+            }
+            var i: usize = 0;
+            while i < case_count {
+                if function.switch_cases[first_case + i].target >= function.blocks.len {
+                    return false;
+                }
+                i = i + 1;
+            }
+            return true;
+        }
+        LirTerminator::Trap => { return true; }
+        LirTerminator::Unreachable => { return true; }
+    }
+}
+
+// Validate ownership and list shape before any later traversal. This also
+// prevents cycles, reused instructions, and orphaned arena entries.
+fn validate_structure(function: &LirFunction, scratch: &mut Vec<bool>) bool {
+    scratch.len = 0;
+    while scratch.len < function.instructions.len {
+        scratch.push(false);
+    }
+    var total: usize = 0;
+    var block_index: usize = 0;
+    while block_index < function.blocks.len {
+        let block: LirBlock = function.blocks[block_index];
+        if !block.has_terminator || !targets_valid(function, block.terminator) {
+            return false;
+        }
+        var index: usize = block.first_instruction;
+        var seen: usize = 0;
+        while seen < block.instruction_count {
+            if index >= function.instructions.len || scratch[index] {
+                return false;
+            }
+            scratch[index] = true;
+            total = total + 1;
+            seen = seen + 1;
+            let instruction: LirInstruction = function.instructions[index];
+            if instruction.has_next != (seen < block.instruction_count) {
+                return false;
+            }
+            index = instruction.next;
+        }
+        block_index = block_index + 1;
+    }
+    return total == function.instructions.len;
+}
+
+fn mark_edge(
+    scratch: &mut Vec<bool>, offset: usize, successor: usize, omitted: usize,
+) bool {
+    if successor == omitted || scratch[offset + successor] {
+        return false;
+    }
+    scratch[offset + successor] = true;
+    return true;
+}
+
+fn mark_successors(
+    function: &LirFunction, terminator: LirTerminator,
+    scratch: &mut Vec<bool>, offset: usize, omitted: usize,
+) bool {
+    match terminator {
+        LirTerminator::Return(has_value, value) => { return false; }
+        LirTerminator::Jump(target) => {
+            return mark_edge(scratch, offset, target, omitted);
+        }
+        LirTerminator::Branch(condition, then_target, else_target) => {
+            let first: bool = mark_edge(scratch, offset, then_target, omitted);
+            let second: bool = mark_edge(scratch, offset, else_target, omitted);
+            return first || second;
+        }
+        LirTerminator::Switch(value, first_case, case_count, default) => {
+            var changed: bool = mark_edge(scratch, offset, default, omitted);
+            var i: usize = 0;
+            while i < case_count {
+                let target: usize = function.switch_cases[first_case + i].target;
+                if mark_edge(scratch, offset, target, omitted) {
+                    changed = true;
+                }
+                i = i + 1;
+            }
+            return changed;
+        }
+        LirTerminator::Trap => { return false; }
+        LirTerminator::Unreachable => { return false; }
+    }
+}
+
+// Reachability is derived from edges, not the lowerer's advisory flag or
+// arena order. Omit one block to test whether another has a bypass path.
+fn find_reachable(
+    function: &LirFunction, scratch: &mut Vec<bool>, offset: usize, omitted: usize,
+) {
+    var block_index: usize = 0;
+    while block_index < function.blocks.len {
+        scratch[offset + block_index] = false;
+        block_index = block_index + 1;
+    }
+    if function.entry_block == omitted {
+        return;
+    }
+    scratch[offset + function.entry_block] = true;
+    var changed: bool = true;
+    while changed {
+        changed = false;
+        block_index = 0;
+        while block_index < function.blocks.len {
+            if scratch[offset + block_index] && mark_successors(
+                function, function.blocks[block_index].terminator,
+                scratch, offset, omitted,
+            ) {
+                changed = true;
+            }
+            block_index = block_index + 1;
+        }
+    }
+}
+
+fn definition_block(function: &LirFunction, value: usize) usize {
+    var block_index: usize = 0;
+    while block_index < function.blocks.len {
+        let block: LirBlock = function.blocks[block_index];
+        var index: usize = block.first_instruction;
+        var seen: usize = 0;
+        while seen < block.instruction_count {
+            let instruction: LirInstruction = function.instructions[index];
+            match instruction_result(instruction.kind) {
+                InstructionResult::Value(result) => {
+                    if result == value {
+                        return block_index;
+                    }
+                }
+                InstructionResult::None => {}
+            }
+            index = instruction.next;
+            seen = seen + 1;
+        }
+        block_index = block_index + 1;
+    }
+    return function.blocks.len;
+}
+
+struct ValidationCursor {
+    block: usize,
+    value_count: usize,
+    bypass_owner: usize,
+}
+
+fn value_available(
+    function: &LirFunction, scratch: &mut Vec<bool>,
+    cursor: &mut ValidationCursor, value: usize,
+) bool {
+    if value >= cursor.value_count {
+        return false;
+    }
+    if scratch[value] {
+        return true;
+    }
+    let owner: usize = definition_block(function, value);
+    if owner == function.blocks.len || owner == cursor.block {
+        return false;
+    }
+    // A dead use has no entry path to bypass its definition. Still require
+    // a real definition above and always enforce local instruction order.
+    if !scratch[cursor.value_count + cursor.block] || owner == function.entry_block {
+        return true;
+    }
+    let bypass: usize = cursor.value_count + function.blocks.len;
+    if owner != cursor.bypass_owner {
+        find_reachable(function, scratch, bypass, owner);
+        cursor.bypass_owner = owner;
+    }
+    return !scratch[bypass + cursor.block];
+}
+
+fn validate_operands(
+    function: &LirFunction, kind: LirInstructionKind,
+    scratch: &mut Vec<bool>, cursor: &mut ValidationCursor,
+) bool {
+    match kind {
+        LirInstructionKind::ConstI64(result, value) => { return true; }
+        LirInstructionKind::ConstBool(result, value) => { return true; }
+        LirInstructionKind::ConstBytes(result, symbol) => { return true; }
+        LirInstructionKind::LoadLocal(result, slot) => {
+            return slot < function.locals.len + function.params.len;
+        }
+        LirInstructionKind::StoreLocal(slot, value) => {
+            return slot < function.locals.len + function.params.len
+                && value_available(function, scratch, cursor, value);
+        }
+        LirInstructionKind::AddrLocal(result, slot) => {
+            return slot < function.locals.len + function.params.len;
+        }
+        LirInstructionKind::Binary(result, op, left, right) => {
+            return value_available(function, scratch, cursor, left)
+                && value_available(function, scratch, cursor, right);
+        }
+        LirInstructionKind::Cast(result, op, value) => {
+            return value_available(function, scratch, cursor, value);
+        }
+        LirInstructionKind::Load(result, address) => {
+            return value_available(function, scratch, cursor, address);
+        }
+        LirInstructionKind::Store(address, value) => {
+            return value_available(function, scratch, cursor, address)
+                && value_available(function, scratch, cursor, value);
+        }
+        LirInstructionKind::BoundsCheck(index, length) => {
+            return value_available(function, scratch, cursor, index)
+                && value_available(function, scratch, cursor, length);
+        }
+        LirInstructionKind::Call(result, symbol, first_arg, arg_count) => {
+            if first_arg > function.call_args.len
+                || arg_count > function.call_args.len - first_arg {
+                return false;
+            }
+            var i: usize = 0;
+            while i < arg_count {
+                if !value_available(
+                    function, scratch, cursor,
+                    function.call_args[first_arg + i].value,
+                ) {
+                    return false;
+                }
+                i = i + 1;
+            }
+            return true;
+        }
+    }
+}
+
+fn validate_terminal_operand(
+    function: &LirFunction, terminator: LirTerminator,
+    scratch: &mut Vec<bool>, cursor: &mut ValidationCursor,
+) bool {
+    match terminator {
+        LirTerminator::Return(has_value, value) => {
+            return !has_value || value_available(function, scratch, cursor, value);
+        }
+        LirTerminator::Jump(target) => { return true; }
+        LirTerminator::Branch(condition, then_target, else_target) => {
+            return value_available(function, scratch, cursor, condition);
+        }
+        LirTerminator::Switch(value, first_case, case_count, default) => {
+            return value_available(function, scratch, cursor, value);
+        }
+        LirTerminator::Trap => { return true; }
+        LirTerminator::Unreachable => { return true; }
+    }
+}
+
+// Every SSA definition is unique. A local definition must precede its use,
+// and a cross-block definition must dominate every entry path to the use.
+// Workspace: local definition flags, normal reachability, bypass reachability.
+pub fn validate_lir(function: &LirFunction, scratch: &mut Vec<bool>) bool {
+    if function.blocks.len == 0 || function.entry_block >= function.blocks.len
+        || !validate_structure(function, scratch) {
+        return false;
+    }
+    scratch.len = 0;
+    var index: usize = 0;
+    while index < function.instructions.len {
+        match instruction_result(function.instructions[index].kind) {
+            InstructionResult::Value(result) => {
+                if !mark_defined(scratch, result) {
+                    return false;
+                }
+            }
+            InstructionResult::None => {}
+        }
+        index = index + 1;
+    }
+    let value_count: usize = scratch.len;
+    index = 0;
+    while index < value_count {
+        scratch[index] = false;
+        index = index + 1;
+    }
+    var block_index: usize = 0;
+    while block_index < function.blocks.len {
+        scratch.push(false);
+        scratch.push(false);
+        block_index = block_index + 1;
+    }
+    find_reachable(function, scratch, value_count, function.blocks.len);
+    var cursor: ValidationCursor = ValidationCursor {
+        block: 0, value_count: value_count, bypass_owner: function.blocks.len,
+    };
+    block_index = 0;
+    while block_index < function.blocks.len {
+        let block: LirBlock = function.blocks[block_index];
+        cursor.block = block_index;
+        index = block.first_instruction;
+        var seen: usize = 0;
+        while seen < block.instruction_count {
+            let instruction: LirInstruction = function.instructions[index];
+            if !validate_operands(function, instruction.kind, scratch, &mut cursor) {
+                return false;
+            }
+            match instruction_result(instruction.kind) {
+                InstructionResult::Value(result) => { scratch[result] = true; }
+                InstructionResult::None => {}
+            }
+            index = instruction.next;
+            seen = seen + 1;
+        }
+        if !validate_terminal_operand(
+            function, block.terminator, scratch, &mut cursor,
+        ) {
+            return false;
+        }
+        index = block.first_instruction;
+        seen = 0;
+        while seen < block.instruction_count {
+            let instruction: LirInstruction = function.instructions[index];
+            match instruction_result(instruction.kind) {
+                InstructionResult::Value(result) => { scratch[result] = false; }
+                InstructionResult::None => {}
+            }
+            index = instruction.next;
+            seen = seen + 1;
+        }
+        block_index = block_index + 1;
+    }
+    return true;
 }

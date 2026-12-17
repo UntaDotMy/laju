@@ -1,0 +1,16 @@
+fn narrow_return() i16 {
+    return 32768;
+}
+
+fn narrow_arg(value: u16) i32 {
+    return 0;
+}
+
+fn main() i32 {
+    let narrow: i8 = 128;
+    let signed: i32 = 2147483648;
+    let wide_unsigned: u32 = 4294967296;
+    var byte: u8 = 0;
+    byte = 256;
+    return narrow_arg(65536);
+}

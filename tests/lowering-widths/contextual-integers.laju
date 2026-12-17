@@ -1,0 +1,29 @@
+fn takes_wide(x: i64) i64 { return x; }
+
+fn reject_wide_binding() i32 {
+    let x: i64 = 4294967296;
+    return x as i32;
+}
+
+fn reject_small_wide_binding() i64 {
+    let x: i64 = 1;
+    return x;
+}
+
+fn reject_wide_assignment(a: i64) i64 {
+    var x: i64 = a;
+    x = 1;
+    return x;
+}
+
+fn reject_wide_call() i64 { return takes_wide(1); }
+fn reject_wide_return() i64 { return 1; }
+fn reject_mixed_binary(a: i64) i64 { return a + 1; }
+fn reject_unsupported_cast(a: i32) usize { return a as usize; }
+fn reject_unchecked_index(a: &[u8], i: usize) i32 { return a[i] as i32; }
+fn reject_unchecked_dereference() i32 { return *42; }
+fn signed_minimum() i32 { return -2147483648; }
+fn widen_explicit(a: i32) i64 { return a as i64; }
+fn narrow_explicit(a: i64) i32 { return a as i32; }
+
+fn main() i32 { return 42; }
