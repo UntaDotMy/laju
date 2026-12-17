@@ -28,10 +28,10 @@ Windows compiler, Windows-target builds, or self-hosting.
   container reproduced byte-for-byte in a repeated build.
 - The resulting Laju machine code is 96,381 bytes, SHA-256
   `becaf6ea0a3cdecb314db772a93f2810e9b0db671c30530320204b212fba93dd`,
-  at PE file offset 4,608. It uses a private SysV-compatible ABI inside
+  at PE file offset 5,120. It uses a private SysV-compatible ABI inside
   the program, not the Windows ABI.
 - The 375-byte scratch Win64 adapter (SHA-256
-  `ac387e456d4b843043c29ac026bce69b053aeb67ce63446f0839de0f58e26ef1`)
+  `6551c414197b1b89787959697f2473647bc81484c5df7e1b31e8c38ccb245d39`)
   is separately assembled once. It uses KERNEL32 standard-handle reads
   and writes, private zero-filled buffers, and a bounded non-returning
   bridge to the Laju compiler. Neither assembler nor linker is called
@@ -39,10 +39,10 @@ Windows compiler, Windows-target builds, or self-hosting.
   Windows unwind metadata; the private core does not support Windows
   structured exception recovery. No Windows syscall numbers or POSIX
   calls appear in the adapter.
-- Gzip 17,928 bytes, SHA-256
-  `00e989c54492de4f1c7db56507539bc02bb8e517108ed1794be8c7dcd6ad3707`.
-  Decompressed PE 101,888 bytes, SHA-256
-  `14e85ccb232f274bb9853a538b1472cf33e900d9f931fe0c528e4af356f08fb3`.
+- Gzip 17,937 bytes, SHA-256
+  `0b1debe54ea46d4f1082de76941e737a47fc8481b9086b4d392ac7b5aad0e2ca`.
+  Decompressed PE 102,400 bytes, SHA-256
+  `8dbb39352d3c54cf9bbb33fa196d5bb0a308c01d2da2db21e1d1526fedb30e6a`.
   The fixture imports only `GetStdHandle`, `ReadFile`, `WriteFile`,
   `ExitProcess` and `GetLastError`. No seed executable, private paths,
   credentials, debug paths, or test-golden output is packed into it.
