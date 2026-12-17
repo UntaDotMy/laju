@@ -1,6 +1,6 @@
 use ast::{
-    BinaryOp, ExprKind, ExprNode, Function, Param, Program, StmtKind,
-    StmtNode, TypeKind, TypeNode, UnaryOp,
+    BinaryOp, ExprKind, ExprNode, Function, ImportDecl, ImportSyntax, Param,
+    Program, StmtKind, StmtNode, TypeKind, TypeNode, UnaryOp,
 };
 use diagnostics::{
     Diagnostic, DiagnosticCode, ParseError, Span, error_diagnostic,
@@ -1223,4 +1223,145 @@ pub fn parse_program(
         return Err(ParseError::UnexpectedToken(Span { start: 0, len: 0 }));
     }
     return Ok(functions);
+}
+
+// Appends a declaration only after its full syntax, including the
+// semicolon, has been validated. The caller rolls back item spans on error.
+fn parse_import_syntax(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    imports: &mut ImportSyntax,
+    diagnostics: &mut Vec<Diagnostic>,
+) Result<usize, ParseError> {
+    let start: Span = current_span(tokens, parser);
+    advance(parser);
+    let module_name: Span = current_span(tokens, parser);
+    if peek_kind(tokens, parser) != TokenKind::Ident {
+        report(parser, diagnostics, DiagnosticCode::ExpectedIdentifier, module_name);
+        return Err(ParseError::ExpectedIdent(module_name));
+    }
+    advance(parser);
+    if !symbol2_is(source, tokens, parser, 58, 58) {
+        let span: Span = current_span(tokens, parser);
+        report(parser, diagnostics, DiagnosticCode::ExpectedSymbol, span);
+        return Err(ParseError::ExpectedSymbol(span));
+    }
+    advance(parser);
+
+    let grouped: bool = symbol_is(source, tokens, parser, 123);
+    if grouped {
+        advance(parser);
+    }
+    let first_item: usize = imports.items.len;
+    while true {
+        let item: Span = current_span(tokens, parser);
+        if peek_kind(tokens, parser) != TokenKind::Ident {
+            report(parser, diagnostics, DiagnosticCode::ExpectedIdentifier, item);
+            return Err(ParseError::ExpectedIdent(item));
+        }
+        imports.items.push(item);
+        advance(parser);
+        if !grouped || !symbol_is(source, tokens, parser, 44) {
+            break;
+        }
+        advance(parser);
+        if symbol_is(source, tokens, parser, 125) {
+            break;
+        }
+    }
+    if grouped && !expect_symbol(source, tokens, parser, diagnostics, 125) {
+        return Err(ParseError::ExpectedSymbol(current_span(tokens, parser)));
+    }
+    let semi: Span = current_span(tokens, parser);
+    if !symbol_is(source, tokens, parser, 59) {
+        report(parser, diagnostics, DiagnosticCode::MissingSemicolon, semi);
+        return Err(ParseError::MissingSemicolon(semi));
+    }
+    advance(parser);
+    let index: usize = imports.declarations.len;
+    imports.declarations.push(ImportDecl {
+        module_name: module_name,
+        first_item: first_item,
+        item_count: imports.items.len - first_item,
+        span: Span { start: start.start, len: semi.start + semi.len - start.start },
+    });
+    return Ok(index);
+}
+
+fn parse_module_syntax_items(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    imports: &mut ImportSyntax,
+    diagnostics: &mut Vec<Diagnostic>,
+) Result<usize, ParseError> {
+    let start: usize = parser.position;
+    while keyword_is(source, tokens, parser, "use") {
+        match parse_import_syntax(source, tokens, parser, imports, diagnostics) {
+            Ok(index) => {}
+            Err(error) => { return Err(error); }
+        }
+    }
+    var functions: usize = 0;
+    while peek_kind(tokens, parser) != TokenKind::End {
+        let first_diagnostic: usize = diagnostics.len;
+        match parse_function(source, tokens, parser, program, diagnostics) {
+            Ok(index) => {
+                if diagnostics.len != first_diagnostic {
+                    return Err(ParseError::UnexpectedToken(
+                        diagnostics[first_diagnostic].span,
+                    ));
+                }
+                functions = functions + 1;
+            }
+            Err(error) => { return Err(error); }
+        }
+    }
+    if parser.position == start || parser.position + 1 != tokens.len {
+        let span: Span = current_span(tokens, parser);
+        report(parser, diagnostics, DiagnosticCode::UnexpectedToken, span);
+        return Err(ParseError::UnexpectedToken(span));
+    }
+    return Ok(functions);
+}
+
+// Syntax tooling only: recognizes leading imports and function items.
+// Import resolution is not performed. The compile entry point remains
+// parse_program, which rejects imports. On failure all output arenas are
+// restored to their entry lengths; parser position and diagnostics are kept.
+pub fn parse_module_syntax(
+    source: &[u8],
+    tokens: &[Token],
+    parser: &mut Parser,
+    program: &mut Program,
+    imports: &mut ImportSyntax,
+    diagnostics: &mut Vec<Diagnostic>,
+) Result<usize, ParseError> {
+    if parser.position >= tokens.len || tokens[tokens.len - 1].kind != TokenKind::End {
+        let span: Span = Span { start: source.len, len: 0 };
+        report(parser, diagnostics, DiagnosticCode::UnexpectedToken, span);
+        return Err(ParseError::UnexpectedToken(span));
+    }
+    let first_expr: usize = program.exprs.len;
+    let first_stmt: usize = program.stmts.len;
+    let first_type: usize = program.types.len;
+    let first_param: usize = program.params.len;
+    let first_function: usize = program.functions.len;
+    let first_import: usize = imports.declarations.len;
+    let first_item: usize = imports.items.len;
+    match parse_module_syntax_items(source, tokens, parser, program, imports, diagnostics) {
+        Ok(functions) => { return Ok(functions); }
+        Err(error) => {
+            program.exprs.len = first_expr;
+            program.stmts.len = first_stmt;
+            program.types.len = first_type;
+            program.params.len = first_param;
+            program.functions.len = first_function;
+            imports.declarations.len = first_import;
+            imports.items.len = first_item;
+            return Err(error);
+        }
+    }
 }

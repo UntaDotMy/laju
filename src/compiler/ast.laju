@@ -139,3 +139,17 @@ pub fn stmt_index_valid(program: &Program, stmt: usize) bool {
 pub fn type_index_valid(program: &Program, ty: usize) bool {
     return ty < program.types.len;
 }
+
+// Syntax-only imports are separate from Program. A compile caller cannot
+// accidentally accept unresolved imports by ignoring a Program field.
+pub struct ImportDecl {
+    module_name: Span,
+    first_item: usize,
+    item_count: usize,
+    span: Span,
+}
+
+pub struct ImportSyntax {
+    declarations: Vec<ImportDecl>,
+    items: Vec<Span>,
+}
