@@ -1,0 +1,2 @@
+fn overflow() i32 { return 100000 * 100000; }
+fn main() i32 { return overflow(); }
