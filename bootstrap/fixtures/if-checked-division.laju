@@ -1,0 +1,9 @@
+// The invalid divisor takes the fallback without executing the division.
+fn divide_or_zero(value: i32, divisor: i32) i32 {
+    return if divisor == 0 { 0 } else { value / divisor };
+}
+
+fn main() i32 {
+    let good: i32 = divide_or_zero(84, 2);
+    return good + divide_or_zero(1, 0);
+}

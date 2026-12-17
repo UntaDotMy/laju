@@ -21,6 +21,20 @@ parentheses, and left-associative addition, subtraction, multiplication and
 checked signed division. Division truncates toward zero and shares
 multiplication's precedence; remainder is not supported.
 
+An `if` expression selects between two `i32` values. For example,
+`if divisor == 0 { 0 } else { amount / divisor }` avoids evaluating the
+division when its divisor is zero. The condition must be one comparison of
+two `i32` expressions: `==`, `!=`, `<`, `<=`, `>`, or `>=`. Ordering is
+signed. Both operands are evaluated left to right; both arms are checked,
+but only the chosen arm executes. Each brace pair encloses one expression
+without a trailing semicolon, not a statement block. Both arms and the
+`else` are required. Conditionals may nest and may appear in arithmetic,
+local initializers, or call arguments. Standalone comparison values, bare
+integer conditions, boolean literals/bindings, chained comparisons, logical
+operators, and `if` statements are not part of this prototype yet. Group
+arithmetic operands if needed; parentheses around an entire comparison
+are not supported.
+
 Calls require exactly the declared number of `i32` arguments, evaluated
 left to right. Parameters cannot be assigned or called as functions;
 duplicate or reserved names, other parameter types, forward or recursive
@@ -36,15 +50,17 @@ in source order, and a local read is not folded even if its initializer
 is a constant.
 
 ASCII whitespace and line comments are recognized. Input and scratch are
-each bounded at 64 KiB. Parentheses and argument-bearing calls share the
-depth limit of 32. The first 768 scratch bytes are the helper symbol table;
+each bounded at 64 KiB. Parentheses, argument-bearing calls, and conditionals
+share the depth limit of 32. The first 768 scratch bytes are the helper symbol table;
 the staged ELF grows above it. While emitting a body with locals, the last
 128 scratch bytes hold its name spans; that tail is reclaimed after each
 helper.
 
 A main return expression made only of decimal literals, parentheses and the
 supported arithmetic rejects a known, non-overflowing result outside 0–255
-at compile time. With no helper functions or local declarations, a valid bare
+at compile time. An `if` with two known comparison operands uses the
+selected arm for this check; unknown or trapping comparisons keep the
+runtime behavior. With no helper functions or local declarations, a valid bare
 literal emits the compact, historical 132-byte ELF for any status 0–255. That layout retains the historical
 `e_shentsize=64` despite there being no section table and `p_paddr=0x4000` despite
 `p_vaddr=0x400000`. Linux uses the virtual address for this userspace load.
@@ -83,6 +99,11 @@ match the 132-byte literal layout.
   writing output.
 - `let-init-trap.laju`: exits 101 even though the return does not use the
   overflowing initializer.
+- `if-checked-division.laju`: exits 42; calls the same helper with a valid
+  divisor and with zero. The latter path returns zero without dividing.
+- `if-signed-nested.laju`: exits 42 across negative, equal, and greater inputs.
+- `if-i32-condition.laju` and `if-invalid-unselected-arm.laju`: reject an
+  integer used as a condition and an ill-typed arm that would not execute.
 
 The preceding main-expression milestone used an external test-only
 source-translation harness that checked 364 deterministic
@@ -158,6 +179,27 @@ balanced returns from three helpers in a local/call fixture. Near-capacity
 cases verified that a new declaration scope cannot overwrite earlier code
 when reserving its scratch tail. The exit42 and return41 bytes were unchanged.
 These are native prototype tests, not a self-hosted build or a calculator CLI.
+
+### Signed conditional native replay
+
+On one Linux x86-64 worker, the hash-checked scratch seed reproduced the
+preceding locals compiler, then compiled this source and a scratch stdio
+adapter into identical native Stage0 images in two clean directories.
+Source SHA-256:
+`34380da49703fb45fc68575a09041863993e34451c7033a6e1f2bbee973b937e`.
+Native Stage0 ELF SHA-256:
+`b7e108da9b72b64b707c076206f39ce3230635605da3c6b97f8879840bfcf7e1`.
+
+All 586 previously accepted regression programs produced the same ELF
+bytes as the locals compiler and ran with the expected status; all 44
+negative cases still rejected. The conditional test matrix ran 477
+successful compilations and checked 264 rejections, including signed
+boundaries, both paths, nested branches, skipped traps, and jumps across
+large arms. Fifty-eight native buffer-API probes checked untouched output
+on failures including partial branch emission, and output bounds on
+success. Disassembly of the nested fixture showed signed conditional and
+unconditional jumps over the appropriate arms. This is not an interactive
+calculator, a Windows run, or a bootstrap qualification.
 
 The next executable milestone must implement host argv/read/write/exit and
 pin a source-shaped bootstrap input plus an independently auditable Seed A

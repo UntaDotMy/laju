@@ -1,0 +1,4 @@
+// Rejected even though the second arm would not be selected.
+fn main() i32 {
+    return if 0 < 1 { 42 } else { true };
+}

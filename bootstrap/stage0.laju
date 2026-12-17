@@ -250,6 +250,13 @@ fn atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     if !word(source, build) {
         build.bad = true; return;
     }
+    if word_is(source, build, "if") {
+        if build.depth == 32 { build.bad = true; return; }
+        build.depth = build.depth + 1;
+        conditional(source, build, scratch);
+        build.depth = build.depth - 1;
+        return;
+    }
     let parameter: usize = parameter_index(source, build);
     let local: usize = local_index(source, build, scratch);
     if !take(source, build, 40) {
@@ -394,6 +401,99 @@ fn expression(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
         product(source, build, scratch);
         combine(build, scratch, op, left_known, left_value);
         space(source, build);
+    }
+}
+
+// A condition is one comparison of two i32 expressions, never an i32
+// used as a truth value. Return the x86 near-branch opcode for its inverse.
+fn false_branch(source: &[u8], build: &mut Build) u8 {
+    space(source, build);
+    let first: u8 = peek(source, build);
+    if first != 61 && first != 33 && first != 60 && first != 62 {
+        build.bad = true; return 0;
+    }
+    build.cursor = build.cursor + 1;
+    // Multi-byte tokens must be contiguous (do not skip spaces/comments).
+    let equal: bool = peek(source, build) == 61;
+    if equal { build.cursor = build.cursor + 1; }
+    if first == 60 {
+        if equal { return 0x8F; } // <= : jg
+        return 0x8D;              // <  : jge
+    }
+    if first == 62 {
+        if equal { return 0x8C; } // >= : jl
+        return 0x8E;              // >  : jle
+    }
+    if !equal { build.bad = true; return 0; }
+    if first == 61 { return 0x85; } // == : jne
+    return 0x84;                    // != : je
+}
+
+fn known_comparison(branch: u8, left: i32, right: i32) bool {
+    if branch == 0x85 { return left == right; }
+    if branch == 0x84 { return left != right; }
+    if branch == 0x8D { return left < right; }
+    if branch == 0x8F { return left <= right; }
+    if branch == 0x8E { return left > right; }
+    return left >= right; // 0x8C; false_branch validated the token
+}
+
+// The displacement starts after the opcode. Only patch a fully emitted
+// rel32, inside this body's code area. Scratch is bounded at 64 KiB.
+fn patch_forward(build: &mut Build, scratch: &mut [u8], slot: usize) {
+    if build.bad { return; }
+    if slot < 888 || build.next > build.limit || build.limit > scratch.len
+        || slot > build.next || build.next - slot < 4 {
+        build.bad = true; return;
+    }
+    put32(scratch, slot, (build.next - slot - 4) as u32);
+}
+
+// Both arms are parsed and checked; each leaves one i32 in EAX with the
+// same stack it entered with. Neither arm executes the other arm's traps.
+fn conditional(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    let stack: usize = build.stack;
+    expression(source, build, scratch);
+    let left_known: bool = build.known_i32;
+    let left: i32 = build.known_value;
+    let branch: u8 = false_branch(source, build);
+    if build.bad { return; }
+    save_left(build, scratch);
+    expression(source, build, scratch);
+    expect(source, build, 123);
+    if build.bad { return; }
+    let cond_known: bool = left_known && build.known_i32;
+    let choose_first: bool = cond_known && known_comparison(branch, left, build.known_value);
+    emit(build, scratch, 0x59); // pop rcx (left)
+    build.stack = build.stack - 1;
+    emit(build, scratch, 0x39); emit(build, scratch, 0xC1); // cmp ecx, eax
+    emit(build, scratch, 0x0F); emit(build, scratch, branch);
+    let to_else: usize = build.next;
+    immediate(build, scratch, 0);
+    expression(source, build, scratch);
+    expect(source, build, 125);
+    keyword(source, build, "else");
+    expect(source, build, 123);
+    if build.bad || build.stack != stack { build.bad = true; return; }
+    let first_known: bool = build.known_i32;
+    let first_value: i32 = build.known_value;
+    emit(build, scratch, 0xE9); // jmp past second arm
+    let to_end: usize = build.next;
+    immediate(build, scratch, 0);
+    patch_forward(build, scratch, to_else);
+    expression(source, build, scratch);
+    expect(source, build, 125);
+    if build.bad || build.stack != stack { build.bad = true; return; }
+    patch_forward(build, scratch, to_end);
+    // Preserve selected-arm folding only when evaluating the condition
+    // is known not to trap. Unknown comparisons keep the runtime check.
+    if !cond_known {
+        build.known_i32 = false;
+    } else {
+        if choose_first {
+            build.known_i32 = first_known;
+            build.known_value = first_value;
+        }
     }
 }
 

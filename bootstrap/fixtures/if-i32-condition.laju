@@ -1,0 +1,4 @@
+// Rejected: an integer is not a boolean condition.
+fn main() i32 {
+    return if 1 { 42 } else { 0 };
+}

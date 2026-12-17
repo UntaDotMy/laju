@@ -1,0 +1,9 @@
+fn classify(value: i32, pivot: i32) i32 {
+    return if value < pivot { 10 } else {
+        if value == pivot { 12 } else { 20 }
+    };
+}
+
+fn main() i32 {
+    return classify(0 - 2, 0) + classify(8, 8) + classify(9, 8);
+}
