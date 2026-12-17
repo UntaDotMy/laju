@@ -9,6 +9,8 @@ struct Build {
     stack: usize,
     depth: usize,
     bad: bool,
+    known_i32: bool,
+    known_value: i32,
 }
 
 fn peek(source: &[u8], build: &Build) u8 {
@@ -163,6 +165,7 @@ fn decimal(source: &[u8], build: &mut Build) i32 {
 }
 
 fn atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    build.known_i32 = false;
     if build.bad { return; }
     if take(source, build, 40) {
         if build.depth == 32 {
@@ -177,6 +180,8 @@ fn atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     if digit(peek(source, build)) {
         let number: i32 = decimal(source, build);
         if build.bad { return; }
+        build.known_i32 = true;
+        build.known_value = number;
         emit(build, scratch, 0xB8);
         immediate(build, scratch, number as u32);
         return;
@@ -198,7 +203,7 @@ fn save_left(build: &mut Build, scratch: &mut [u8]) {
     build.stack = build.stack + 1;
 }
 
-fn combine(build: &mut Build, scratch: &mut [u8], kind: u8) {
+fn combine(build: &mut Build, scratch: &mut [u8], kind: u8, left_known: bool, left_value: i32) {
     emit(build, scratch, 0x59);
     build.stack = build.stack - 1;
     if kind == 42 {
@@ -214,14 +219,43 @@ fn combine(build: &mut Build, scratch: &mut [u8], kind: u8) {
     }
     emit(build, scratch, 0x71); emit(build, scratch, 12);
     exit_code(build, scratch, 101);
+
+    // Track the value without changing emitted arithmetic. An overflowing
+    // subexpression still traps at runtime, even if a later operation could
+    // mathematically bring its value back into range.
+    if !left_known || !build.known_i32 {
+        build.known_i32 = false;
+        return;
+    }
+    let left: i64 = left_value as i64;
+    let right: i64 = build.known_value as i64;
+    var value: i64 = 0 as i64;
+    if kind == 42 {
+        value = left * right;
+    } else {
+        if kind == 43 {
+            value = left + right;
+        } else {
+            value = left - right;
+        }
+    }
+    let minimum: i64 = (-2147483647 as i64) - (1 as i64);
+    let maximum: i64 = 2147483647 as i64;
+    if value < minimum || value > maximum {
+        build.known_i32 = false;
+    } else {
+        build.known_value = value as i32;
+    }
 }
 
 fn product(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     atom(source, build, scratch);
     while !build.bad && take(source, build, 42) {
+        let left_known: bool = build.known_i32;
+        let left_value: i32 = build.known_value;
         save_left(build, scratch);
         atom(source, build, scratch);
-        combine(build, scratch, 42);
+        combine(build, scratch, 42, left_known, left_value);
     }
 }
 
@@ -231,9 +265,11 @@ fn expression(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     while !build.bad && (peek(source, build) == 43 || peek(source, build) == 45) {
         let op: u8 = peek(source, build);
         build.cursor = build.cursor + 1;
+        let left_known: bool = build.known_i32;
+        let left_value: i32 = build.known_value;
         save_left(build, scratch);
         product(source, build, scratch);
-        combine(build, scratch, op);
+        combine(build, scratch, op, left_known, left_value);
         space(source, build);
     }
 }
@@ -327,6 +363,7 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], output: &mut [u8]) 
     var build: Build = Build {
         cursor: 0, word_start: 0, word_size: 0, next: 888,
         functions: 0, stack: 0, depth: 0, bad: false,
+        known_i32: false, known_value: 0,
     };
     space(source, &mut build);
     var is_main: bool = false;
@@ -381,6 +418,8 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], output: &mut [u8]) 
     expect(source, &mut build, 125);
     space(source, &mut build);
     if build.bad || build.stack != 0 || build.cursor != source.len { return -1; }
+    if !literal_exit && build.known_i32
+        && (build.known_value < 0 || build.known_value > 255) { return -1; }
     let length: usize = build.next - 768;
     if build.bad || output.len < length { return -1; }
     elf(scratch, length as u32, entry as u32, literal_exit && build.functions == 0);

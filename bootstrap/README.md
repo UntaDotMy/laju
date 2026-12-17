@@ -21,13 +21,15 @@ ASCII whitespace and line comments are recognized. Input and scratch are each
 bounded at 64 KiB and nested parentheses at depth 32. The first 768 scratch
 bytes are the symbol table; the remaining space holds the staged ELF.
 
-A main that returns a bare decimal literal rejects values above 255 at
-compile time. With no helper functions, a valid bare literal emits the compact,
+A main return expression made only of decimal literals, parentheses and the
+supported arithmetic rejects a known, non-overflowing result outside 0–255
+at compile time. With no helper functions, a valid bare literal emits the compact,
 historical 132-byte ELF for any status 0–255. That layout retains the historical
 `e_shentsize=64` despite there being no section table and `p_paddr=0x4000` despite
 `p_vaddr=0x400000`. Linux uses the virtual address for this userspace load.
-General expressions use normal code generation and a runtime status check;
-signed overflow or an exit value outside 0–255 traps with status 101. An
+General expressions use normal code generation and a runtime status check.
+Helper-call results are not folded. Signed overflow in an intermediate
+operation or a runtime exit value outside 0–255 traps with status 101. An
 expression such as `20 + 22` exits 42 but is not claimed to match the 132-byte
 literal layout.
 
@@ -40,14 +42,27 @@ literal layout.
   helper call with a pending left operand on the evaluation stack.
 - `overflow.laju`: exited 101 for signed multiplication overflow.
 - `forward-call.laju` and `out-of-range-exit.laju`: rejected without writing output.
+- `constant-exit-too-high.laju` and `constant-exit-negative.laju`: rejected
+  without writing output even though the return is not a bare literal.
+- `constant-exit-overflow-trap.laju`: compiles and traps with exit 101; the
+  final multiplication must not erase overflow in an earlier operation.
 
-An external test-only source-translation harness checked 364 deterministic
+The preceding main-expression milestone used an external test-only
+source-translation harness that checked 364 deterministic
 native ELF executions, including all 256 literal statuses, and 12 rejections
 that preserved the output sentinel. Reproduction on Linux x86-64:
 `node laju-standalone-main-qa.mjs /path/to/pinned/laju-checkout`. The harness is
 not part of the repository, verifies the input hashes, and does not invoke a
-Laju compiler. SHA-256 of the tested `bootstrap/stage0.laju`:
+Laju compiler. That reproduction is for the previous source revision; its
+pinned SHA-256 for `bootstrap/stage0.laju` was:
 `b9063e5dffc7987c806956dd956dda68576bb6f450c13fe50a630ea4f133e484`.
+For the constant exit-range follow-up, the same test-only translation method
+with exact i64 folding arithmetic ran 428 deterministic native ELFs. Each
+accepted program's bytes matched the preceding revision's output. All 67
+rejections preserved the output sentinel. The 132-byte fixture hash was
+unchanged. SHA-256 of the follow-up `bootstrap/stage0.laju`:
+`b8794edfcdddf400acd18b34e41ea761202d71cd5ffdedae0a766d21f5d0697a`.
+
 These checks are not seed qualification or acceptance-gate results.
 
 The next executable milestone must implement host argv/read/write/exit and
