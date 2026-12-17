@@ -1,0 +1,6 @@
+fn hazardous(divisor: i32) i32 { return 1 / divisor; }
+fn validate(key: i32) i32 {
+    if key == 1 && hazardous(0) > 0 || key == 0 { return 42; }
+    return 1;
+}
+fn main() i32 { return validate(0); }

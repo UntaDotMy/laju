@@ -1,0 +1,40 @@
+// Pure calculator engine: no OS I/O or GUI dependencies.
+// A signed i64 fixed decimal with six fractional digits.
+// Every public error is returned as result text; no partial result is published.
+struct ReadState { cursor: usize, end: usize, depth: usize, error: i32, }
+
+fn scale() i64 { return 1000000; }
+fn max_scaled() i64 { return 999999999999; }
+fn skip(src: &[u8], state: &mut ReadState) {
+    while state.cursor < state.end {
+        let c: u8 = src[state.cursor];
+        if c != 32 && c != 9 { return; }
+        state.cursor = state.cursor + 1;
+    }
+}
+fn peek(src: &[u8], state: &ReadState) u8 {
+    if state.cursor == state.end { return 0; }
+    return src[state.cursor];
+}
+fn numeric(c: u8) bool { return c >= 48 && c <= 57; }
+
+fn check(v: i64, s: &mut ReadState) i64 {
+    if v > max_scaled() || v < (0 - max_scaled()) {
+        s.error = 2; return 0;
+    }
+    return v;
+}
+fn main() i32 {
+    var state: ReadState = ReadState { cursor: 7, end: 11, depth: 23, error: 0 };
+    if check(999999999999, &mut state) != 999999999999 { return 1; }
+    if check(-999999999999, &mut state) != -999999999999 { return 2; }
+    if state.error != 0 { return 3; }
+    if check(1000000000000, &mut state) != 0 { return 4; }
+    if state.error != 2 { return 5; }
+    if check(-1000000000000, &mut state) != 0 { return 6; }
+    if state.error != 2 { return 7; }
+    if state.cursor != 7 { return 8; }
+    if state.end != 11 { return 9; }
+    if state.depth != 23 { return 10; }
+    return 42;
+}

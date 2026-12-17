@@ -1,0 +1,6 @@
+fn over(v: i64) i64 { return v + 1; }
+fn validate(v: i64) i64 {
+    if v < 0 || over(9223372036854775807) > 0 { return 42; }
+    return 1;
+}
+fn main() i32 { return if validate(-4294967296) == 42 { 42 } else { 2 }; }

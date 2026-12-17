@@ -423,11 +423,16 @@ fn pe_record_init(source: &[u8], build: &mut Build, code: &mut [u8], program: &P
     expect(source, build, 59);
 }
 
-fn pe_compare(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) usize {
+// Bit 16 marks a legacy bool/u8/usize condition, not a signed clause.
+// All successful jump offsets are below 65536 in the bounded PE staging area.
+fn pe_compare_leaf(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram,
+                   signed_only: bool) usize {
     if !program.borrow_active && pe_logic_condition(source, build, code, program) {
-        if pe_logic_value(source, build, code, program, 1) != 1 { build.bad = true; return 0; }
+        if signed_only || pe_logic_value(source, build, code, program, 1) != 1 {
+            build.bad = true; return 0;
+        }
         emit(build, code, 0x85); emit(build, code, 0xc0); // test eax,eax
-        return near_jump(build, code, 0x84); // jz
+        return 65536 + near_jump(build, code, 0x84); // jz
     }
     // A declared () -> i64 helper may be compared with a signed i64
     // decimal literal. This path neither folds the helper nor narrows RAX.
@@ -438,6 +443,7 @@ fn pe_compare(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut P
             let field: usize = pe_record_field(source, build, code, program);
             if build.bad { return 0; }
             if field < 256 {
+                if signed_only { build.bad = true; return 0; }
                 let inverse: u8 = false_branch(source, build);
                 if program.borrow_active {
                     pe_project_field(build, code, program, field, 0x8b);
@@ -456,7 +462,7 @@ fn pe_compare(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut P
                 if inverse == 0x8d { jump = 0x83; }
                 if inverse == 0x8c { jump = 0x82; }
                 if inverse == 0x8e { jump = 0x86; }
-                return near_jump(build, code, jump);
+                return 65536 + near_jump(build, code, jump);
             }
             build.cursor = original;
             if !word(source, build) { build.bad = true; return 0; }
@@ -466,12 +472,13 @@ fn pe_compare(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut P
         if helper >> 16 == 5 && parameter_index(source, build) == 0
             && local_index_at(source, build, code, 384) == 0
             && !pe_record_local(source, build, program) {
+            if signed_only { build.bad = true; return 0; }
             pe_borrow_call(source, build, code, program, helper);
             let inverse: u8 = false_branch(source, build);
             let byte: i32 = pe_u8_literal(source, build);
             if build.bad { return 0; }
             emit(build, code, 0x3d); immediate(build, code, byte as u32);
-            return near_jump(build, code, inverse);
+            return 65536 + near_jump(build, code, inverse);
         }
         let arity_tag: usize = helper >> 16;
         if arity_tag >= 15 && arity_tag <= 18 && parameter_index(source, build) == 0
@@ -516,11 +523,64 @@ fn pe_compare(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut P
     return near_jump(build, code, condition); // false arm of the shared signed comparison
 }
 
+// Read only adjacent AND/OR tokens, leaving every other operand token
+// for the existing parser. Numeric operand parentheses stay in their lane.
+fn pe_signed_operator(source: &[u8], build: &mut Build) u8 {
+    space(source, build);
+    let op: u8 = peek(source, build);
+    if op != 38 && op != 124 { return 0; }
+    if build.cursor + 1 >= source.len || source[build.cursor + 1] != op { return 0; }
+    build.cursor = build.cursor + 2;
+    return op;
+}
+
+// Lower a flat sequence of signed comparisons in disjunctions of
+// conjunctions. Each comparison emits a false branch and falls through
+// on true. Prior false branches skip the remainder of their conjunction;
+// completed true conjunctions skip every later disjunct. The caller gets
+// exactly one false exit. A single comparison retains its original bytes.
+fn pe_signed_compare(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram,
+                     wide_parameters: bool) usize {
+    var otherwise: usize = 0;
+    if wide_parameters { otherwise = pe_wide_compare(source, build, code, program, true); }
+    else { otherwise = pe_compare_leaf(source, build, code, program, false); }
+    if build.bad { return 0; }
+    if otherwise >= 65536 { return otherwise & 65535; }
+    var op: u8 = pe_signed_operator(source, build);
+    var failed_group: usize = 0;
+    var accepted: usize = 0;
+    while op != 0 {
+        if op == 38 {
+            put32(code, otherwise, failed_group as u32);
+            failed_group = otherwise;
+        } else {
+            // A true conjunction falls here; a false one starts the RHS.
+            accepted = pe_link_jump(build, code, accepted, 0xe9);
+            patch_branch(build, code, otherwise, build.next);
+            pe_patch_jumps(build, code, failed_group, build.next);
+            failed_group = 0;
+        }
+        if build.bad { return 0; }
+        if wide_parameters { otherwise = pe_wide_compare(source, build, code, program, true); }
+        else { otherwise = pe_compare_leaf(source, build, code, program, true); }
+        if build.bad { return 0; }
+        op = pe_signed_operator(source, build);
+    }
+    if failed_group != 0 {
+        put32(code, otherwise, failed_group as u32);
+        accepted = pe_link_jump(build, code, accepted, 0xe9);
+        pe_patch_jumps(build, code, otherwise, build.next);
+        otherwise = near_jump(build, code, 0xe9);
+    }
+    pe_patch_jumps(build, code, accepted, build.next);
+    return otherwise;
+}
+
 // Both arms are checked and emit an i32 result in EAX. The condition and
 // jumps ensure exactly one arm executes, including side effects or traps.
 fn pe_value_if(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
     if !pe_enter_value(build, program) { return; }
-    let other: usize = pe_compare(source, build, code, program);
+    let other: usize = pe_signed_compare(source, build, code, program, false);
     expect(source, build, 123);
     pe_expression(source, build, code, program);
     expect(source, build, 125);
@@ -599,7 +659,7 @@ fn pe_while(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeP
     if program.control_depth == 8 { build.bad = true; return; }
     program.control_depth = program.control_depth + 1;
     let top: usize = build.next;
-    let done: usize = pe_compare(source, build, code, program);
+    let done: usize = pe_signed_compare(source, build, code, program, false);
     expect(source, build, 123);
     while !build.bad && !take(source, build, 125) {
         if !word(source, build) { build.bad = true; }
@@ -634,7 +694,7 @@ fn pe_exit_range(build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
 }
 
 fn pe_if_return(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram, entry: bool) {
-    let skip: usize = pe_compare(source, build, code, program);
+    let skip: usize = pe_signed_compare(source, build, code, program, false);
     expect(source, build, 123);
     keyword(source, build, "return");
     pe_expression(source, build, code, program);
@@ -1123,7 +1183,7 @@ fn pe_borrow_byte_return(source: &[u8], build: &mut Build, code: &mut [u8], prog
 
 fn pe_borrow_loop(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
     let top: usize = build.next;
-    let done: usize = pe_compare(source, build, code, program);
+    let done: usize = pe_signed_compare(source, build, code, program, false);
     expect(source, build, 123);
     program.byte_live = false;
     while !build.bad && !take(source, build, 125) {
@@ -1192,7 +1252,7 @@ fn pe_emit_borrow_helper(source: &[u8], build: &mut Build, code: &mut [u8], prog
     } else {
         var cursor: usize = build.cursor;
         while !build.bad && word(source, build) && word_is(source, build, "if") {
-            let otherwise: usize = pe_compare(source, build, code, program);
+            let otherwise: usize = pe_signed_compare(source, build, code, program, false);
             expect(source, build, 123);
             keyword(source, build, "return");
             pe_borrow_byte_value(source, build, code, program);
@@ -1690,7 +1750,7 @@ fn pe_emit_wide_helper(source: &[u8], build: &mut Build, code: &mut [u8], progra
     if !word(source, build) { build.bad = true; return; }
     pe_mixed_stores(source, build, code, program);
     while !build.bad && word_is(source, build, "if") {
-        let skip: usize = pe_wide_compare(source, build, code, program, true);
+        let skip: usize = pe_signed_compare(source, build, code, program, true);
         if build.bad { return; }
         expect(source, build, 123);
         if !word(source, build) { build.bad = true; return; }

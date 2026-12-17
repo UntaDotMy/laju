@@ -1,0 +1,5 @@
+fn choose(v: i64) i64 {
+    if v == 0 || v < true { return 42; }
+    return 1;
+}
+fn main() i32 { return if choose(0) == 42 { 42 } else { 1 }; }

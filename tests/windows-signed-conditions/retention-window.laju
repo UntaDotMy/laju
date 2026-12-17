@@ -1,0 +1,25 @@
+// Validate which timestamp classes can remain in a retained audit range.
+struct AuditRange { sticky: i32, owner_id: usize, status: i32, }
+fn first_valid() i64 { return -4294967296; }
+fn maximum_retention() i64 { return 8589934592; }
+fn replay_exemption() i64 { return 8589934593; }
+fn gate_timestamp(tick: i64, range: &mut AuditRange) i64 {
+    if tick < first_valid() || tick > maximum_retention() && tick != replay_exemption() {
+        range.status = 73;
+        return 0;
+    }
+    range.status = 5;
+    return tick;
+}
+fn main() i32 {
+    var range: AuditRange = AuditRange { sticky: 19, owner_id: 4294967312, status: 0 };
+    if gate_timestamp(-4294967297, &mut range) != 0 { return 1; }
+    if range.status != 73 { return 2; }
+    if gate_timestamp(8589934593, &mut range) != 8589934593 { return 3; }
+    if range.status != 5 { return 4; }
+    if gate_timestamp(8589934594, &mut range) != 0 { return 5; }
+    if range.status != 73 { return 6; }
+    if range.sticky != 19 { return 7; }
+    if range.owner_id != 4294967312 { return 8; }
+    return 42;
+}
