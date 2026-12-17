@@ -1,0 +1,33 @@
+// Optional Stage0 target. Seed A cannot import modules yet: assemble this
+// with stage0.laju and the PE writer as one compilation unit. The regular
+// compile_standalone Linux entry point is not changed.
+pub fn compile_standalone_pe64(source: &[u8], output: &mut [u8]) i32 {
+    if source.len > 65536 || output.len < 0xc00 { return -1; }
+
+    // Only the shared Stage0 lexer and checked decimal parser are used.
+    // The other Build fields are inert; this target does not emit ELF first.
+    var build: Build = Build {
+        cursor: 0, word_start: 0, word_size: 0, next: 0,
+        limit: 0, locals: 0, mutable_locals: 0, buffered_stdio: false,
+        functions: 0, stack: 0, depth: 0, bad: false,
+        known_i32: false, known_value: 0,
+        parameters: 0,
+        first_parameter_start: 0, first_parameter_size: 0,
+        second_parameter_start: 0, second_parameter_size: 0,
+    };
+    keyword(source, &mut build, "fn");
+    keyword(source, &mut build, "main");
+    expect(source, &mut build, 40);  // (
+    expect(source, &mut build, 41);  // )
+    keyword(source, &mut build, "i32");
+    expect(source, &mut build, 123); // {
+    keyword(source, &mut build, "return");
+    space(source, &mut build);
+    if build.bad || !digit(peek(source, &build)) { return -1; }
+    let status: i32 = decimal(source, &mut build);
+    expect(source, &mut build, 59);  // ;
+    expect(source, &mut build, 125); // }
+    space(source, &mut build);
+    if build.bad || build.cursor != source.len || status > 255 { return -1; }
+    return write_pe64_exit_executable(status, output);
+}

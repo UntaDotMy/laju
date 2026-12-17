@@ -1,0 +1,69 @@
+# Experimental Stage0 Windows x64 target
+
+The opt-in `compile_standalone_pe64(source, output)` buffer API reads, checks,
+and compiles one Laju source file to a 3072-byte PE32+ executable. The
+entire program must be a zero-argument `fn main() i32 { return N; }`, where
+N is one bare decimal integer token from 0 through 255. The shared Stage0
+lexer accepts whitespace and line comments. The target applies the checked
+decimal parser, verifies the closing delimiters and end of input, and
+passes the resulting integer to the PE writer. It does not inspect filenames,
+pick an application fixture, or generate an ELF as an intermediate step.
+
+Input is limited to 64 KiB. Source and output must not alias. Invalid input
+or an output buffer shorter than 3072 bytes returns -1 without changing the
+output. Success returns 3072 and leaves any output suffix untouched.
+The emitter is independent of file I/O, libc, and host backend tools.
+The existing Linux source, public entry point and fixtures are unchanged.
+
+## Scope of the evidence
+
+This bootstrap writer uses the same reviewed PE layout as
+[`1cf36b7`](https://github.com/UntaDotMy/laju/blob/1cf36b7e5013d1cb283cecce57cf6d7193a73cde/docs/windows-vertical-slice.md).
+It expresses the layout using the experimental seed's restricted type
+system and a caller-owned byte slice. It does not pull in the shared
+compiler pipeline or its `Vec`/generic code, and is not a second release
+linker. The named Windows import, entry stack alignment and unwind
+metadata are the same as in the reviewed format.
+
+On Linux x86-64, the experimental seed built this Laju source into a native
+Linux compiler image twice, byte-identically. That image generated all 256
+distinct statuses, each deterministically. Its outputs for 41 and 42 matched
+the pinned reference files byte-for-byte. The two references had both
+already been run on
+[Windows Server 2022 x64](https://github.com/UntaDotMy/laju/actions/runs/50052372564/job/154301808567)
+with the expected exit statuses and empty stdout and stderr. No other
+generated status was run on Windows. The host that ran the compiler
+was Linux, not Windows.
+
+Nothing here qualifies Seed A, runs a Windows-hosted compiler, builds
+a calculator, or establishes first-release platform support. The
+fixed-base prototype still needs relocation and ASLR, general Win64
+code generation/imports, a native host CLI and standard I/O, and direct
+compile-and-run tests on actual Windows.
+
+## Reproduce on Linux x86-64
+
+Use a trusted experimental native seed supporting `compile` and
+`compile-stage0-stdio`. The development seed is not distributed in this
+repository. The replay uses the Linux test-only stdio adapter to call
+the PE API, and separately runs the default Linux build and both Linux
+canaries. The adapter only marshals buffers; the tested compiler does
+the parsing and emission. Run without Python's optimization flag:
+
+```sh
+python3 tests/experimental/verify_stage0_pe64.py /path/to/seed-prototype
+```
+
+| Evidence | SHA-256 |
+| --- | --- |
+| Tested seed source (out of tree) | `e8af9cf90e0432c1b086445d75b90d799d8f6c85d9d751ad3e0b43d8362eec89` |
+| Native seed | `aa74f2b05844ded5fe1ef7d2bc58790b4ecd4e507e34df444ce83e2cd4d87733` |
+| Pinned unmodified Linux Stage0 source | `508560d6102434d1931a8a2525c2c6a3a6f8054d1947662cd1a6b6cf5c02e776` |
+| Laju compilation unit including the test-only adapter | `0b30137760183f61d138b1ee69eaa491a6c380102f6162d2da52e1e7acc3da46` |
+| Linux-native Stage0 PE emitter | `af38909e84790c16438a2a8582f00ebc7bf92f7f472cc8c9e00504e2ad5c832c` |
+| PE exit 41 | `31fe08b3e1b007b8d5f2b554d60b2181ebb57080efc78365c5a8e9f98fef5ba5` |
+| PE exit 42 | `c7f94f3f95aa2933ab9c540cca1cd114efc0f453f3e3feda75b4e8bb77a429c3` |
+
+The native replay checks 24 malformed, unsupported, or oversized inputs
+against both compiler builds, six native output-buffer probes, exact Linux
+canary bytes, and both native Linux canary exit statuses.

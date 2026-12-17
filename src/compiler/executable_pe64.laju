@@ -1,0 +1,112 @@
+// Fixed-base, deterministic PE32+ console executable for a constant exit status.
+// Prototype only: no generic PE linker, host CLI, or release-support claim.
+// Byte layout and acceptance boundary: bootstrap/PE64-experiment.md.
+
+// Narrow bootstrap implementation of the reviewed PE layout at 1cf36b7.
+// Use only Stage0-seed-supported types: represent 64-bit fields as words.
+fn pe_put16(out: &mut [u8], at: usize, value: u32) {
+    out[at] = (value & 0xff) as u8;
+    out[at + 1] = (value >> 8) as u8;
+}
+
+fn pe_put32(out: &mut [u8], at: usize, value: u32) {
+    pe_put16(out, at, value & 0xffff);
+    pe_put16(out, at + 2, value >> 16);
+}
+
+fn pe_put_bytes(out: &mut [u8], at: usize, input: &[u8]) {
+    var i: usize = 0;
+    while i < input.len {
+        out[at + i] = input[i];
+        i = i + 1;
+    }
+}
+
+fn pe_section(out: &mut [u8], at: usize, name: &[u8], size: u32, rva: u32, raw: u32, flags: u32) {
+    pe_put_bytes(out, at, name);
+    pe_put32(out, at + 8, size);
+    pe_put32(out, at + 12, rva);
+    pe_put32(out, at + 16, 0x200);
+    pe_put32(out, at + 20, raw);
+    pe_put32(out, at + 36, flags);
+}
+
+// Error (-1) leaves the entire buffer untouched. Success writes exactly 3072 bytes.
+fn write_pe64_exit_executable(code: i32, out: &mut [u8]) i32 {
+    let image_size: usize = 0xc00;
+    if code < 0 || code > 255 || out.len < image_size { return -1; }
+    var i: usize = 0;
+    while i < image_size {
+        out[i] = 0;
+        i = i + 1;
+    }
+
+    // PE header and section ranges; timestamps, symbol pointers, unused
+    // directory entries, DOS padding and reserved fields stay zero.
+    pe_put16(out, 0, 0x5a4d); // MZ
+    pe_put16(out, 0x84, 0x8664); // AMD64
+    pe_put16(out, 0x86, 0x4); // Section count
+    pe_put16(out, 0x94, 0xf0); // PE32+ optional header length
+    pe_put16(out, 0x96, 0x23); // Relocs stripped, executable, large-address aware
+    pe_put16(out, 0x98, 0x20b); // PE32+ magic
+    pe_put16(out, 0xc0, 0x6); // Major OS version
+    pe_put16(out, 0xc8, 0x6); // Major subsystem version
+    pe_put16(out, 0xdc, 0x3); // Windows CUI
+    pe_put16(out, 0xde, 0x100); // NX_COMPAT; fixed-base prototype only
+    pe_put32(out, 0x3c, 0x80); // e_lfanew
+    pe_put32(out, 0x80, 0x4550); // PE signature
+    pe_put32(out, 0x9c, 0x200); // SizeOfCode
+    pe_put32(out, 0xa0, 0x600); // SizeOfInitializedData
+    pe_put32(out, 0xa8, 0x1000); // AddressOfEntryPoint
+    pe_put32(out, 0xac, 0x1000); // BaseOfCode
+    pe_put32(out, 0xb8, 0x1000); // SectionAlignment
+    pe_put32(out, 0xbc, 0x200); // FileAlignment
+    pe_put32(out, 0xd0, 0x5000); // SizeOfImage
+    pe_put32(out, 0xd4, 0x400); // SizeOfHeaders
+    pe_put32(out, 0x104, 0x10); // NumberOfRvaAndSizes
+    pe_put32(out, 0x110, 0x2000); // Import directory RVA
+    pe_put32(out, 0x114, 0x28); // Import descriptor and terminating null descriptor
+    pe_put32(out, 0x120, 0x3000); // Exception directory RVA
+    pe_put32(out, 0x124, 0xc); // One RUNTIME_FUNCTION
+    pe_put32(out, 0x168, 0x2038); // IAT directory RVA
+    pe_put32(out, 0x16c, 0x10); // One IAT thunk plus null
+    pe_put32(out, 0xb0, 0x40000000); // ImageBase low word
+    pe_put32(out, 0xb4, 1);          // ImageBase high word
+    pe_put32(out, 0xe0, 0x100000); // Stack reserve
+    pe_put32(out, 0xe8, 0x1000); // Stack commit
+    pe_put32(out, 0xf0, 0x100000); // Heap reserve
+    pe_put32(out, 0xf8, 0x1000); // Heap commit
+
+    pe_section(out, 0x188, ".text", 0x10, 0x1000, 0x400, 0x60000020);
+    pe_section(out, 0x1b0, ".idata", 0x64, 0x2000, 0x600, 0xc0000040);
+    pe_section(out, 0x1d8, ".pdata", 0x0c, 0x3000, 0x800, 0x40000040);
+    pe_section(out, 0x200, ".xdata", 0x08, 0x4000, 0xa00, 0x40000040);
+
+    // sub rsp, 40; mov ecx, code; call [rip + 0x1029]; int3
+    // A non-leaf Win64 entry reserves 32 bytes of shadow space and
+    // accounts for the return address to align the stack before a call.
+    pe_put32(out, 0x400, 0x28ec8348);
+    out[0x404] = 0xb9;
+    pe_put32(out, 0x405, code as u32);
+    pe_put16(out, 0x409, 0x15ff);
+    pe_put32(out, 0x40b, 0x1029);
+    out[0x40f] = 0xcc;
+
+    // Import table and one name import; null terminators/padding stay zero.
+    pe_put32(out, 0x600, 0x2028); // OriginalFirstThunk / import lookup table
+    pe_put32(out, 0x60c, 0x2048); // Kernel32 name RVA
+    pe_put32(out, 0x610, 0x2038); // FirstThunk / IAT
+    pe_put32(out, 0x628, 0x2056); // Import lookup thunk / hint-name RVA
+    pe_put32(out, 0x638, 0x2056); // IAT initial thunk / hint-name RVA
+    pe_put_bytes(out, 0x648, "KERNEL32.dll");
+    pe_put_bytes(out, 0x658, "ExitProcess");
+
+    // Runtime function and version-1 unwind record. UWOP_ALLOC_SMALL
+    // with info 4 accounts for 40 bytes allocated by the four-byte prologue.
+    pe_put32(out, 0x800, 0x1000); // Unwind function start
+    pe_put32(out, 0x804, 0x1010); // Unwind function end
+    pe_put32(out, 0x808, 0x4000); // UNWIND_INFO RVA
+    pe_put32(out, 0xa00, 0x00010401);
+    pe_put16(out, 0xa04, 0x4204);
+    return image_size as i32;
+}
