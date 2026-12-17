@@ -1,0 +1,10 @@
+// Decide whether timestamps in a large monotonic counter are a frame apart.
+fn elapsed(newer: i64, older: i64) i64 { return newer - older; }
+fn outside_window(delta: i64, window: i64) i64 {
+    if delta < 0 { return 1; }
+    if delta > window { return 1; }
+    return 0;
+}
+fn main() i32 {
+    return if outside_window(elapsed(4294967376, 4294967296), 80) == 0 { 42 } else { 1 };
+}

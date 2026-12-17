@@ -1,0 +1,4 @@
+fn subtract(a: i64, b: i64) i64 { return a - b; }
+fn main() i32 {
+    return if subtract(-9223372036854775808, 1) == 0 { 1 } else { 2 };
+}

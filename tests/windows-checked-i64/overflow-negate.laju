@@ -1,0 +1,4 @@
+fn negate(a: i64) i64 { return -a; }
+fn main() i32 {
+    return if negate(-9223372036854775808) == 0 { 1 } else { 2 };
+}

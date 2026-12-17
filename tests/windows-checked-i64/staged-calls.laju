@@ -1,0 +1,12 @@
+fn edge() i64 { return 4294967296 + 1024; }
+fn sub(a: i64, b: i64) i64 { return a - b; }
+fn add(a: i64, b: i64) i64 { return a + b; }
+fn diff(a: i64, b: i64) i64 {
+    if sub(a, edge()) > sub(b, edge()) { return a - (edge() - add(b, edge())); }
+    return b - a;
+}
+fn main() i32 {
+    let low: i32 = 41;
+    let watched: i32 = 42;
+    return if diff(4294967296, -4294967296) == 0 { watched } else { low };
+}

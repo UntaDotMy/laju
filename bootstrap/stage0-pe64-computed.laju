@@ -473,6 +473,19 @@ fn pe_compare(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut P
             emit(build, code, 0x3d); immediate(build, code, byte as u32);
             return near_jump(build, code, inverse);
         }
+        let arity_tag: usize = helper >> 16;
+        if arity_tag >= 15 && arity_tag <= 17 && parameter_index(source, build) == 0
+            && local_index_at(source, build, code, 384) == 0
+            && !pe_record_local(source, build, program) {
+            build.cursor = original;
+            // Ordinary expressions may have live i32 locals and spills;
+            // keep new qword temporaries out of the current depth lane.
+            if !pe_enter_value(build, program) { return 0; }
+            let jump: usize = pe_wide_compare(source, build, code, program, false);
+            build.depth = build.depth - 1;
+            program.operations = program.operations + 1;
+            return jump;
+        }
         if helper >> 16 == 3 && parameter_index(source, build) == 0
             && local_index_at(source, build, code, 384) == 0
             && !pe_record_local(source, build, program) {
@@ -1447,8 +1460,212 @@ fn pe_emit_logic_helper(source: &[u8], build: &mut Build, code: &mut [u8], progr
     program.logic_types = 0;
 }
 
+// Tags 15..17 are checked i64 helpers with 0..2 i64 arguments.
+// Tag 3 remains the exact legacy zero-argument i64 literal helper.
+// At depth zero the typed helper homes parameters in [32,48) and
+// uses [48,64) for arithmetic and comparison/argument staging.
+fn pe_wide_slot(depth: usize, high: bool) usize {
+    var word: usize = 0;
+    if high { word = 1; }
+    if depth == 0 { return 48 + word * 8; }
+    return pe_eval_slot(depth, word * 2);
+}
+
+fn pe_wide_call(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram,
+                helper: usize, parameters_are_i64: bool) {
+    let tag: usize = helper >> 16;
+    if tag != 3 && (tag < 15 || tag > 17) { build.bad = true; return; }
+    expect(source, build, 40);
+    if tag >= 16 {
+        if !pe_enter_value(build, program) { return; }
+        pe_wide_expression(source, build, code, program, parameters_are_i64);
+        build.depth = build.depth - 1;
+        if build.bad { return; }
+        if tag == 17 {
+            expect(source, build, 44);
+            let first: usize = pe_wide_slot(build.depth, true);
+            emit(build, code, 0x48); pe_slot(build, code, 0x89, first);
+            if !pe_enter_value(build, program) { return; }
+            pe_wide_expression(source, build, code, program, parameters_are_i64);
+            build.depth = build.depth - 1;
+            if build.bad { return; }
+            emit(build, code, 0x48); emit(build, code, 0x89); emit(build, code, 0xc2); // mov rdx,rax
+            emit(build, code, 0x48); emit(build, code, 0x8b);
+            pe_stack_operand(build, code, 1, first); // mov rcx,first saved qword
+        } else {
+            emit(build, code, 0x48); emit(build, code, 0x89); emit(build, code, 0xc1); // mov rcx,rax
+        }
+    }
+    expect(source, build, 41);
+    if build.bad { return; }
+    emit(build, code, 0xe8);
+    pe_record_fixup(build, code, program, 0x8000 + (helper & 65535));
+}
+
+fn pe_wide_term(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram,
+                parameters_are_i64: bool) {
+    if build.bad { return; }
+    if take(source, build, 40) {
+        if !pe_enter_value(build, program) { return; }
+        pe_wide_expression(source, build, code, program, parameters_are_i64);
+        expect(source, build, 41);
+        build.depth = build.depth - 1;
+        return;
+    }
+    space(source, build);
+    let number_start: usize = build.cursor;
+    if take(source, build, 45) {
+        space(source, build);
+        if !digit(peek(source, build)) {
+            if !pe_enter_value(build, program) { return; }
+            pe_wide_term(source, build, code, program, parameters_are_i64);
+            build.depth = build.depth - 1;
+            if build.bad { return; }
+            emit(build, code, 0x48); emit(build, code, 0xf7); emit(build, code, 0xd8); // neg rax
+            pe_trap_jump(build, code, program, 0x80); // jo
+            return;
+        }
+        // Parse signed minimum as a single literal rather than negating
+        // a positive value that is not representable in i64.
+        build.cursor = number_start;
+    }
+    if digit(peek(source, build)) || peek(source, build) == 45 {
+        let bits: usize = pe_integer_bits(source, build, 0);
+        if build.bad { return; }
+        emit(build, code, 0x48); emit(build, code, 0xb8);
+        immediate(build, code, (bits & (0xffffffff as usize)) as u32);
+        immediate(build, code, (bits >> 32) as u32);
+        return;
+    }
+    if !word(source, build) { build.bad = true; return; }
+    let slot: usize = parameter_index(source, build);
+    if slot != 0 {
+        if !parameters_are_i64 { build.bad = true; return; }
+        emit(build, code, 0x48); pe_slot(build, code, 0x8b, 32 + (slot - 1) * 8);
+        return;
+    }
+    if local_index_at(source, build, code, 384) != 0 || pe_record_local(source, build, program) {
+        build.bad = true; return;
+    }
+    pe_wide_call(source, build, code, program, lookup_at(source, build, code, 512), parameters_are_i64);
+}
+
+fn pe_wide_expression(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram,
+                      parameters_are_i64: bool) {
+    pe_wide_term(source, build, code, program, parameters_are_i64);
+    while !build.bad {
+        space(source, build);
+        let operator: u8 = peek(source, build);
+        if operator != 43 && operator != 45 { return; }
+        build.cursor = build.cursor + 1;
+        let left: usize = pe_wide_slot(build.depth, false);
+        emit(build, code, 0x48); pe_slot(build, code, 0x89, left);
+        pe_wide_term(source, build, code, program, parameters_are_i64);
+        if build.bad { return; }
+        if operator == 43 {
+            emit(build, code, 0x48); pe_slot(build, code, 0x03, left); // add rax,[left]
+            pe_trap_jump(build, code, program, 0x80);
+        } else {
+            emit(build, code, 0x48); pe_slot(build, code, 0x29, left); // sub [left],rax
+            pe_trap_jump(build, code, program, 0x80);
+            emit(build, code, 0x48); pe_slot(build, code, 0x8b, left);
+        }
+    }
+}
+
+fn pe_wide_compare(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram,
+                   parameters_are_i64: bool) usize {
+    pe_wide_expression(source, build, code, program, parameters_are_i64);
+    let condition: u8 = false_branch(source, build);
+    if build.bad { return 0; }
+    let left: usize = pe_wide_slot(build.depth, true);
+    emit(build, code, 0x48); pe_slot(build, code, 0x89, left);
+    // Its callees may also need the high slot; evaluate in a deeper lane.
+    if !pe_enter_value(build, program) { return 0; }
+    pe_wide_expression(source, build, code, program, parameters_are_i64);
+    build.depth = build.depth - 1;
+    if build.bad { return 0; }
+    emit(build, code, 0x48); pe_slot(build, code, 0x39, left); // signed cmp [left],rax
+    return near_jump(build, code, condition);
+}
+
+fn pe_wide_parameter(source: &[u8], build: &mut Build) {
+    if !word(source, build) || reserved(source, build) || parameter_index(source, build) != 0 {
+        build.bad = true; return;
+    }
+    if build.parameters == 0 {
+        build.first_parameter_start = build.word_start;
+        build.first_parameter_size = build.word_size;
+    } else {
+        build.second_parameter_start = build.word_start;
+        build.second_parameter_size = build.word_size;
+    }
+    build.parameters = build.parameters + 1;
+    expect(source, build, 58);
+    keyword(source, build, "i64");
+}
+
+fn pe_emit_wide_helper(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram,
+                       name: usize, len: usize) {
+    build.parameters = 0;
+    expect(source, build, 40);
+    if !take(source, build, 41) {
+        pe_wide_parameter(source, build);
+        if !build.bad && take(source, build, 44) { pe_wide_parameter(source, build); }
+        expect(source, build, 41);
+    }
+    keyword(source, build, "i64");
+    expect(source, build, 123);
+    if build.bad { return; }
+    let start: usize = build.next;
+    pe_begin_frame(build, code, program);
+    if build.parameters >= 1 {
+        emit(build, code, 0x48); emit(build, code, 0x89);
+        pe_stack_operand(build, code, 1, 32); // mov [rsp+32],rcx
+    }
+    if build.parameters == 2 {
+        emit(build, code, 0x48); emit(build, code, 0x89);
+        pe_stack_operand(build, code, 2, 40); // mov [rsp+40],rdx
+    }
+    if !word(source, build) { build.bad = true; return; }
+    while !build.bad && word_is(source, build, "if") {
+        let skip: usize = pe_wide_compare(source, build, code, program, true);
+        if build.bad { return; }
+        expect(source, build, 123);
+        keyword(source, build, "return");
+        pe_wide_expression(source, build, code, program, true);
+        expect(source, build, 59);
+        expect(source, build, 125);
+        if build.bad { return; }
+        program.finish_head = pe_link_jump(build, code, program.finish_head, 0xe9);
+        patch_branch(build, code, skip, build.next);
+        if !word(source, build) { build.bad = true; }
+    }
+    if build.bad || !word_is(source, build, "return") { build.bad = true; return; }
+    pe_wide_expression(source, build, code, program, true);
+    expect(source, build, 59);
+    expect(source, build, 125);
+    if build.bad { return; }
+    // A 72-byte minimum covers depth-zero parameters and qword spills.
+    let frame: usize = pe_frame_need(program, 5);
+    pe_patch_jumps(build, code, program.finish_head, build.next);
+    pe_end_frame(build, code, program, frame);
+    if program.trap_head != 0 {
+        pe_patch_jumps(build, code, program.trap_head, build.next);
+        emit(build, code, 0xb9); immediate(build, code, 101);
+        pe_call_import(build, code, program, 0); // ExitProcess(101)
+        emit(build, code, 0xcc);
+    }
+    pe_record_frame(build, code, program, start, frame);
+    if build.bad { return; }
+    build.parameters = 15 + build.parameters;
+    record_function_at(build, code, 512, name, len, start);
+    program.finish_head = 0;
+    program.trap_head = 0;
+}
+
 fn pe_emit_helper(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
-    if build.functions == 20 || reserved(source, build) || lookup_at(source, build, code, 512) != 0 {
+    if build.bad || build.functions == 20 || reserved(source, build) || lookup_at(source, build, code, 512) != 0 {
         build.bad = true; return;
     }
     let name: usize = build.word_start;
@@ -1466,7 +1683,14 @@ fn pe_emit_helper(source: &[u8], build: &mut Build, code: &mut [u8], program: &m
         keyword(source, build, "return");
         let bits: usize = pe_integer_bits(source, build, 0);
         expect(source, build, 59); expect(source, build, 125);
-        if build.bad { return; }
+        if build.bad {
+            // The legacy-form probe has not emitted or changed scope.
+            // The general typed parser checks the entire body anew.
+            build.bad = false;
+            build.cursor = signature;
+            pe_emit_wide_helper(source, build, code, program, name, len);
+            return;
+        }
         let begin: usize = build.next;
         pe_begin_frame(build, code, program);
         emit(build, code, 0x48); emit(build, code, 0xb8); // mov rax,imm64
@@ -1483,15 +1707,22 @@ fn pe_emit_helper(source: &[u8], build: &mut Build, code: &mut [u8], program: &m
     }
     build.cursor = signature;
     var predicate: bool = false;
+    var wide: bool = false;
     if take(source, build, 40) {
         if take(source, build, 41) {
             predicate = word(source, build) && word_is(source, build, "bool");
         } else {
-            predicate = word(source, build) && take(source, build, 58)
-                && word(source, build) && pe_logic_type(source, build) != 0;
+            if word(source, build) && take(source, build, 58) && word(source, build) {
+                predicate = pe_logic_type(source, build) != 0;
+                wide = word_is(source, build, "i64");
+            }
         }
     }
     build.cursor = signature;
+    if wide {
+        pe_emit_wide_helper(source, build, code, program, name, len);
+        return;
+    }
     if predicate {
         pe_emit_logic_helper(source, build, code, program, name, len);
         return;

@@ -1,0 +1,2 @@
+fn typed(v: i64) i64 { return v + 9223372036854775808; }
+fn main() i32 { return if typed(0) == 0 { 1 } else { 2 }; }

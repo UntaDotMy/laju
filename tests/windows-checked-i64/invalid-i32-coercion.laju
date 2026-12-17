@@ -1,0 +1,5 @@
+fn gap(from: i64, to: i64) i64 { return to - from; }
+fn main() i32 {
+    let start: i32 = 9;
+    return if gap(start, 4294967296) == 0 { 1 } else { 2 };
+}

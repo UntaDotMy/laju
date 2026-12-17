@@ -1,0 +1,2 @@
+fn span(left: i64, right: i64) i64 { return right - left; }
+fn main() i32 { return span(0, 42); }

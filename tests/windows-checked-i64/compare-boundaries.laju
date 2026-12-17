@@ -1,0 +1,11 @@
+fn minimum() i64 { return -9223372036854775808; }
+fn maximum() i64 { return 9223372036854775807; }
+fn ordered(a: i64, b: i64) i64 {
+    if a >= b { return 1; }
+    if b <= a { return 2; }
+    if a == b { return 3; }
+    return b - maximum() + (a - minimum());
+}
+fn main() i32 {
+    return if ordered(minimum(), maximum()) != maximum() - maximum() { 1 } else { 42 };
+}
