@@ -1,0 +1,12 @@
+fn blend(a: i64, b: i64, c: i64) i64 { return a - b + c; }
+fn offset(x: i64) i64 { return x + 4294967296; }
+fn combined(x: i64, y: i64, z: i64) i64 {
+    return x + blend(offset(x), blend(y, 4294967296, z), blend(offset(z), y, offset(x)));
+}
+fn main() i32 {
+    var first: i32 = 17;
+    let second: i32 = 24;
+    if combined(12884901893, -8589934585, 4294967307) != 73014444033 { return 1; }
+    first = first + 1;
+    return first + second;
+}

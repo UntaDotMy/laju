@@ -1,0 +1,5 @@
+fn overflow(value: i64) i64 { return value + 1; }
+fn tri(a: i64, b: i64, c: i64) i64 { return a + b + c; }
+fn main() i32 {
+    return if tri(4294967296, -4294967296, overflow(9223372036854775807)) == 0 { 42 } else { 1 };
+}

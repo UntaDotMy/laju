@@ -481,7 +481,7 @@ fn pe_compare_leaf(source: &[u8], build: &mut Build, code: &mut [u8], program: &
             return 65536 + near_jump(build, code, inverse);
         }
         let arity_tag: usize = helper >> 16;
-        if arity_tag >= 15 && arity_tag <= 18 && parameter_index(source, build) == 0
+        if arity_tag >= 15 && arity_tag <= 19 && parameter_index(source, build) == 0
             && local_index_at(source, build, code, 384) == 0
             && !pe_record_local(source, build, program) {
             build.cursor = original;
@@ -1521,10 +1521,10 @@ fn pe_emit_logic_helper(source: &[u8], build: &mut Build, code: &mut [u8], progr
 }
 
 // Tags 15..17 are checked i64 helpers with 0..2 i64 arguments.
-// Tag 18 accepts (i64, &mut the known record) and returns i64.
+// Tag 18 accepts (i64, &mut the known record), tag 19 accepts three i64s.
 // Tag 3 remains the exact legacy zero-argument i64 literal helper.
-// At depth zero the typed helper homes parameters in [32,48) and
-// uses [48,64) for arithmetic and comparison/argument staging.
+// At depth zero the first two homes are [32,48), arithmetic/staging
+// uses [48,64), and the optional third scalar home is [64,72).
 fn pe_wide_slot(depth: usize, high: bool) usize {
     var word: usize = 0;
     if high { word = 1; }
@@ -1535,25 +1535,47 @@ fn pe_wide_slot(depth: usize, high: bool) usize {
 fn pe_wide_call(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram,
                 helper: usize, parameters_are_i64: bool) {
     let tag: usize = helper >> 16;
-    if tag != 3 && (tag < 15 || tag > 18) { build.bad = true; return; }
+    if tag != 3 && (tag < 15 || tag > 19) { build.bad = true; return; }
     if tag == 18 && (!program.record_live || !program.record_mutable || program.borrow_active) {
         build.bad = true; return; // nonescaping borrow of an owned var only
     }
     expect(source, build, 40);
+    var staged: usize = 0;
+    if tag == 19 {
+        // A triple call needs a full two-QWORD lane of its own.
+        // Its argument expressions use a deeper lane than these saves,
+        // and its parent may already have a live arithmetic/compare slot.
+        if !pe_enter_value(build, program) { return; }
+        staged = pe_wide_slot(build.depth, false);
+    }
     if tag >= 16 {
         if !pe_enter_value(build, program) { return; }
         pe_wide_expression(source, build, code, program, parameters_are_i64);
         build.depth = build.depth - 1;
         if build.bad { return; }
-        if tag == 17 {
+        if tag == 17 || tag == 19 {
             expect(source, build, 44);
-            let first: usize = pe_wide_slot(build.depth, true);
+            var first: usize = pe_wide_slot(build.depth, true);
+            if tag == 19 { first = staged; }
             emit(build, code, 0x48); pe_slot(build, code, 0x89, first);
             if !pe_enter_value(build, program) { return; }
             pe_wide_expression(source, build, code, program, parameters_are_i64);
             build.depth = build.depth - 1;
             if build.bad { return; }
-            emit(build, code, 0x48); emit(build, code, 0x89); emit(build, code, 0xc2); // mov rdx,rax
+            if tag == 19 {
+                expect(source, build, 44);
+                emit(build, code, 0x48); pe_slot(build, code, 0x89, staged + 8);
+                if !pe_enter_value(build, program) { return; }
+                pe_wide_expression(source, build, code, program, parameters_are_i64);
+                build.depth = build.depth - 1;
+                if build.bad { return; }
+                emit(build, code, 0x49); emit(build, code, 0x89); emit(build, code, 0xc0); // mov r8,rax
+                emit(build, code, 0x48); emit(build, code, 0x8b);
+                pe_stack_operand(build, code, 2, staged + 8); // mov rdx,second saved qword
+                build.depth = build.depth - 1; // release the dedicated staging lane
+            } else {
+                emit(build, code, 0x48); emit(build, code, 0x89); emit(build, code, 0xc2); // mov rdx,rax
+            }
             emit(build, code, 0x48); emit(build, code, 0x8b);
             pe_stack_operand(build, code, 1, first); // mov rcx,first saved qword
         } else {
@@ -1615,10 +1637,25 @@ fn pe_wide_term(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut
         return;
     }
     if !word(source, build) { build.bad = true; return; }
-    let slot: usize = parameter_index(source, build);
+    var slot: usize = parameter_index(source, build);
+    if slot == 0 && parameters_are_i64 && build.parameters == 3 {
+        // The shared legacy lookup handles its first parameter, but
+        // only searches the second when the declared arity is two.
+        if build.word_size == build.second_parameter_size
+            && same(source, build.word_start, source, build.second_parameter_start, build.word_size) {
+            slot = 2;
+        } else {
+            if build.word_size == program.byte_size
+                && same(source, build.word_start, source, program.byte_start, build.word_size) {
+                slot = 3;
+            }
+        }
+    }
     if slot != 0 {
         if !parameters_are_i64 { build.bad = true; return; }
-        emit(build, code, 0x48); pe_slot(build, code, 0x8b, 32 + (slot - 1) * 8);
+        var home: usize = 32 + (slot - 1) * 8;
+        if slot == 3 { home = 64; }
+        emit(build, code, 0x48); pe_slot(build, code, 0x8b, home);
         return;
     }
     if local_index_at(source, build, code, 384) != 0 || pe_record_local(source, build, program) {
@@ -1693,8 +1730,15 @@ fn pe_wide_parameter(source: &[u8], build: &mut Build, program: &mut PeProgram) 
         build.first_parameter_start = name;
         build.first_parameter_size = size;
     } else {
-        build.second_parameter_start = name;
-        build.second_parameter_size = size;
+        if build.parameters == 1 {
+            build.second_parameter_start = name;
+            build.second_parameter_size = size;
+        } else {
+            // The byte-local span is inactive in a plain scalar helper;
+            // use it here without growing the guarded compiler record.
+            program.byte_start = name;
+            program.byte_size = size;
+        }
     }
     build.parameters = build.parameters + 1;
     keyword(source, build, "i64");
@@ -1726,7 +1770,12 @@ fn pe_emit_wide_helper(source: &[u8], build: &mut Build, code: &mut [u8], progra
     expect(source, build, 40);
     if !take(source, build, 41) {
         pe_wide_parameter(source, build, program);
-        if !build.bad && take(source, build, 44) { pe_wide_parameter(source, build, program); }
+        if !build.bad && take(source, build, 44) {
+            pe_wide_parameter(source, build, program);
+            if !build.bad && !program.borrow_active && take(source, build, 44) {
+                pe_wide_parameter(source, build, program);
+            }
+        }
         expect(source, build, 41);
     }
     keyword(source, build, "i64");
@@ -1738,9 +1787,13 @@ fn pe_emit_wide_helper(source: &[u8], build: &mut Build, code: &mut [u8], progra
         emit(build, code, 0x48); emit(build, code, 0x89);
         pe_stack_operand(build, code, 1, 32); // mov [rsp+32],rcx
     }
-    if build.parameters == 2 {
+    if build.parameters >= 2 {
         emit(build, code, 0x48); emit(build, code, 0x89);
         pe_stack_operand(build, code, 2, 40); // mov [rsp+40],rdx
+        if build.parameters == 3 {
+            emit(build, code, 0x4c); emit(build, code, 0x89);
+            pe_stack_operand(build, code, 0, 64); // mov [rsp+64],r8
+        }
     } else {
         if program.borrow_active {
             emit(build, code, 0x48); emit(build, code, 0x89);
@@ -1770,7 +1823,7 @@ fn pe_emit_wide_helper(source: &[u8], build: &mut Build, code: &mut [u8], progra
     expect(source, build, 59);
     expect(source, build, 125);
     if build.bad { return; }
-    // A 72-byte minimum covers depth-zero parameters and qword spills.
+    // A 72-byte minimum covers depth-zero spills and all three homes.
     let frame: usize = pe_frame_need(program, 5);
     pe_patch_jumps(build, code, program.finish_head, build.next);
     pe_end_frame(build, code, program, frame);
@@ -1782,8 +1835,14 @@ fn pe_emit_wide_helper(source: &[u8], build: &mut Build, code: &mut [u8], progra
     }
     pe_record_frame(build, code, program, start, frame);
     if build.bad { return; }
-    build.parameters = 15 + build.parameters;
-    if program.borrow_active { build.parameters = 18; }
+    if build.parameters == 3 {
+        program.byte_start = 0;
+        program.byte_size = 0;
+        build.parameters = 19;
+    } else {
+        build.parameters = 15 + build.parameters;
+        if program.borrow_active { build.parameters = 18; }
+    }
     record_function_at(build, code, 512, name, len, start);
     program.record_live = false;
     program.record_mutable = false;

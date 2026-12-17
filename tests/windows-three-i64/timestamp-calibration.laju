@@ -1,0 +1,11 @@
+// Compare a large timestamp residual with independently owned local metadata.
+struct Window { identity: usize, expected: i32, }
+fn calibrated(clock: i64, reference: i64, correction: i64) i64 {
+    return clock - reference + correction;
+}
+fn main() i32 {
+    let window: Window = Window { identity: 8589934601, expected: 42 };
+    if calibrated(12884901893, 4294967303, -17179869173) != -8589934583 { return 1; }
+    if window.identity != 8589934601 { return 2; }
+    return window.expected;
+}

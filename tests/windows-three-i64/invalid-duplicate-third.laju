@@ -1,0 +1,2 @@
+fn tri(a: i64, b: i64, b: i64) i64 { return a + b; }
+fn main() i32 { return if tri(1, 2, 3) == 3 { 42 } else { 1 }; }
