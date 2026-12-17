@@ -1,0 +1,44 @@
+// All six signed operators, true and false, with direct immediate RHS.
+fn check_immediate(low: i32, high: i32) i32 {
+    var bad: i32 = 0;
+    bad = bad + (if low == 0 { 1 } else { 0 });
+    bad = bad + (if high == 128 { 0 } else { 1 });
+    bad = bad + (if low != 0 { 0 } else { 1 });
+    bad = bad + (if high != 128 { 1 } else { 0 });
+    bad = bad + (if low < 0 { 0 } else { 1 });
+    bad = bad + (if high < 128 { 1 } else { 0 });
+    bad = bad + (if low <= 0 { 0 } else { 1 });
+    bad = bad + (if high <= 127 { 1 } else { 0 });
+    bad = bad + (if high > 127 { 0 } else { 1 });
+    bad = bad + (if low > 0 { 1 } else { 0 });
+    bad = bad + (if high >= 128 { 0 } else { 1 });
+    return bad + (if low >= 0 { 1 } else { 0 });
+}
+
+// The operands are frame slots, not embedded constants. Using opposite
+// signs distinguishes signed comparison from an accidental unsigned one.
+fn check_frame(low: i32, high: i32) i32 {
+    let same: i32 = high;
+    var bad: i32 = 0;
+    bad = bad + (if high == low { 1 } else { 0 });
+    bad = bad + (if high == same { 0 } else { 1 });
+    bad = bad + (if low != high { 0 } else { 1 });
+    bad = bad + (if high != same { 1 } else { 0 });
+    bad = bad + (if low < high { 0 } else { 1 });
+    bad = bad + (if high < low { 1 } else { 0 });
+    bad = bad + (if low <= high { 0 } else { 1 });
+    bad = bad + (if high <= low { 1 } else { 0 });
+    bad = bad + (if high > low { 0 } else { 1 });
+    bad = bad + (if low > high { 1 } else { 0 });
+    bad = bad + (if high >= same { 0 } else { 1 });
+    return bad + (if low >= high { 1 } else { 0 });
+}
+
+fn check_effects() i32 {
+    return if std::write_stdout("A") == std::write_stdout("B") { 0 } else { 1 };
+}
+
+fn main() i32 {
+    let bad: i32 = check_immediate(0 - 1, 128) + check_frame(0 - 1, 128) + check_effects();
+    return if bad == 0 { 42 } else { 1 };
+}

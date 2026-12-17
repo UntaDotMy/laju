@@ -404,3 +404,19 @@ execution, calculator changes, or performance claim follows.
 The next executable milestone must implement host argv/read/write/exit and
 pin a source-shaped bootstrap input plus an independently auditable Seed A
 that actually compiles it. This narrower prototype does not supply that input.
+
+### Direct comparison operands
+
+The standalone compiler can emit a single signed `cmp` for a right
+operand that lowers to exactly one immediate or frame-slot load.
+Immediate values 0–127 use the sign-extended 8-bit form; larger
+immediates keep all 32 bits. Comparison flags and branch conditions are
+unchanged. Computed or effectful right operands still use the ordinary
+stack-preserving path, and checked arithmetic is unchanged.
+
+`fixtures/compare-simple-rhs.laju` checks true and false outcomes for
+all six signed comparisons with immediate and frame operands, then
+checks left-to-right literal output. Expect stdout `AB`, empty stderr
+and exit 42 on native Linux. The emitted bytes of programs using the
+optimized form can change; the 132-byte literal-only golden stays
+unchanged. This is not a qualified bootstrap or Windows claim.

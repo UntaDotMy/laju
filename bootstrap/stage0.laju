@@ -785,6 +785,35 @@ fn stdio_atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     build.known_i32 = false;
 }
 
+// Only match the single instruction after the temporary push. These
+// forms cannot branch, call, trap from checked arithmetic, mutate locals
+// or do I/O. Nothing outside the RHS points into the bytes we rewrite.
+fn emit_operand_compare(build: &mut Build, scratch: &mut [u8], saved: usize) {
+    build.stack = build.stack - 1;
+    if build.next == saved + 4 && scratch[saved + 1] == 0x8B
+        && scratch[saved + 2] == 0x45 {
+        let displacement: u8 = scratch[saved + 3];
+        build.next = saved;
+        emit(build, scratch, 0x3B); emit(build, scratch, 0x45); // cmp eax,[rbp+disp8]
+        emit(build, scratch, displacement);
+        return;
+    }
+    if build.next == saved + 6 && scratch[saved + 1] == 0xB8 {
+        let immediate_value: u32 = get32(scratch, saved + 2);
+        build.next = saved;
+        if immediate_value <= 127 {
+            emit(build, scratch, 0x83); emit(build, scratch, 0xF8); // cmp eax,simm8
+            emit(build, scratch, immediate_value as u8);
+        } else {
+            emit(build, scratch, 0x3D); // cmp eax,imm32
+            immediate(build, scratch, immediate_value);
+        }
+        return;
+    }
+    emit(build, scratch, 0x59); // pop rcx (left)
+    emit(build, scratch, 0x39); emit(build, scratch, 0xC1); // cmp ecx,eax
+}
+
 fn compare_and_branch(source: &[u8], build: &mut Build, scratch: &mut [u8],
     test: &mut Comparison) {
     expression(source, build, scratch);
@@ -792,14 +821,13 @@ fn compare_and_branch(source: &[u8], build: &mut Build, scratch: &mut [u8],
     let left: i32 = build.known_value;
     let branch: u8 = false_branch(source, build);
     if build.bad { return; }
+    let saved: usize = build.next;
     save_left(build, scratch);
     expression(source, build, scratch);
     if build.bad { return; }
     test.known = left_known && build.known_i32;
     test.value = test.known && known_comparison(branch, left, build.known_value);
-    emit(build, scratch, 0x59); // pop rcx (left)
-    build.stack = build.stack - 1;
-    emit(build, scratch, 0x39); emit(build, scratch, 0xC1); // cmp ecx, eax
+    emit_operand_compare(build, scratch, saved);
     emit(build, scratch, 0x0F); emit(build, scratch, branch);
     test.jump = build.next;
     immediate(build, scratch, 0);
