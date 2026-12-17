@@ -19,8 +19,9 @@ This page does not distribute a seed, a host adapter, or a compiler executable.
 The correctness suite treats stdin, stdout and stderr as bytes. Cases with
 `input_hex` use the decoded bytes; they must not be substituted with UTF-8
 text or empty input. CRLF and EOF without a trailing newline are deliberate.
-The program stops on the first error, preserves earlier stdout, prints the
-prescribed line and reason to stderr, and exits 2.
+The program stops on the first invalid input, syntax or arithmetic error,
+preserves earlier stdout, prints the prescribed line and reason to stderr,
+and exits 2. That rule does not cover I/O failures.
 
 ## Two compiler profiles
 
@@ -66,18 +67,22 @@ prescribed line and reason to stderr, and exits 2.
   `5312a6c1802c7454e9132cdb22ea1422b2e96f7b4109ff19b88e1226e08eb98e`.
   The job runs the pinned fixture; it does not rebuild its bridge or seed
   from published source.
-- **Observed native result:** GitHub Actions run `50090901125`, job
-  [`154436494084`](https://api.github.com/repositories/1498390192/actions/jobs/154436494084), proof commit
-  `533bfdc19732250e45429d0b87c766c8cb04c1f7`. The Windows file command
-  read the unchanged app at a Unicode path and emitted a fresh 11,264-byte
-  PE, SHA-256
+- **Observed native result:** GitHub Actions run `50091888352`, job
+  [`154439984984`](https://api.github.com/repositories/1498390192/actions/jobs/154439984984), proof commit `173431f5a7ca9ba52260b9b4db5923f6a61588e8`.
+  On Windows Server 2025 x64, the file command read the unchanged app at
+  a Unicode path and emitted a fresh 11,264-byte PE, SHA-256
   `f950d2cb5eff3bccb92a6408f9fd1105d6343f5eff76caf5f49658f540928ba2`.
-  The PE matched the separate Linux-to-Windows cross-compile byte for
-  byte. Windows then **ran all 32 correctness cases** on the freshly
-  emitted executable, including invalid UTF-8 and NUL. The job also
-  checked no-clobber and no output on rejected input.
-  **This job did not run the 100,000-operation batch.** A cross-compile
-  or a cross-run batch is not evidence of native Windows host performance.
+  The PE matched the separate Linux-to-Windows cross-compile byte for byte.
+  On the freshly emitted executable, that same Windows job ran all 32
+  correctness cases (including invalid UTF-8 and NUL) and the full
+  100,000-operation batch. Batch stdin and stdout matched the input-table
+  digests and byte lengths, with exit 0 and empty stderr. The job also
+  checked no-clobber and no output on rejected input. These are
+  correctness tests, not speed measurements.
+- **Earlier native record:** run `50090901125`, job
+  [`154436494084`](https://api.github.com/repositories/1498390192/actions/jobs/154436494084),
+  proof commit `533bfdc19732250e45429d0b87c766c8cb04c1f7`, passed the
+  32-case corpus but did not run the batch.
 - **Scope:** this is a native Windows file-command proof, not evidence of
   a Windows-native Seed A, a shipping compiler, or Rust timing parity.
 
