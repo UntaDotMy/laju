@@ -437,3 +437,46 @@ LAJU_CHECKOUT=/path/to/body/laju python3 /path/to/external/verify_stage0_pe64_he
 
 See [the source fixtures](../tests/windows-helper-bodies/README.md).
 This is not the full calculator or a release compiler.
+
+## Grouped arithmetic and lazy typed conditionals
+
+The value parser accepts parenthesized arithmetic and nested
+`if lhs cmp rhs { expression } else { expression }` wherever an
+`i32` value is required. Both branches must be valid `i32` expressions,
+including a branch that will be skipped, but only the selected branch
+executes. Statement-level guarded returns are unchanged. Grouping
+does not introduce a new scope or permit parentheses around a relational
+condition itself; operands of the comparison may be grouped.
+
+The target reuses the signed comparison parser, relative fixups and
+Win64 stack/unwind machinery. A nested group, conditional or argument
+gets disjoint temporary slots. The combined spill depth limit is
+eight, including the existing sublimit of four nested argument
+spill levels. The frame is still fixed and 16-byte aligned before
+calls, with a maximum allocation of 248 bytes. Old golden images
+without these new forms stay byte-identical.
+
+`min_i32`, `mul_overflow`, and `fits_digit` in the tests are unchanged
+from [the 191-line calculator source](https://github.com/UntaDotMy/laju/blob/5caa433812ee3b0dcbfc38d137206169fdfcd8a8/examples/calculator.laju);
+only the surrounding input drivers are different. On Linux, the native
+and Win64 ABI variants agreed on all 256 inputs to each of three
+fixtures, plus three grouping/depth runs. The divisor fixture has a
+division by zero in an unselected expression and must still return 42.
+Eight invalid sources and two PE depth overflows were rejected.
+Three native callers checked output-suffix integrity and no output
+mutation on errors.
+
+The native compiler hash for both builds is
+`f70d5b766a4744bd266bd0568e55f0e8250b69bd9fec8a58395098fc11aaa2da`,
+with source and harness hash
+`a6e86f616bd59b8db189ea797123af6569cb6077f6907ac1ad9e5bed74ed3586`.
+The external verifier SHA-256 is
+`f31ba544010421445ab033c38288cbb9699325b2eebd7399c4dbaef9f35f0fb8`:
+
+```sh
+LAJU_CHECKOUT=/path/to/value-flow/laju python3 /path/to/external/verify_stage0_pe64_value_flow.py /path/to/seed-prototype --export /path/to/empty/export
+```
+
+This is the language integration anchor. Buffered Windows I/O and
+stderr/flush use a separate runtime track from the prior common
+commit and are not included here. See [the exact fixtures](../tests/windows-value-flow/README.md).

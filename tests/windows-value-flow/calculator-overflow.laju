@@ -1,0 +1,24 @@
+fn min_i32() i32 { return 0 - 2147483647 - 1; }
+fn mul_overflow(a: i32, b: i32) i32 {
+    return if a > 0 {
+        if b > 0 { if a > (2147483647 / b) { 1 } else { 0 } }
+        else { if b < (min_i32() / a) { 1 } else { 0 } }
+    } else {
+        if b > 0 { if a < (min_i32() / b) { 1 } else { 0 } }
+        else { if b == 0 { 0 } else { if a < (2147483647 / b) { 1 } else { 0 } } }
+    };
+}
+fn main() i32 {
+    let marker:i32 = std::read_stdin_byte();
+    let left:i32 = if marker == 0 { 0 } else { if marker == 1 { 2147483647 } else {
+        if marker == 2 { 2147483647 } else { if marker == 3 { min_i32() } else {
+            if marker == 4 { 0 - 10 } else { if marker == 5 { 0 - 6 } else { 20 } }
+        } }
+    } };
+    let right:i32 = if marker == 0 { 0 - 1 } else { if marker == 1 { 1 } else {
+        if marker == 2 { 2 } else { if marker == 3 { 0 - 1 } else {
+            if marker == 4 { 0 } else { 0 - 80 }
+        } }
+    } };
+    return std::write_stdout_byte(mul_overflow(left, right));
+}

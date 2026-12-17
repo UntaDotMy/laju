@@ -1,0 +1,6 @@
+fn main() i32 {
+    let input:i32 = std::read_stdin_byte();
+    let value:i32 = if input == 0 { (3 + 4) * 6 } else { 9 / input };
+    let bonus:i32 = if input != 0 { 0 / input } else { 0 };
+    return std::write_stdout_byte(value + bonus);
+}

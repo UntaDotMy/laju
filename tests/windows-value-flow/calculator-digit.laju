@@ -1,0 +1,12 @@
+fn fits_digit(n: i32, c: i32) i32 {
+    return if n < (0 - 214748364) { 0 } else { if n == (0 - 214748364) {
+        if c > 56 { 0 } else { 1 }
+    } else { 1 } };
+}
+fn main() i32 {
+    let c:i32 = std::read_stdin_byte();
+    let n:i32 = if c < 56 { 0 - 214748365 } else {
+        if c < 59 { 0 - 214748364 } else { 0 - 214748363 }
+    };
+    return std::write_stdout_byte(fits_digit(n, c));
+}

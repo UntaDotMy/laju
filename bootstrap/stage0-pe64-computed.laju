@@ -7,6 +7,7 @@ struct PeProgram {
     fixups: usize,
     frames: usize,
     max_depth: usize,
+    argument_depth: usize,
     control_depth: usize,
     wide_mask: u32,
     needed_wide: u32,
@@ -70,15 +71,34 @@ fn pe_frame_size(locals: usize) usize {
     return 56 + (((locals - 1) * 4 + 15) / 16) * 16;
 }
 
+fn pe_enter_value(build: &mut Build, program: &mut PeProgram) bool {
+    if build.depth == 8 { build.bad = true; return false; }
+    build.depth = build.depth + 1;
+    if build.depth > program.max_depth { program.max_depth = build.depth; }
+    return true;
+}
+
 fn pe_term(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
     if build.bad { return; }
     space(source, build);
+    if take(source, build, 40) {
+        if !pe_enter_value(build, program) { return; }
+        pe_expression(source, build, code, program);
+        expect(source, build, 41);
+        build.depth = build.depth - 1;
+        program.operations = program.operations + 1;
+        return;
+    }
     if digit(peek(source, build)) {
         let n: i32 = decimal(source, build);
         emit(build, code, 0xb8); immediate(build, code, n as u32);
         return;
     }
     if !word(source, build) { build.bad = true; return; }
+    if word_is(source, build, "if") {
+        pe_value_if(source, build, code, program);
+        return;
+    }
     let local: usize = local_index_at(source, build, code, 384);
     let parameter: usize = parameter_index(source, build);
     let helper: usize = lookup_at(source, build, code, 512);
@@ -188,12 +208,32 @@ fn pe_local(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeP
 
 fn pe_compare(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) usize {
     pe_expression(source, build, code, program);
-    pe_slot(build, code, 0x89, 44); // comparison's separate left slot
+    let left: usize = pe_eval_slot(build.depth, 2);
+    pe_slot(build, code, 0x89, left); // comparison's separate left slot
     let condition: u8 = false_branch(source, build);
     if build.bad { return 0; }
     pe_expression(source, build, code, program);
-    pe_slot(build, code, 0x39, 44); // cmp [rsp+44],eax
+    pe_slot(build, code, 0x39, left); // cmp [rsp+left],eax
     return near_jump(build, code, condition); // false arm of the shared signed comparison
+}
+
+// Both arms are checked and emit an i32 result in EAX. The condition and
+// jumps ensure exactly one arm executes, including side effects or traps.
+fn pe_value_if(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
+    if !pe_enter_value(build, program) { return; }
+    let other: usize = pe_compare(source, build, code, program);
+    expect(source, build, 123);
+    pe_expression(source, build, code, program);
+    expect(source, build, 125);
+    let done: usize = near_jump(build, code, 0xe9);
+    keyword(source, build, "else");
+    expect(source, build, 123);
+    patch_branch(build, code, other, build.next);
+    pe_expression(source, build, code, program);
+    expect(source, build, 125);
+    patch_branch(build, code, done, build.next);
+    build.depth = build.depth - 1;
+    program.operations = program.operations + 1;
 }
 
 fn pe_assign(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
@@ -323,9 +363,9 @@ fn pe_emit_call_arguments(source: &[u8], build: &mut Build, code: &mut [u8],
     let arity: usize = helper >> 16;
     let original: usize = build.depth;
     if arity != 0 && nested {
-        if original == 4 { build.bad = true; return; }
-        build.depth = original + 1;
-        if build.depth > program.max_depth { program.max_depth = build.depth; }
+        if program.argument_depth == 4 { build.bad = true; return; }
+        if !pe_enter_value(build, program) { return; }
+        program.argument_depth = program.argument_depth + 1;
     }
     if arity != 0 {
         pe_expression(source, build, code, program);
@@ -341,6 +381,7 @@ fn pe_emit_call_arguments(source: &[u8], build: &mut Build, code: &mut [u8],
         }
     }
     build.depth = original;
+    if arity != 0 && nested { program.argument_depth = program.argument_depth - 1; }
     expect(source, build, 41);
     if build.bad { return; }
     emit(build, code, 0xe8);
@@ -511,7 +552,7 @@ fn pe_record_frame(build: &mut Build, code: &mut [u8], program: &mut PeProgram,
                    start: usize, frame: usize) {
     if build.bad { return; }
     if start < 888 || build.next < start + 7 || program.frames == 21
-        || frame < 56 || frame > 184 || frame % 16 != 8 || build.next >= 65536 {
+        || frame < 56 || frame > 248 || frame % 16 != 8 || build.next >= 65536 {
         build.bad = true; return;
     }
     let at: usize = 752 + program.frames * 4;
@@ -529,6 +570,7 @@ fn pe_record_frame(build: &mut Build, code: &mut [u8], program: &mut PeProgram,
     put32(code, at, (start as u32) | ((build.next as u32) << 16));
     program.frames = program.frames + 1;
     program.max_depth = 0;
+    program.argument_depth = 0;
 }
 
 fn pe_emit_helper(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
@@ -606,7 +648,7 @@ fn pe_compile_program(source: &[u8], code: &mut [u8], out: &mut [u8], wide_mask:
         second_parameter_start: 0, second_parameter_size: 0,
     };
     var program: PeProgram = PeProgram {
-        trap_head: 0, finish_head: 0, stdin: false, fixups: 0, frames: 0, max_depth: 0, control_depth: 0, wide_mask: wide_mask,
+        trap_head: 0, finish_head: 0, stdin: false, fixups: 0, frames: 0, max_depth: 0, argument_depth: 0, control_depth: 0, wide_mask: wide_mask,
         needed_wide: 0, operations: 0,
     };
     keyword(source, &mut build, "fn");
