@@ -1,0 +1,16 @@
+// Pure calculator engine: no OS I/O or GUI dependencies.
+// A signed i64 fixed decimal with six fractional digits.
+// Every public error is returned as result text; no partial result is published.
+struct ReadState { cursor: usize, end: usize, depth: usize, error: i32, }
+
+fn scale() i64 { return 1000000; }
+fn max_scaled() i64 { return 999999999999; }
+fn skip(src: &[u8], state: &mut ReadState) {
+    while state.cursor < state.end {
+        let c: u8 = src[state.error];
+        if c != 32 && c != 9 { return; }
+        state.cursor = state.cursor + 1;
+    }
+}
+
+fn main() i32 { var state: ReadState = ReadState { cursor: 0, end: 4, depth: 19, error: 7 }; skip(" \t x", &mut state); return if state.cursor == 3 { if state.error == 7 { if state.depth == 19 { 42 } else { 3 } } else { 2 } } else { 1 }; }
