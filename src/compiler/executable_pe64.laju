@@ -8,7 +8,7 @@ pub enum Pe64Error {
 }
 
 pub fn pe64_exit_image_size() usize {
-    return 0x800;
+    return 0xc00;
 }
 
 fn put_u16(out: &mut [u8], at: usize, value: u16) {
@@ -64,7 +64,7 @@ pub fn write_pe64_exit_executable(code: i32, out: &mut [u8]) Result<usize, Pe64E
     // directory entries, DOS padding and reserved fields stay zero.
     put_u16(out, 0, 0x5a4d); // MZ
     put_u16(out, 0x84, 0x8664); // AMD64
-    put_u16(out, 0x86, 0x3); // Section count
+    put_u16(out, 0x86, 0x4); // Section count
     put_u16(out, 0x94, 0xf0); // PE32+ optional header length
     put_u16(out, 0x96, 0x23); // Relocs stripped, executable, large-address aware
     put_u16(out, 0x98, 0x20b); // PE32+ magic
@@ -75,13 +75,13 @@ pub fn write_pe64_exit_executable(code: i32, out: &mut [u8]) Result<usize, Pe64E
     put_u32(out, 0x3c, 0x80); // e_lfanew
     put_u32(out, 0x80, 0x4550); // PE signature
     put_u32(out, 0x9c, 0x200); // SizeOfCode
-    put_u32(out, 0xa0, 0x400); // SizeOfInitializedData
+    put_u32(out, 0xa0, 0x600); // SizeOfInitializedData
     put_u32(out, 0xa8, 0x1000); // AddressOfEntryPoint
     put_u32(out, 0xac, 0x1000); // BaseOfCode
     put_u32(out, 0xb8, 0x1000); // SectionAlignment
     put_u32(out, 0xbc, 0x200); // FileAlignment
-    put_u32(out, 0xd0, 0x4000); // SizeOfImage
-    put_u32(out, 0xd4, 0x200); // SizeOfHeaders
+    put_u32(out, 0xd0, 0x5000); // SizeOfImage
+    put_u32(out, 0xd4, 0x400); // SizeOfHeaders
     put_u32(out, 0x104, 0x10); // NumberOfRvaAndSizes
     put_u32(out, 0x110, 0x2000); // Import directory RVA
     put_u32(out, 0x114, 0x28); // Import descriptor and terminating null descriptor
@@ -95,35 +95,36 @@ pub fn write_pe64_exit_executable(code: i32, out: &mut [u8]) Result<usize, Pe64E
     put_u64(out, 0xf0, 0x100000); // Heap reserve
     put_u64(out, 0xf8, 0x1000); // Heap commit
 
-    section(out, 0x188, ".text", 0x10, 0x1000, 0x200, 0x60000020);
-    section(out, 0x1b0, ".idata", 0x64, 0x2000, 0x400, 0xc0000040);
-    section(out, 0x1d8, ".pdata", 0x14, 0x3000, 0x600, 0x40000040);
+    section(out, 0x188, ".text", 0x10, 0x1000, 0x400, 0x60000020);
+    section(out, 0x1b0, ".idata", 0x64, 0x2000, 0x600, 0xc0000040);
+    section(out, 0x1d8, ".pdata", 0x0c, 0x3000, 0x800, 0x40000040);
+    section(out, 0x200, ".xdata", 0x08, 0x4000, 0xa00, 0x40000040);
 
     // sub rsp, 40; mov ecx, code; call [rip + 0x1029]; int3
     // A non-leaf Win64 entry reserves 32 bytes of shadow space and
     // accounts for the return address to align the stack before a call.
-    put_u32(out, 0x200, 0x28ec8348);
-    out[0x204] = 0xb9;
-    put_u32(out, 0x205, code as u32);
-    put_u16(out, 0x209, 0x15ff);
-    put_u32(out, 0x20b, 0x1029);
-    out[0x20f] = 0xcc;
+    put_u32(out, 0x400, 0x28ec8348);
+    out[0x404] = 0xb9;
+    put_u32(out, 0x405, code as u32);
+    put_u16(out, 0x409, 0x15ff);
+    put_u32(out, 0x40b, 0x1029);
+    out[0x40f] = 0xcc;
 
     // Import table and one name import; null terminators/padding stay zero.
-    put_u32(out, 0x400, 0x2028); // OriginalFirstThunk / import lookup table
-    put_u32(out, 0x40c, 0x2048); // Kernel32 name RVA
-    put_u32(out, 0x410, 0x2038); // FirstThunk / IAT
-    put_u64(out, 0x428, 0x2056); // Import lookup thunk / hint-name RVA
-    put_u64(out, 0x438, 0x2056); // IAT initial thunk / hint-name RVA
-    put_bytes(out, 0x448, "KERNEL32.dll");
-    put_bytes(out, 0x458, "ExitProcess");
+    put_u32(out, 0x600, 0x2028); // OriginalFirstThunk / import lookup table
+    put_u32(out, 0x60c, 0x2048); // Kernel32 name RVA
+    put_u32(out, 0x610, 0x2038); // FirstThunk / IAT
+    put_u64(out, 0x628, 0x2056); // Import lookup thunk / hint-name RVA
+    put_u64(out, 0x638, 0x2056); // IAT initial thunk / hint-name RVA
+    put_bytes(out, 0x648, "KERNEL32.dll");
+    put_bytes(out, 0x658, "ExitProcess");
 
     // Runtime function and version-1 unwind record. UWOP_ALLOC_SMALL
     // with info 4 accounts for 40 bytes allocated by the four-byte prologue.
-    put_u32(out, 0x600, 0x1000); // Unwind function start
-    put_u32(out, 0x604, 0x1010); // Unwind function end
-    put_u32(out, 0x608, 0x300c); // UNWIND_INFO RVA
-    put_u32(out, 0x60c, 0x00010401);
-    put_u16(out, 0x610, 0x4204);
+    put_u32(out, 0x800, 0x1000); // Unwind function start
+    put_u32(out, 0x804, 0x1010); // Unwind function end
+    put_u32(out, 0x808, 0x4000); // UNWIND_INFO RVA
+    put_u32(out, 0xa00, 0x00010401);
+    put_u16(out, 0xa04, 0x4204);
     return Ok(image_size);
 }
