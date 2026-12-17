@@ -1,0 +1,11 @@
+fn first(value: u8) bool {
+    return value < 10 || second(value);
+}
+
+fn second(value: u8) bool {
+    return value == 99;
+}
+
+fn main() i32 {
+    return 42;
+}

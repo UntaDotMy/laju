@@ -1,0 +1,11 @@
+fn integer(value: i32) i32 {
+    return value;
+}
+
+fn is_byte(value: u8) bool {
+    return value == 0 || integer(value);
+}
+
+fn main() i32 {
+    return 42;
+}

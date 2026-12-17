@@ -1,0 +1,7 @@
+fn classify(ch: u8) bool {
+    return ch >= 0 || (ch == 0 && ch == 256);
+}
+
+fn main() i32 {
+    return 42;
+}

@@ -25,17 +25,16 @@ multiplication's precedence; remainder is not supported.
 
 An `if` expression selects between two `i32` values. For example,
 `if divisor == 0 { 0 } else { amount / divisor }` avoids evaluating the
-division when its divisor is zero. The condition must be one comparison of
+division when its divisor is zero. The ordinary condition is one comparison of
 two `i32` expressions: `==`, `!=`, `<`, `<=`, `>`, or `>=`. Ordering is
 signed. Both operands are evaluated left to right; both arms are checked,
 but only the chosen arm executes. Each brace pair encloses one expression
 without a trailing semicolon, not a statement block. Both arms and the
 `else` are required. Conditionals may nest and may appear in arithmetic,
 local initializers, or call arguments. Standalone comparison values, bare
-integer conditions, boolean literals/bindings, chained comparisons, logical
-operators, and `if` statements are not part of this prototype yet. Group
-arithmetic operands if needed; parentheses around an entire comparison
-are not supported.
+integer conditions, boolean bindings, chained comparisons, and `if`
+statements are not implemented. Logical operators and grouping are
+available only in the typed byte predicates documented below.
 
 Ordinary helper calls require exactly the declared number of `i32` arguments, evaluated
 left to right. Parameters cannot be assigned or called as functions;
@@ -425,45 +424,64 @@ unchanged. This is not a qualified bootstrap or Windows claim.
 
 Single-file declarations may spell either `fn` or `pub fn`, including
 `main`. This adds no module exports, import resolution or new link mode.
-There is also one checked scalar signature beyond the ordinary `i32`
-functions: a helper with exactly one named `u8` parameter returning
-`bool`. Its one return expression compares its parameter or decimal byte
-literals with `== != < <= > >=`, optionally joining comparisons with
-short-circuit `&&`. Only 0 through 255 may be byte operands. Both sides of
-every conjunction must be well-typed, including unreachable operands.
+Beyond ordinary `i32` functions, a predicate may have one named `u8`
+parameter and a single `return` producing `bool`. Comparisons have two
+operands, the parameter or decimal literals from 0 through 255. Predicates
+can call previously declared predicates on the same parameter or a byte
+literal. A predicate result is never an integer operand. The compiler
+rejects recursive, forward or wrong-signature calls.
 
-A call to a previously declared byte predicate is accepted as the complete
-condition of an `if` or `while`; its single argument must be a decimal byte
-literal. There is no implicit narrowing of an `i32` value and no implicit
-conversion of the resulting boolean to an integer. General byte variables,
-value-level Boolean arithmetic, disjunction, arbitrary Boolean calls,
-parenthesized Boolean expressions and multiple typed parameters are beyond
-this slice. No byte or Boolean support is implied for the Windows profile.
+Parentheses group Boolean expressions (up to 32 nested groups); `&&` binds
+more tightly than `||`. Both operators evaluate left to right and skip the
+right side when the result is known. The compiler checks both sides even
+when one is unreachable. A call from an ordinary `if` or `while` still
+requires one decimal byte literal and must make up the whole condition.
+General byte variables, implicit numeric or Boolean casts, Boolean
+literals, multi-argument byte predicates and arbitrary Boolean expressions
+in ordinary functions are beyond this slice. This is not a Windows claim.
 
-The body and signature of `src/compiler/lexer.laju::is_digit` can now be
-compiled verbatim. `bootstrap/fixtures/lexer-is-digit.laju` places that
-definition above a boundary-checking main which must exit 42. The three
-`byte-predicate-*.laju` rejection fixtures must not produce an executable.
-For a complete-domain native check with an independently built stdio compiler
-in `$STAGE0` (absolute path), run the following from the checkout root.
-It extracts the real lexer routine for every program, not a rewritten model.
+The exact `is_digit`, `is_hex_digit`, `is_alpha` and `is_alnum` definitions
+from `src/compiler/lexer.laju` compile together unchanged in a single file.
+`bootstrap/fixtures/lexer-byte-predicates.laju` puts those definitions
+before a main that must exit 42. The `byte-predicate-*.laju` rejection
+fixtures must not produce executable output. To repeat a complete-domain
+native check with an independently built stdin/stdout compiler in
+`$STAGE0` (absolute path), run from the checkout root:
 
 ```sh
 set -eu
 d=$(mktemp -d)
-trap 'rm -f "$d/main" "$d/input" "$d/routine"; rmdir "$d"' EXIT
-sed -n '/^pub fn is_digit(/,/^}/p' src/compiler/lexer.laju > "$d/routine"
-test -s "$d/routine"
-for v in $(seq 0 255); do
-  cat "$d/routine" > "$d/input"
-  printf 'fn main() i32 { return if is_digit(%s) { 1 } else { 0 }; }\n' "$v" >> "$d/input"
+trap 'rm -f "$d/main" "$d/input" "$d/routines"; rmdir "$d"' EXIT
+sed -n '/^pub fn is_digit(/,/^fn bytes_eq(/p' src/compiler/lexer.laju |
+  sed '$d' > "$d/routines"
+test -s "$d/routines"
+v=0
+while [ "$v" -lt 256 ]; do
+  cat "$d/routines" > "$d/input"
+  printf 'fn main() i32 { return
+    (if is_digit(%s) { 1 } else { 0 }) +
+    (if is_hex_digit(%s) { 2 } else { 0 }) +
+    (if is_alpha(%s) { 4 } else { 0 }) +
+    (if is_alnum(%s) { 8 } else { 0 }); }\n' "$v" "$v" "$v" "$v" >> "$d/input"
   "$STAGE0" < "$d/input" > "$d/main"
   chmod u+x "$d/main"
   actual=0; "$d/main" || actual=$?
-  want=0; if [ "$v" -ge 48 ] && [ "$v" -le 57 ]; then want=1; fi
-  test "$actual" = "$want"
+  dec=0; alpha=0; hex=0
+  if [ "$v" -ge 48 ] && [ "$v" -le 57 ]; then dec=1; fi
+  if { [ "$v" -ge 65 ] && [ "$v" -le 90 ]; } ||
+     { [ "$v" -ge 97 ] && [ "$v" -le 122 ]; } ||
+     [ "$v" -eq 95 ]; then alpha=1; fi
+  if [ "$dec" -eq 1 ] ||
+     { [ "$v" -ge 65 ] && [ "$v" -le 70 ]; } ||
+     { [ "$v" -ge 97 ] && [ "$v" -le 102 ]; }; then hex=1; fi
+  alnum=0; if [ "$dec" -eq 1 ] || [ "$alpha" -eq 1 ]; then alnum=1; fi
+  test "$actual" -eq "$((dec + 2 * hex + 4 * alpha + 8 * alnum))"
+  v=$((v + 1))
 done
 ```
 
-This is native execution of one lexer function, not execution of the entire
-lexer, parser or compiler driver. The tested seed remains experimental.
+This is native execution of four lexer functions. The next lexer helper,
+`bytes_eq`, takes a byte slice, a `usize` offset and two `u8` parameters, and
+needs checked indexing. The full lexer also needs data structures and
+imports that the standalone compiler cannot yet compile. The test seed
+remains experimental.

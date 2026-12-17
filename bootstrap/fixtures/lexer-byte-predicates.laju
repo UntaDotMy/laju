@@ -1,0 +1,23 @@
+pub fn is_digit(c: u8) bool {
+    return c >= 48 && c <= 57;
+}
+
+pub fn is_hex_digit(c: u8) bool {
+    return is_digit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+}
+
+pub fn is_alpha(c: u8) bool {
+    return c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+pub fn is_alnum(c: u8) bool {
+    return is_alpha(c) || is_digit(c);
+}
+
+pub fn main() i32 {
+    let dec: i32 = if is_digit(48) { 10 } else { 0 };
+    let hex: i32 = if is_hex_digit(102) { 10 } else { 0 };
+    let alpha: i32 = if is_alpha(95) { 10 } else { 0 };
+    let alnum: i32 = if is_alnum(57) { 10 } else { 0 };
+    return dec + hex + alpha + alnum + if is_hex_digit(103) { 0 } else { 2 };
+}

@@ -1072,56 +1072,127 @@ fn predicate_operand(source: &[u8], build: &mut Build) i32 {
     return 256;
 }
 
-// A general bounded grammar: comparisons of the byte argument and/or
-// byte literals, joined by short-circuit &&. Both sides of every && are
-// validated even if a prior comparison is statically false. No i32 or
-// arbitrary bit pattern is treated as a boolean. The integer ABI carries
-// the already range-checked argument, and only 0/1 leaves this function.
+// The short-circuit grammar has one-byte typed atoms. A call can use
+// the same already-checked byte parameter or an in-range byte literal.
+fn predicate_atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    if take(source, build, 40) {
+        if build.depth == 32 { build.bad = true; return; }
+        build.depth = build.depth + 1;
+        predicate_or(source, build, scratch);
+        build.depth = build.depth - 1;
+        expect(source, build, 41);
+        return;
+    }
+    let original: usize = build.cursor;
+    if word(source, build) && take(source, build, 40) {
+        let helper: usize = lookup(source, build, scratch);
+        if helper >> 16 != 3 || parameter_index(source, build) != 0 {
+            build.bad = true; return;
+        }
+        let value: i32 = predicate_operand(source, build);
+        expect(source, build, 41);
+        if build.bad { return; }
+        if value == 256 {
+            emit(build, scratch, 0x8B); emit(build, scratch, 0x7D);
+            emit(build, scratch, 0xFC); // mov edi,[rbp-4]
+        } else {
+            emit(build, scratch, 0xBF); immediate(build, scratch, value as u32);
+        }
+        emit_call(build, scratch, helper & 65535);
+        return;
+    }
+    build.cursor = original;
+    let left: i32 = predicate_operand(source, build);
+    let inverse: u8 = false_branch(source, build);
+    let right: i32 = predicate_operand(source, build);
+    if build.bad { return; }
+    if left == 256 {
+        emit(build, scratch, 0x8B); emit(build, scratch, 0x45);
+        emit(build, scratch, 0xFC); // mov eax,[rbp-4]
+    } else {
+        emit(build, scratch, 0xB8); immediate(build, scratch, left as u32);
+    }
+    if right == 256 {
+        emit(build, scratch, 0x3B); emit(build, scratch, 0x45);
+        emit(build, scratch, 0xFC); // cmp eax,[rbp-4]
+    } else {
+        emit(build, scratch, 0x3D); immediate(build, scratch, right as u32);
+    }
+    // Compare bytes as i32: signed and unsigned order agree on 0..255.
+    // A conditional jump's low bit toggles its condition. SETcc uses the
+    // same condition code; zero-extend AL to obtain canonical EAX 0 or 1.
+    let condition: u8 = ((inverse as u32) ^ (1 as u32)) as u8;
+    emit(build, scratch, 0x0F); emit(build, scratch, condition + 16);
+    emit(build, scratch, 0xC0);
+    emit(build, scratch, 0x0F); emit(build, scratch, 0xB6);
+    emit(build, scratch, 0xC0);
+}
+
+fn take_double(source: &[u8], build: &mut Build, symbol: u8) bool {
+    if !take(source, build, symbol) { return false; }
+    if peek(source, build) != symbol { build.bad = true; return false; }
+    build.cursor = build.cursor + 1;
+    return true;
+}
+
+// Store the preceding fixup in each reserved displacement word. The
+// checked emitter guarantees the list remains inside generated code.
+fn predicate_short_jump(build: &mut Build, scratch: &mut [u8],
+    op: u8, previous: usize) usize {
+    emit(build, scratch, 0x85); emit(build, scratch, 0xC0); // test eax,eax
+    emit(build, scratch, 0x0F); emit(build, scratch, op);
+    let slot: usize = build.next;
+    immediate(build, scratch, previous as u32);
+    return slot;
+}
+
+fn finish_predicate_chain(build: &mut Build, scratch: &mut [u8], head: usize) {
+    let end: usize = build.next;
+    var slot: usize = head;
+    while slot != 0 && !build.bad {
+        let previous: usize = get32(scratch, slot) as usize;
+        patch_branch(build, scratch, slot, end);
+        slot = previous;
+    }
+}
+
+fn predicate_and(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    predicate_atom(source, build, scratch);
+    var pending: usize = 0;
+    while !build.bad && take_double(source, build, 38) {
+        pending = predicate_short_jump(build, scratch, 0x84, pending); // je
+        if build.bad { return; }
+        predicate_atom(source, build, scratch);
+    }
+    finish_predicate_chain(build, scratch, pending);
+}
+
+fn predicate_or(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    predicate_and(source, build, scratch);
+    var pending: usize = 0;
+    while !build.bad && take_double(source, build, 124) {
+        pending = predicate_short_jump(build, scratch, 0x85, pending); // jne
+        if build.bad { return; }
+        predicate_and(source, build, scratch);
+    }
+    finish_predicate_chain(build, scratch, pending);
+}
+
 fn emit_byte_predicate(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     keyword(source, build, "bool");
     expect(source, build, 123);
     keyword(source, build, "return");
-    var pending: usize = 0;
-    var more: bool = true;
-    while more && !build.bad {
-        let left: i32 = predicate_operand(source, build);
-        let inverse: u8 = false_branch(source, build);
-        let right: i32 = predicate_operand(source, build);
-        if build.bad { return; }
-        if left == 256 {
-            emit(build, scratch, 0x89); emit(build, scratch, 0xF8); // mov eax,edi
-        } else {
-            emit(build, scratch, 0xB8); immediate(build, scratch, left as u32);
-        }
-        if right == 256 {
-            emit(build, scratch, 0x39); emit(build, scratch, 0xF8); // cmp eax,edi
-        } else {
-            emit(build, scratch, 0x3D); immediate(build, scratch, right as u32);
-        }
-        // Both operands are in 0..255: signed and unsigned i32 order agree.
-        emit(build, scratch, 0x0F); emit(build, scratch, inverse);
-        let slot: usize = build.next;
-        immediate(build, scratch, pending as u32);
-        if build.bad { return; }
-        pending = slot;
-        more = take(source, build, 38);
-        if more {
-            if peek(source, build) != 38 { build.bad = true; return; }
-            build.cursor = build.cursor + 1;
-        }
-    }
-    expect(source, build, 59); expect(source, build, 125);
     if build.bad { return; }
-    emit(build, scratch, 0xB8); immediate(build, scratch, 1);
-    emit(build, scratch, 0xC3); // true
-    let no: usize = build.next;
-    emit(build, scratch, 0x31); emit(build, scratch, 0xC0);
-    emit(build, scratch, 0xC3); // false
-    while pending != 0 && !build.bad {
-        let previous: usize = get32(scratch, pending) as usize;
-        patch_branch(build, scratch, pending, no);
-        pending = previous;
-    }
+    // System V: preserve the incoming byte across nested calls and keep
+    // the stack 16-byte aligned at each call site.
+    emit(build, scratch, 0x55); emit(build, scratch, 0x48);
+    emit(build, scratch, 0x89); emit(build, scratch, 0xE5);
+    emit_stack_frame(build, scratch, 16);
+    emit(build, scratch, 0x89); emit(build, scratch, 0x7D); emit(build, scratch, 0xFC);
+    predicate_or(source, build, scratch);
+    expect(source, build, 59); expect(source, build, 125);
+    if build.bad || build.depth != 0 || build.stack != 0 { build.bad = true; return; }
+    emit(build, scratch, 0xC9); emit(build, scratch, 0xC3); // leave; ret
 }
 
 fn emit_function(source: &[u8], build: &mut Build, scratch: &mut [u8]) usize {
