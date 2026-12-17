@@ -44,21 +44,42 @@ fn spans_equal(source: &[u8], left: Span, right: Span) bool {
     return true;
 }
 
-fn lir_type(program: &Program, ty: usize) LirType {
+// A failed mapping leaves only a placeholder in the work arena. The caller
+// must discard the LIR when lower_function returns false.
+fn lir_type(program: &Program, ty: usize, state: &mut LowerState) LirType {
     if ty >= program.types.len {
+        state.ok = false;
         return LirType::Unit;
     }
     match program.types[ty].kind {
         TypeKind::Unit => { return LirType::Unit; }
         TypeKind::Bool => { return LirType::Bool; }
-        TypeKind::I8 => { return LirType::I32; }
-        TypeKind::I16 => { return LirType::I32; }
+        TypeKind::I8 => {
+            state.ok = false;
+            return LirType::Unit;
+        }
+        TypeKind::I16 => {
+            state.ok = false;
+            return LirType::Unit;
+        }
         TypeKind::I32 => { return LirType::I32; }
         TypeKind::I64 => { return LirType::I64; }
-        TypeKind::U8 => { return LirType::U8; }
-        TypeKind::U16 => { return LirType::Usize; }
-        TypeKind::U32 => { return LirType::Usize; }
-        TypeKind::U64 => { return LirType::I64; }
+        TypeKind::U8 => {
+            state.ok = false;
+            return LirType::Unit;
+        }
+        TypeKind::U16 => {
+            state.ok = false;
+            return LirType::Unit;
+        }
+        TypeKind::U32 => {
+            state.ok = false;
+            return LirType::Unit;
+        }
+        TypeKind::U64 => {
+            state.ok = false;
+            return LirType::Unit;
+        }
         TypeKind::Usize => { return LirType::Usize; }
         TypeKind::ByteSlice => { return LirType::ByteSlice; }
         TypeKind::MutByteSlice => { return LirType::ByteSlice; }
@@ -782,7 +803,7 @@ fn lower_expr(
                 && program.functions[function_index].has_return_type {
                 return_type = lir_type(
                     program,
-                    program.functions[function_index].return_type,
+                    program.functions[function_index].return_type, state,
                 );
             }
             let result: LirValue = fresh_value(state, return_type);
@@ -839,7 +860,7 @@ fn lower_expr(
             let value: LirValue = lower_expr(
                 source, program, inner, locals, out, state,
             );
-            let target: LirType = lir_type(program, ty);
+            let target: LirType = lir_type(program, ty, state);
             var cast_op: LirCastOp = LirCastOp::Sext;
             if is_unsigned(value.ty) {
                 cast_op = LirCastOp::Zext;
@@ -899,7 +920,7 @@ fn lower_stmt_list(
                 );
                 var binding_type: LirType = lowered.ty;
                 if has_type {
-                    binding_type = lir_type(program, ty);
+                    binding_type = lir_type(program, ty, state);
                 }
                 let slot: usize = out.params.len + out.locals.len;
                 out.locals.push(LirLocal {
@@ -926,7 +947,7 @@ fn lower_stmt_list(
                 );
                 var binding_type: LirType = lowered.ty;
                 if has_type {
-                    binding_type = lir_type(program, ty);
+                    binding_type = lir_type(program, ty, state);
                 }
                 let slot: usize = out.params.len + out.locals.len;
                 out.locals.push(LirLocal {
@@ -1171,7 +1192,7 @@ pub fn lower_function(
     let function = program.functions[function_index];
     out.name = function.name;
     if function.has_return_type {
-        out.return_type = lir_type(program, function.return_type);
+        out.return_type = lir_type(program, function.return_type, state);
     } else {
         out.return_type = LirType::Unit;
     }
@@ -1179,7 +1200,7 @@ pub fn lower_function(
     var p: usize = 0;
     while p < function.param_count {
         let param = program.params[function.param_first + p];
-        let ty: LirType = lir_type(program, param.ty);
+        let ty: LirType = lir_type(program, param.ty, state);
         out.params.push(LirParam {
             name: param.name,
             ty: ty,
