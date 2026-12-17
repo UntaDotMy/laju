@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Added an offline, hash-checked source assembly recipe for the experimental Linux and Windows calculator compiler profiles. It does not build or distribute a compiler.
+
 - Stage 0 freeze v1.1 (`docs/freeze-stage0.md`): bootstrap syntax subset, System V AMD64 ABI, LIR v1, seed manifest requirements, and the exit42 acceptance gate. Contract frozen; no seed artifact exists yet.
 
 - Initial Laju language specification and examples.

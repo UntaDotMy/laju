@@ -1,0 +1,3 @@
+pub fn compile_standalone(source: &[u8], scratch: &mut [u8], out: &mut [u8]) i32 {
+    return compile_standalone_pe64_computed(source, scratch, out);
+}
