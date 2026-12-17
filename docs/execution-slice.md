@@ -63,6 +63,23 @@ definitions, and operands used before definition in block order. A later
 dominance pass may accept a value defined in a dominating predecessor; it
 must never accept a use with no definition.
 
+## Constant-return driver
+
+`src/compiler/driver.laju` exposes an in-memory Linux x86-64 entry point.
+It reuses caller-provided workspace storage, then lexes, parses, checks
+and lowers the input before validating LIR. The ELF writer accepts only
+one parameterless `i32` function whose single reachable block returns its
+sole integer constant. The checker first verifies that the function is
+`main`. Values outside the operating system's `0..=255` exit range fail
+instead of truncating. Nonconstant LIR, extra functions and recovered
+syntax errors do not produce an executable. An existing output buffer is
+never overwritten; failure cannot expose a partially produced output.
+
+This is source-level wiring, not an executable compiler binary. The CLI
+still needs host I/O and actual bootstrap; audit CI only checks that the
+driver and fixtures are present. The temporary seed, three independent
+builds and formal exit42 gate remain unpassed.
+
 ## Acceptance boundary
 
 The diagnostic cases remain written, not executed, until a pinned seed or

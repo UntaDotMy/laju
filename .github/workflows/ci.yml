@@ -94,7 +94,7 @@ jobs:
           test -s docs/execution-slice.md
           test -s docs/seed-manifest.md
           for module in token diagnostics lexer ast parser checker lir \
-              codegen_x64 codegen_arm64 object linker executable lower main; do
+              codegen_x64 codegen_arm64 object linker executable lower driver main; do
             test -s "src/compiler/$module.laju"
           done
           test -s src/std/core.laju
@@ -176,6 +176,11 @@ jobs:
           grep -q 'check_program' src/compiler/checker.laju
           grep -q 'LirTerminator::Branch' src/compiler/lir.laju
           grep -q 'lower_function' src/compiler/lower.laju
+          # Driver fixtures are audited here, not compiled or executed.
+          for fixture in return0 return255 return256 arithmetic-unsupported missing-semicolon; do
+            test -s "tests/exit-slice/$fixture.laju"
+            grep -q "exit-slice/$fixture.laju" tests/README.md
+          done
           if grep -q 'skip_block' src/compiler/parser.laju; then
             echo "Parser must not skip function bodies."
             exit 1

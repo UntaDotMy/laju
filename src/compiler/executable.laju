@@ -1,5 +1,6 @@
 use codegen_x64::emit_linux_exit;
 use diagnostics::EmitError;
+use lir::{LirFunction, LirInstructionKind, LirTerminator, LirType};
 use object::{write_elf64_header_checked, write_elf64_load_header};
 
 // First native vertical slice: a complete Linux x86-64 ELF64 executable
@@ -89,4 +90,74 @@ pub fn write_elf64_exit_executable(code: i32, out: &mut Vec<u8>) Result<usize, E
         return Err(EmitError::ProgramTableOverlapsHeader);
     }
     return Ok(out.len);
+}
+
+// Emit only the exact LIR shape supported by the first native slice.
+// This rejects other instructions, side effects and control flow instead
+// of treating an arbitrary function as a constant.
+pub fn write_elf64_constant_main(
+    function: &LirFunction,
+    out: &mut Vec<u8>,
+) Result<usize, EmitError> {
+    if out.len != 0 {
+        return Err(EmitError::OutputNotEmpty);
+    }
+    if function.params.len != 0 || function.locals.len != 0
+        || function.blocks.len != 1 || function.entry_block != 0
+        || function.instructions.len != 1 || function.call_args.len != 0
+        || function.switch_cases.len != 0 {
+        return Err(EmitError::UnsupportedConstantMain);
+    }
+    match function.return_type {
+        LirType::I32 => {}
+        LirType::Unit => { return Err(EmitError::UnsupportedConstantMain); }
+        LirType::Bool => { return Err(EmitError::UnsupportedConstantMain); }
+        LirType::I64 => { return Err(EmitError::UnsupportedConstantMain); }
+        LirType::Usize => { return Err(EmitError::UnsupportedConstantMain); }
+        LirType::U8 => { return Err(EmitError::UnsupportedConstantMain); }
+        LirType::Pointer => { return Err(EmitError::UnsupportedConstantMain); }
+        LirType::ByteSlice => { return Err(EmitError::UnsupportedConstantMain); }
+    }
+    let block = function.blocks[0];
+    let instruction = function.instructions[0];
+    if !block.reachable || !block.has_terminator || block.instruction_count != 1
+        || block.first_instruction != 0 || instruction.has_next {
+        return Err(EmitError::UnsupportedConstantMain);
+    }
+    match block.terminator {
+        LirTerminator::Return(has_value, result) => {
+            if !has_value {
+                return Err(EmitError::UnsupportedConstantMain);
+            }
+            match instruction.kind {
+                LirInstructionKind::ConstI64(value_id, value) => {
+                    if value_id != result {
+                        return Err(EmitError::UnsupportedConstantMain);
+                    }
+                    // The instruction literal precedes narrowing to i32.
+                    if value < -2147483648 || value > 2147483647 {
+                        return Err(EmitError::UnsupportedConstantMain);
+                    }
+                    return write_elf64_exit_executable(value as i32, out);
+                }
+                LirInstructionKind::ConstBool(id, value) => {}
+                LirInstructionKind::ConstBytes(id, offset) => {}
+                LirInstructionKind::LoadLocal(id, slot) => {}
+                LirInstructionKind::StoreLocal(slot, value) => {}
+                LirInstructionKind::AddrLocal(id, slot) => {}
+                LirInstructionKind::Binary(id, op, left, right) => {}
+                LirInstructionKind::Cast(id, op, operand) => {}
+                LirInstructionKind::Load(id, address) => {}
+                LirInstructionKind::Store(address, value) => {}
+                LirInstructionKind::BoundsCheck(index, len) => {}
+                LirInstructionKind::Call(id, callee, first_arg, arg_count) => {}
+            }
+        }
+        LirTerminator::Jump(target) => {}
+        LirTerminator::Branch(condition, true_block, false_block) => {}
+        LirTerminator::Switch(value, first_case, case_count, default_target) => {}
+        LirTerminator::Trap => {}
+        LirTerminator::Unreachable => {}
+    }
+    return Err(EmitError::UnsupportedConstantMain);
 }

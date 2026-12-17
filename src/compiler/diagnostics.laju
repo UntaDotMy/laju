@@ -188,6 +188,7 @@ pub enum EmitError {
     ProgramTableOverlapsHeader,
     EmptyText,
     ExitCodeOutOfRange(i32),
+    UnsupportedConstantMain,
 }
 
 pub enum LinkError {

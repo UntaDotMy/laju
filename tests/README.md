@@ -67,3 +67,22 @@ compiler stage, and that distinction is part of the record. The first
 executable acceptance test, once a pinned seed exists, is byte
 equality between the Laju implementation output and the golden bytes,
 followed by exit status 42 on Linux x86-64.
+
+## In-memory constant-return driver cases
+
+These are contract fixtures, not executed by audit CI. After a compiler
+stage exists, exercise each through the driver and check the result:
+
+| Input | Expected |
+| --- | --- |
+| `exit42.laju` | 132 bytes matching the golden digest; exits 42 |
+| `canary/return41.laju` | Different executable; exits 41 |
+| `exit-slice/return0.laju` | Exits 0 |
+| `exit-slice/return255.laju` | Exits 255 |
+| `exit-slice/return256.laju` | Reject the out-of-range integer; empty output |
+| `exit-slice/arithmetic-unsupported.laju` | Reject nonconstant LIR; empty output |
+| `exit-slice/missing-semicolon.laju` | LAJU-E101; empty output |
+
+Also reuse the same workspace after an error and confirm a valid input
+succeeds. With a nonempty output sentinel, compilation must return
+`OutputNotEmpty` without modifying any byte.

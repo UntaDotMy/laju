@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- In-memory Linux x86-64 constant-return driver connecting the frontend,
+  validated LIR, and ELF writer. Range, invalid input, and output sentinel
+  behavior are specified; the driver still awaits execution by a compiler
+  stage and no seed or exit42 gate pass is claimed.
+
 - Executable compiler slice in Laju source: structured diagnostics with
   stable codes and spans, arena syntax tree, recursive-descent parser with
   missing-semicolon recovery, lexical name resolution and exact type
