@@ -99,7 +99,7 @@ fn keyword(source: &[u8], build: &mut Build, wanted: &[u8]) {
 }
 
 // Nonzero result: low 16 bits are the scratch code offset, high 16 bits
-// are the arity. Scratch is at most 64 KiB and table entries are committed
+// are the i32 arity (0..2) or byte-predicate signature (3). Entries are committed
 // only after emitting a nonempty helper, so its starting offset fits.
 fn lookup(source: &[u8], build: &Build, scratch: &[u8]) usize {
     var index: usize = 0;
@@ -293,6 +293,8 @@ fn atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
         build.bad = true; return;
     }
     let arity: usize = helper >> 16;
+    // Signature 3 returns bool and is only callable in a condition.
+    if arity > 2 { build.bad = true; return; }
     if arity == 0 {
         expect(source, build, 41);
     } else {
@@ -816,6 +818,32 @@ fn emit_operand_compare(build: &mut Build, scratch: &mut [u8], saved: usize) {
 
 fn compare_and_branch(source: &[u8], build: &mut Build, scratch: &mut [u8],
     test: &mut Comparison) {
+    // A bool predicate is a condition on its own, never an i32 operand.
+    // Probe without consuming an ordinary name or shadowing a local.
+    let original: usize = build.cursor;
+    if word(source, build) {
+        let helper: usize = lookup(source, build, scratch);
+        if helper >> 16 == 3 && parameter_index(source, build) == 0
+            && local_index(source, build, scratch) == 0 {
+            expect(source, build, 40);
+            space(source, build);
+            // No implicit conversion from i32 variables or expressions.
+            if !digit(peek(source, build)) { build.bad = true; return; }
+            let value: i32 = decimal(source, build);
+            expect(source, build, 41);
+            if build.bad || value > 255 { build.bad = true; return; }
+            emit(build, scratch, 0xBF); immediate(build, scratch, value as u32);
+            emit_call(build, scratch, helper & 65535);
+            emit(build, scratch, 0x85); emit(build, scratch, 0xC0); // test eax,eax
+            emit(build, scratch, 0x0F); emit(build, scratch, 0x84); // je false
+            test.jump = build.next;
+            immediate(build, scratch, 0);
+            test.known = false; test.value = false;
+            build.known_i32 = false;
+            return;
+        }
+    }
+    build.cursor = original;
     expression(source, build, scratch);
     let left_known: bool = build.known_i32;
     let left: i32 = build.known_value;
@@ -896,9 +924,9 @@ fn reserved(source: &[u8], build: &Build) bool {
         || word_is(source, build, "main");
 }
 
-fn read_parameter(source: &[u8], build: &mut Build) {
+fn read_parameter(source: &[u8], build: &mut Build) bool {
     if !word(source, build) || reserved(source, build) || parameter_index(source, build) != 0 {
-        build.bad = true; return;
+        build.bad = true; return false;
     }
     if build.parameters == 0 {
         build.first_parameter_start = build.word_start;
@@ -909,7 +937,10 @@ fn read_parameter(source: &[u8], build: &mut Build) {
     }
     build.parameters = build.parameters + 1;
     expect(source, build, 58);
-    keyword(source, build, "i32");
+    if !word(source, build) { build.bad = true; return false; }
+    if word_is(source, build, "u8") { return true; }
+    if !word_is(source, build, "i32") { build.bad = true; }
+    return false;
 }
 
 fn open_body(source: &[u8], build: &mut Build, scratch: &[u8]) bool {
@@ -1019,8 +1050,82 @@ fn emit_stack_frame(build: &mut Build, scratch: &mut [u8], bytes: u8) {
     emit(build, scratch, 0xEC); emit(build, scratch, bytes); // sub rsp, bytes
 }
 
+// In the single-file profile pub changes visibility but not machine code.
+// Consume it only once and only directly before the declaration keyword.
+fn function_prefix(source: &[u8], build: &mut Build) {
+    if !word(source, build) { build.bad = true; return; }
+    if word_is(source, build, "pub") { keyword(source, build, "fn"); return; }
+    if !word_is(source, build, "fn") { build.bad = true; }
+}
+
+// 0..255 is an immediate; 256 stands for the sole u8 parameter.
+fn predicate_operand(source: &[u8], build: &mut Build) i32 {
+    space(source, build);
+    if digit(peek(source, build)) {
+        let value: i32 = decimal(source, build);
+        if value > 255 { build.bad = true; }
+        return value;
+    }
+    if !word(source, build) || parameter_index(source, build) != 1 {
+        build.bad = true;
+    }
+    return 256;
+}
+
+// A general bounded grammar: comparisons of the byte argument and/or
+// byte literals, joined by short-circuit &&. Both sides of every && are
+// validated even if a prior comparison is statically false. No i32 or
+// arbitrary bit pattern is treated as a boolean. The integer ABI carries
+// the already range-checked argument, and only 0/1 leaves this function.
+fn emit_byte_predicate(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    keyword(source, build, "bool");
+    expect(source, build, 123);
+    keyword(source, build, "return");
+    var pending: usize = 0;
+    var more: bool = true;
+    while more && !build.bad {
+        let left: i32 = predicate_operand(source, build);
+        let inverse: u8 = false_branch(source, build);
+        let right: i32 = predicate_operand(source, build);
+        if build.bad { return; }
+        if left == 256 {
+            emit(build, scratch, 0x89); emit(build, scratch, 0xF8); // mov eax,edi
+        } else {
+            emit(build, scratch, 0xB8); immediate(build, scratch, left as u32);
+        }
+        if right == 256 {
+            emit(build, scratch, 0x39); emit(build, scratch, 0xF8); // cmp eax,edi
+        } else {
+            emit(build, scratch, 0x3D); immediate(build, scratch, right as u32);
+        }
+        // Both operands are in 0..255: signed and unsigned i32 order agree.
+        emit(build, scratch, 0x0F); emit(build, scratch, inverse);
+        let slot: usize = build.next;
+        immediate(build, scratch, pending as u32);
+        if build.bad { return; }
+        pending = slot;
+        more = take(source, build, 38);
+        if more {
+            if peek(source, build) != 38 { build.bad = true; return; }
+            build.cursor = build.cursor + 1;
+        }
+    }
+    expect(source, build, 59); expect(source, build, 125);
+    if build.bad { return; }
+    emit(build, scratch, 0xB8); immediate(build, scratch, 1);
+    emit(build, scratch, 0xC3); // true
+    let no: usize = build.next;
+    emit(build, scratch, 0x31); emit(build, scratch, 0xC0);
+    emit(build, scratch, 0xC3); // false
+    while pending != 0 && !build.bad {
+        let previous: usize = get32(scratch, pending) as usize;
+        patch_branch(build, scratch, pending, no);
+        pending = previous;
+    }
+}
+
 fn emit_function(source: &[u8], build: &mut Build, scratch: &mut [u8]) usize {
-    keyword(source, build, "fn");
+    function_prefix(source, build);
     if !word(source, build) || build.functions == 64 || lookup(source, build, scratch) != 0
         || reserved(source, build) {
         build.bad = true; return 0;
@@ -1029,12 +1134,26 @@ fn emit_function(source: &[u8], build: &mut Build, scratch: &mut [u8]) usize {
     let size: usize = build.word_size;
     build.parameters = 0;
     expect(source, build, 40);
+    var byte_predicate: bool = false;
     if !take(source, build, 41) {
-        read_parameter(source, build);
+        byte_predicate = read_parameter(source, build);
         if !build.bad && take(source, build, 44) {
-            read_parameter(source, build);
+            let second_byte: bool = read_parameter(source, build);
+            if byte_predicate || second_byte { build.bad = true; return 0; }
         }
         expect(source, build, 41);
+    }
+    if byte_predicate {
+        let start: usize = build.next;
+        emit_byte_predicate(source, build, scratch);
+        if build.bad { return 0; }
+        let slot: usize = build.functions * 12;
+        put32(scratch, slot, name as u32); put32(scratch, slot + 4, size as u32);
+        // 3 cannot be confused with an i32 function's arity (0, 1 or 2).
+        put32(scratch, slot + 8, (start as u32) | ((3 as u32) << 16));
+        build.functions = build.functions + 1;
+        build.parameters = 0;
+        return start;
     }
     keyword(source, build, "i32");
     let has_locals: bool = open_body(source, build, scratch);
@@ -1143,7 +1262,7 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], output: &mut [u8]) 
     var is_main: bool = false;
     while !build.bad && build.cursor < source.len && !is_main {
         let start: usize = build.cursor;
-        keyword(source, &mut build, "fn");
+        function_prefix(source, &mut build);
         if !word(source, &mut build) { return -1; }
         is_main = word_is(source, &build, "main");
         if !is_main {

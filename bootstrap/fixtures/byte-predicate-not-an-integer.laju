@@ -1,0 +1,6 @@
+fn small(value: u8) bool {
+    return value < 10;
+}
+fn main() i32 {
+    return small(4) + 1;
+}

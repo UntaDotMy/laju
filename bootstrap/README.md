@@ -12,7 +12,7 @@ buffer. The scratch buffer may change. No I/O, hidden allocation, system
 assembler, linker, libc, or external compiler is part of the implementation.
 
 The experimental grammar is deliberately narrower than frozen Laju v1:
-up to 64 named helpers returning `i32`, each with zero, one, or two
+up to 64 named helpers total. Ordinary helpers return `i32`, with zero, one, or two
 explicitly typed `i32` parameters. The zero-argument `fn main() i32` is
 last. Each body starts with zero or more initialized `let name: i32 = expression;`
 or `var name: i32 = expression;` declarations, then zero or more assignments
@@ -37,7 +37,7 @@ operators, and `if` statements are not part of this prototype yet. Group
 arithmetic operands if needed; parentheses around an entire comparison
 are not supported.
 
-Calls require exactly the declared number of `i32` arguments, evaluated
+Ordinary helper calls require exactly the declared number of `i32` arguments, evaluated
 left to right. Parameters cannot be assigned or called as functions;
 duplicate or reserved names, other parameter types, forward or recursive
 calls, and trailing items are rejected. Parameters arrive in Linux x86-64
@@ -420,3 +420,50 @@ checks left-to-right literal output. Expect stdout `AB`, empty stderr
 and exit 42 on native Linux. The emitted bytes of programs using the
 optimized form can change; the 132-byte literal-only golden stays
 unchanged. This is not a qualified bootstrap or Windows claim.
+
+### Public functions and byte predicates (Linux experimental profile)
+
+Single-file declarations may spell either `fn` or `pub fn`, including
+`main`. This adds no module exports, import resolution or new link mode.
+There is also one checked scalar signature beyond the ordinary `i32`
+functions: a helper with exactly one named `u8` parameter returning
+`bool`. Its one return expression compares its parameter or decimal byte
+literals with `== != < <= > >=`, optionally joining comparisons with
+short-circuit `&&`. Only 0 through 255 may be byte operands. Both sides of
+every conjunction must be well-typed, including unreachable operands.
+
+A call to a previously declared byte predicate is accepted as the complete
+condition of an `if` or `while`; its single argument must be a decimal byte
+literal. There is no implicit narrowing of an `i32` value and no implicit
+conversion of the resulting boolean to an integer. General byte variables,
+value-level Boolean arithmetic, disjunction, arbitrary Boolean calls,
+parenthesized Boolean expressions and multiple typed parameters are beyond
+this slice. No byte or Boolean support is implied for the Windows profile.
+
+The body and signature of `src/compiler/lexer.laju::is_digit` can now be
+compiled verbatim. `bootstrap/fixtures/lexer-is-digit.laju` places that
+definition above a boundary-checking main which must exit 42. The three
+`byte-predicate-*.laju` rejection fixtures must not produce an executable.
+For a complete-domain native check with an independently built stdio compiler
+in `$STAGE0` (absolute path), run the following from the checkout root.
+It extracts the real lexer routine for every program, not a rewritten model.
+
+```sh
+set -eu
+d=$(mktemp -d)
+trap 'rm -f "$d/main" "$d/input" "$d/routine"; rmdir "$d"' EXIT
+sed -n '/^pub fn is_digit(/,/^}/p' src/compiler/lexer.laju > "$d/routine"
+test -s "$d/routine"
+for v in $(seq 0 255); do
+  cat "$d/routine" > "$d/input"
+  printf 'fn main() i32 { return if is_digit(%s) { 1 } else { 0 }; }\n' "$v" >> "$d/input"
+  "$STAGE0" < "$d/input" > "$d/main"
+  chmod u+x "$d/main"
+  actual=0; "$d/main" || actual=$?
+  want=0; if [ "$v" -ge 48 ] && [ "$v" -le 57 ]; then want=1; fi
+  test "$actual" = "$want"
+done
+```
+
+This is native execution of one lexer function, not execution of the entire
+lexer, parser or compiler driver. The tested seed remains experimental.
