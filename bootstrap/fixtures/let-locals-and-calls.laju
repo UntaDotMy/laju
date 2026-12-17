@@ -1,0 +1,17 @@
+fn half(value: i32) i32 {
+    let divisor: i32 = 2;
+    return value / divisor;
+}
+
+fn calculate(left: i32, right: i32) i32 {
+    let ratio: i32 = left / right;
+    let saved: i32 = half(left);
+    return saved + ratio - 21;
+}
+
+fn main() i32 {
+    let first: i32 = 84;
+    let second: i32 = 2 + 2;
+    let result: i32 = calculate(first, second);
+    return result;
+}

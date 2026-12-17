@@ -1,0 +1,8 @@
+fn choose(value: i32) i32 {
+    let value: i32 = 42;
+    return value;
+}
+
+fn main() i32 {
+    return choose(3);
+}

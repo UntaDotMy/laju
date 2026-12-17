@@ -12,10 +12,11 @@ buffer. The scratch buffer may change. No I/O, hidden allocation, system
 assembler, linker, libc, or external compiler is part of the implementation.
 
 The experimental grammar is deliberately narrower than frozen Laju v1:
-up to 64 named helpers returning `i32`, each with a single return expression
-and zero, one, or two explicitly typed `i32` parameters. The zero-argument
-`fn main() i32 { return expression; }` is last. Expressions can contain
-decimal literals, parameter reads, calls to previously declared helpers,
+up to 64 named helpers returning `i32`, each with zero, one, or two
+explicitly typed `i32` parameters. The zero-argument `fn main() i32` is
+last. Each body contains one return expression preceded by zero or more
+immutable `let name: i32 = expression;` declarations. Expressions can contain
+decimal literals, local and parameter reads, calls to previously declared helpers,
 parentheses, and left-associative addition, subtraction, multiplication and
 checked signed division. Division truncates toward zero and shares
 multiplication's precedence; remainder is not supported.
@@ -23,18 +24,28 @@ multiplication's precedence; remainder is not supported.
 Calls require exactly the declared number of `i32` arguments, evaluated
 left to right. Parameters cannot be assigned or called as functions;
 duplicate or reserved names, other parameter types, forward or recursive
-calls, and trailing items are rejected. Parameter storage uses the Linux
-x86-64 System V integer argument registers and frame slots.
+calls, and trailing items are rejected. Parameters arrive in Linux x86-64
+System V integer argument registers and are spilled to frame slots.
+
+Each body has a single lexical scope with up to 16 local slots. A name is
+visible only after its initializer, and may not duplicate a local or hide
+a parameter in that body. Only `i32` declarations are accepted; assignment,
+nested blocks, and forward local reads are rejected. Functions with locals
+reserve one 80-byte frame; a local uses a four-byte slot. Initializers run
+in source order, and a local read is not folded even if its initializer
+is a constant.
 
 ASCII whitespace and line comments are recognized. Input and scratch are
 each bounded at 64 KiB. Parentheses and argument-bearing calls share the
-depth limit of 32. The first 768 scratch bytes are the symbol table;
-the remaining space holds the staged ELF.
+depth limit of 32. The first 768 scratch bytes are the helper symbol table;
+the staged ELF grows above it. While emitting a body with locals, the last
+128 scratch bytes hold its name spans; that tail is reclaimed after each
+helper.
 
 A main return expression made only of decimal literals, parentheses and the
 supported arithmetic rejects a known, non-overflowing result outside 0–255
-at compile time. With no helper functions, a valid bare literal emits the compact,
-historical 132-byte ELF for any status 0–255. That layout retains the historical
+at compile time. With no helper functions or local declarations, a valid bare
+literal emits the compact, historical 132-byte ELF for any status 0–255. That layout retains the historical
 `e_shentsize=64` despite there being no section table and `p_paddr=0x4000` despite
 `p_vaddr=0x400000`. Linux uses the virtual address for this userspace load.
 General expressions use normal code generation and a runtime status check.
@@ -67,6 +78,11 @@ match the 132-byte literal layout.
   division and parameter reads after calls and division.
 - `parameter-arity-mismatch.laju`, `parameter-type-mismatch.laju`, and
   `parameter-value-not-callable.laju`: reject before writing output.
+- `let-locals-and-calls.laju`: exits 42 using locals in main and helpers.
+- `let-before-declaration.laju` and `let-shadow-parameter.laju`: reject without
+  writing output.
+- `let-init-trap.laju`: exits 101 even though the return does not use the
+  overflowing initializer.
 
 The preceding main-expression milestone used an external test-only
 source-translation harness that checked 364 deterministic
@@ -124,6 +140,24 @@ success. Disassembly of the nested fixture confirmed 16-byte stack alignment
 at all five calls and a balanced frame at each of the three helper returns.
 The canonical exit42 and return41 binaries were unchanged. This is an
 unqualified native prototype replay, not a calculator CLI or release.
+
+### Lexical local native replay
+
+On one Linux x86-64 worker, the rebuilt scratch seed compiled the exact
+local-declaration source twice to identical native Stage0. Source SHA-256:
+`a044aabf65fd25f8c28d562444ba9c4c2ab7025bc0cfec066278863526c2d034`.
+Stage0 ELF SHA-256:
+`2d968958d894f73d2b233a7d725713f48c2d5fda9e3ebb14b0528e4109a0be01`.
+
+The resulting Stage0 compiled and ran 425 legacy cases byte-identical to the
+preceding compiler and 161 local-declaration cases. Forty-four rejections
+produced no output. The native buffer API retained sentinels on invalid
+scope or insufficient scratch and preserved bytes beyond a successful
+write. A disassembly walk checked 16-byte alignment at four calls and
+balanced returns from three helpers in a local/call fixture. Near-capacity
+cases verified that a new declaration scope cannot overwrite earlier code
+when reserving its scratch tail. The exit42 and return41 bytes were unchanged.
+These are native prototype tests, not a self-hosted build or a calculator CLI.
 
 The next executable milestone must implement host argv/read/write/exit and
 pin a source-shaped bootstrap input plus an independently auditable Seed A

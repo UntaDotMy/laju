@@ -1,0 +1,4 @@
+fn main() i32 {
+    let unused: i32 = 2147483647 + 1;
+    return 42;
+}

@@ -5,6 +5,7 @@ struct Build {
     word_start: usize,
     word_size: usize,
     next: usize,
+    limit: usize,
     functions: usize,
     stack: usize,
     depth: usize,
@@ -16,6 +17,7 @@ struct Build {
     first_parameter_size: usize,
     second_parameter_start: usize,
     second_parameter_size: usize,
+    locals: usize,
 }
 
 fn peek(source: &[u8], build: &Build) u8 {
@@ -118,7 +120,7 @@ fn put32(bytes: &mut [u8], offset: usize, value: u32) {
 }
 
 fn emit(build: &mut Build, scratch: &mut [u8], ch: u8) {
-    if build.next == scratch.len {
+    if build.next >= build.limit {
         build.bad = true;
         return;
     }
@@ -184,6 +186,25 @@ fn parameter_index(source: &[u8], build: &Build) usize {
     return 0;
 }
 
+fn local_index(source: &[u8], build: &Build, scratch: &[u8]) usize {
+    var index: usize = 0;
+    while index < build.locals {
+        let slot: usize = build.limit + index * 8;
+        let size: usize = get32(scratch, slot + 4) as usize;
+        if size == build.word_size
+            && same(source, build.word_start, source, get32(scratch, slot) as usize, size) {
+            return index + 1;
+        }
+        index = index + 1;
+    }
+    return 0;
+}
+
+// Parameters use rbp-4 and rbp-8; local slots 1..16 use rbp-12..rbp-72.
+fn local_displacement(index: usize) u8 {
+    return (248 - index * 4) as u8;
+}
+
 fn emit_arguments(source: &[u8], build: &mut Build, scratch: &mut [u8], arity: usize) {
     expression(source, build, scratch);
     if build.bad { return; }
@@ -230,18 +251,23 @@ fn atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
         build.bad = true; return;
     }
     let parameter: usize = parameter_index(source, build);
+    let local: usize = local_index(source, build, scratch);
     if !take(source, build, 40) {
-        if parameter == 0 { build.bad = true; return; }
-        emit(build, scratch, 0x8B); emit(build, scratch, 0x45); // mov eax, [rbp-disp]
-        if parameter == 1 {
-            emit(build, scratch, 0xFC);
+        if parameter == 0 && local == 0 { build.bad = true; return; }
+        emit(build, scratch, 0x8B); emit(build, scratch, 0x45); // mov eax, [rbp+disp8]
+        if local != 0 {
+            emit(build, scratch, local_displacement(local));
         } else {
-            emit(build, scratch, 0xF8);
+            if parameter == 1 {
+                emit(build, scratch, 0xFC);
+            } else {
+                emit(build, scratch, 0xF8);
+            }
         }
         return;
     }
     let helper: usize = lookup(source, build, scratch);
-    if parameter != 0 || helper == 0 {
+    if parameter != 0 || local != 0 || helper == 0 {
         build.bad = true; return;
     }
     let arity: usize = helper >> 16;
@@ -414,6 +440,56 @@ fn read_parameter(source: &[u8], build: &mut Build) {
     keyword(source, build, "i32");
 }
 
+fn open_body(source: &[u8], build: &mut Build, scratch: &[u8]) bool {
+    expect(source, build, 123);
+    if build.bad || !word(source, build) { build.bad = true; return false; }
+    if !word_is(source, build, "let") { return false; }
+    // Scratch is at least 888 bytes. A body with locals owns 16 name spans
+    // in the last 128 bytes until its code is emitted; earlier code cannot
+    // overlap this tail. Emit checks the reduced limit before each write.
+    let limit: usize = scratch.len - 128;
+    if build.next > limit { build.bad = true; return false; }
+    build.limit = limit;
+    return true;
+}
+
+fn read_local(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    if build.locals == 16 || !word(source, build) || reserved(source, build)
+        || parameter_index(source, build) != 0 || local_index(source, build, scratch) != 0 {
+        build.bad = true; return;
+    }
+    let start: usize = build.word_start;
+    let size: usize = build.word_size;
+    expect(source, build, 58);
+    keyword(source, build, "i32");
+    expect(source, build, 61);
+    if build.bad { return; }
+    expression(source, build, scratch);
+    expect(source, build, 59);
+    if build.bad { return; }
+    emit(build, scratch, 0x89); emit(build, scratch, 0x45); // mov [rbp+disp8], eax
+    emit(build, scratch, local_displacement(build.locals + 1));
+    if build.bad { return; }
+    // Only earlier declarations are visible while parsing this initializer.
+    let slot: usize = build.limit + build.locals * 8;
+    put32(scratch, slot, start as u32);
+    put32(scratch, slot + 4, size as u32);
+    build.locals = build.locals + 1;
+}
+
+fn read_until_return(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    while !build.bad && word_is(source, build, "let") {
+        read_local(source, build, scratch);
+        if !build.bad && !word(source, build) { build.bad = true; }
+    }
+    if !build.bad && !word_is(source, build, "return") { build.bad = true; }
+}
+
+fn emit_stack_frame(build: &mut Build, scratch: &mut [u8], bytes: u8) {
+    emit(build, scratch, 0x48); emit(build, scratch, 0x83);
+    emit(build, scratch, 0xEC); emit(build, scratch, bytes); // sub rsp, bytes
+}
+
 fn emit_function(source: &[u8], build: &mut Build, scratch: &mut [u8]) usize {
     keyword(source, build, "fn");
     if !word(source, build) || build.functions == 64 || lookup(source, build, scratch) != 0
@@ -432,17 +508,19 @@ fn emit_function(source: &[u8], build: &mut Build, scratch: &mut [u8]) usize {
         expect(source, build, 41);
     }
     keyword(source, build, "i32");
-    expect(source, build, 123);
-    keyword(source, build, "return");
+    let has_locals: bool = open_body(source, build, scratch);
+    if build.bad { return 0; }
     let position: usize = build.next;
     emit(build, scratch, 0x55); emit(build, scratch, 0x48);
     emit(build, scratch, 0x89); emit(build, scratch, 0xE5);
-    // Spill i32 parameters into a 16-byte frame. This keeps the call
-    // alignment unchanged and preserves values across nested helper calls
-    // and division, which may clobber the incoming argument registers.
+    // Both frame sizes preserve 16-byte call alignment. Spilling parameters
+    // protects the incoming registers from nested calls and division.
+    if has_locals {
+        emit_stack_frame(build, scratch, 80);
+    } else {
+        if build.parameters != 0 { emit_stack_frame(build, scratch, 16); }
+    }
     if build.parameters != 0 {
-        emit(build, scratch, 0x48); emit(build, scratch, 0x83);
-        emit(build, scratch, 0xEC); emit(build, scratch, 16);   // sub rsp, 16
         emit(build, scratch, 0x89); emit(build, scratch, 0x7D);
         emit(build, scratch, 0xFC);                          // mov [rbp-4], edi
         if build.parameters == 2 {
@@ -450,22 +528,25 @@ fn emit_function(source: &[u8], build: &mut Build, scratch: &mut [u8]) usize {
             emit(build, scratch, 0xF8);                      // mov [rbp-8], esi
         }
     }
+    read_until_return(source, build, scratch);
     expression(source, build, scratch);
     expect(source, build, 59);
     expect(source, build, 125);
-    if build.parameters == 0 {
+    if !has_locals && build.parameters == 0 {
         emit(build, scratch, 0x5D); // pop rbp
     } else {
         emit(build, scratch, 0xC9); // leave
     }
     emit(build, scratch, 0xC3);
-    if build.bad { return 0; }
+    if build.bad || build.stack != 0 { build.bad = true; return 0; }
     let slot: usize = build.functions * 12;
     put32(scratch, slot, name as u32);
     put32(scratch, slot + 4, size as u32);
     put32(scratch, slot + 8, (position as u32) | ((build.parameters as u32) << 16));
     build.functions = build.functions + 1;
     build.parameters = 0;
+    build.locals = 0;
+    build.limit = scratch.len;
     return position;
 }
 
@@ -501,6 +582,7 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], output: &mut [u8]) 
     if source.len > 65536 || scratch.len < 888 || scratch.len > 65536 { return -1; }
     var build: Build = Build {
         cursor: 0, word_start: 0, word_size: 0, next: 888,
+        limit: scratch.len, locals: 0,
         functions: 0, stack: 0, depth: 0, bad: false,
         known_i32: false, known_value: 0,
         parameters: 0,
@@ -524,13 +606,19 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], output: &mut [u8]) 
     expect(source, &mut build, 40);
     expect(source, &mut build, 41);
     keyword(source, &mut build, "i32");
-    expect(source, &mut build, 123);
-    keyword(source, &mut build, "return");
+    let has_locals: bool = open_body(source, &mut build, scratch);
     if build.bad { return -1; }
 
-    // Linux initializes _start with a 16-byte-aligned stack. General
-    // expressions use the same call alignment bookkeeping as helper bodies.
+    // Linux initializes _start with a 16-byte-aligned stack. Save its base
+    // without pushing an rbp for a caller: main exits and never returns.
     let entry: usize = build.next - 768;
+    if has_locals {
+        emit(&mut build, scratch, 0x48); emit(&mut build, scratch, 0x89);
+        emit(&mut build, scratch, 0xE5); // mov rbp, rsp
+        emit_stack_frame(&mut build, scratch, 80);
+    }
+    read_until_return(source, &mut build, scratch);
+    if build.bad { return -1; }
     space(source, &mut build);
     let expression_start: usize = build.cursor;
     var literal_exit: bool = false;
@@ -564,7 +652,7 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], output: &mut [u8]) 
         && (build.known_value < 0 || build.known_value > 255) { return -1; }
     let length: usize = build.next - 768;
     if build.bad || output.len < length { return -1; }
-    elf(scratch, length as u32, entry as u32, literal_exit && build.functions == 0);
+    elf(scratch, length as u32, entry as u32, literal_exit && build.functions == 0 && !has_locals);
     var index: usize = 0;
     while index < length {
         output[index] = scratch[768 + index];
