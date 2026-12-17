@@ -1,0 +1,1271 @@
+use ast::{BinaryOp, ExprKind, Program, StmtKind, TypeKind, UnaryOp};
+use diagnostics::Span;
+use lir::{
+    LirBinaryOp, LirBlock, LirCallArg, LirCastOp, LirFunction,
+    LirInstruction, LirInstructionKind, LirLocal, LirParam, LirTerminator,
+    LirType, LirValue,
+};
+
+// Lowering from checked syntax to LIR v1 for the executable slice. The
+// checker must run first; lowering still fails closed on unsupported
+// constructs by clearing LowerState.ok instead of emitting a guessed
+// program. Mutable bindings use stack slots, expression results are SSA.
+pub struct LowerLocal {
+    name: Span,
+    ty: LirType,
+    slot: usize,
+    depth: usize,
+}
+
+pub struct LowerState {
+    arg_scratch: Vec<LirValue>,
+    next_value: usize,
+    current_block: usize,
+    last_instruction: usize,
+    has_last_instruction: bool,
+    current_terminated: bool,
+    loop_header: usize,
+    loop_exit: usize,
+    has_loop: bool,
+    ok: bool,
+}
+
+fn spans_equal(source: &[u8], left: Span, right: Span) bool {
+    if left.len != right.len {
+        return false;
+    }
+    var i: usize = 0;
+    while i < left.len {
+        if source[left.start + i] != source[right.start + i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// A failed mapping leaves only a placeholder in the work arena. The caller
+// must discard the LIR when lower_function returns false.
+fn lir_type(program: &Program, ty: usize, state: &mut LowerState) LirType {
+    if ty >= program.types.len {
+        state.ok = false;
+        return LirType::Unit;
+    }
+    match program.types[ty].kind {
+        TypeKind::Unit => { return LirType::Unit; }
+        TypeKind::Bool => { return LirType::Bool; }
+        TypeKind::I8 => {
+            state.ok = false;
+            return LirType::Unit;
+        }
+        TypeKind::I16 => {
+            state.ok = false;
+            return LirType::Unit;
+        }
+        TypeKind::I32 => { return LirType::I32; }
+        TypeKind::I64 => { return LirType::I64; }
+        TypeKind::U8 => {
+            state.ok = false;
+            return LirType::Unit;
+        }
+        TypeKind::U16 => {
+            state.ok = false;
+            return LirType::Unit;
+        }
+        TypeKind::U32 => {
+            state.ok = false;
+            return LirType::Unit;
+        }
+        TypeKind::U64 => {
+            state.ok = false;
+            return LirType::Unit;
+        }
+        TypeKind::Usize => { return LirType::Usize; }
+        TypeKind::ByteSlice => { return LirType::ByteSlice; }
+        TypeKind::MutByteSlice => { return LirType::ByteSlice; }
+        TypeKind::Named(span) => { return LirType::Pointer; }
+        TypeKind::Generic(span, first, count) => {
+            return LirType::Pointer;
+        }
+        TypeKind::Reference(inner) => { return LirType::Pointer; }
+        TypeKind::MutReference(inner) => { return LirType::Pointer; }
+        TypeKind::Pointer(inner) => { return LirType::Pointer; }
+        TypeKind::Slice(inner) => { return LirType::ByteSlice; }
+        TypeKind::MutSlice(inner) => { return LirType::ByteSlice; }
+        TypeKind::Array(inner, length) => { return LirType::Pointer; }
+    }
+}
+
+fn create_block(
+    out: &mut LirFunction,
+    span: Span,
+) usize {
+    let index: usize = out.blocks.len;
+    out.blocks.push(LirBlock {
+        first_instruction: 0,
+        instruction_count: 0,
+        terminator: LirTerminator::Unreachable,
+        has_terminator: false,
+        reachable: true,
+        span: span,
+    });
+    return index;
+}
+
+fn set_current_block(
+    out: &mut LirFunction,
+    state: &mut LowerState,
+    block: usize,
+) {
+    state.current_block = block;
+    state.current_terminated = out.blocks[block].has_terminator;
+    state.has_last_instruction = false;
+    state.last_instruction = 0;
+    var instruction: usize = out.blocks[block].first_instruction;
+    var seen: usize = 0;
+    while seen < out.blocks[block].instruction_count
+        && instruction < out.instructions.len {
+        state.last_instruction = instruction;
+        state.has_last_instruction = true;
+        if out.instructions[instruction].has_next {
+            instruction = out.instructions[instruction].next;
+        }
+        seen = seen + 1;
+    }
+}
+
+fn append_instruction(
+    out: &mut LirFunction,
+    state: &mut LowerState,
+    kind: LirInstructionKind,
+    span: Span,
+) {
+    if state.current_terminated {
+        let block: usize = create_block(out, span);
+        out.blocks[block].reachable = false;
+        set_current_block(out, state, block);
+    }
+    let index: usize = out.instructions.len;
+    out.instructions.push(LirInstruction {
+        kind: kind,
+        span: span,
+        next: 0,
+        has_next: false,
+    });
+    if out.blocks[state.current_block].instruction_count == 0 {
+        out.blocks[state.current_block].first_instruction = index;
+    } else if state.has_last_instruction {
+        out.instructions[state.last_instruction].next = index;
+        out.instructions[state.last_instruction].has_next = true;
+    }
+    out.blocks[state.current_block].instruction_count =
+        out.blocks[state.current_block].instruction_count + 1;
+    state.last_instruction = index;
+    state.has_last_instruction = true;
+}
+
+fn set_terminator(
+    out: &mut LirFunction,
+    state: &mut LowerState,
+    terminator: LirTerminator,
+) {
+    if state.current_terminated {
+        let block: usize = create_block(out, out.blocks[state.current_block].span);
+        out.blocks[block].reachable = false;
+        set_current_block(out, state, block);
+    }
+    out.blocks[state.current_block].terminator = terminator;
+    out.blocks[state.current_block].has_terminator = true;
+    state.current_terminated = true;
+}
+
+fn fresh_value(state: &mut LowerState, ty: LirType) LirValue {
+    let value: LirValue = LirValue { id: state.next_value, ty: ty };
+    state.next_value = state.next_value + 1;
+    return value;
+}
+
+fn find_local(
+    source: &[u8],
+    locals: &[LowerLocal],
+    name: Span,
+) usize {
+    var i: usize = locals.len;
+    while i > 0 {
+        i = i - 1;
+        if spans_equal(source, locals[i].name, name) {
+            return i;
+        }
+    }
+    return locals.len;
+}
+
+fn find_function(
+    source: &[u8],
+    program: &Program,
+    name: Span,
+) usize {
+    var i: usize = 0;
+    while i < program.functions.len {
+        if spans_equal(source, program.functions[i].name, name) {
+            return i;
+        }
+        i = i + 1;
+    }
+    return program.functions.len;
+}
+
+fn is_unsigned(ty: LirType) bool {
+    match ty {
+        LirType::Usize => { return true; }
+        LirType::U8 => { return true; }
+        LirType::Pointer => { return true; }
+        LirType::Unit => { return false; }
+        LirType::Bool => { return false; }
+        LirType::I32 => { return false; }
+        LirType::I64 => { return false; }
+        LirType::ByteSlice => { return false; }
+    }
+}
+
+fn lower_binary_op(op: BinaryOp, ty: LirType) LirBinaryOp {
+    match op {
+        BinaryOp::Add => { return LirBinaryOp::Add; }
+        BinaryOp::Sub => { return LirBinaryOp::Sub; }
+        BinaryOp::Mul => { return LirBinaryOp::Mul; }
+        BinaryOp::Div => {
+            if is_unsigned(ty) { return LirBinaryOp::DivU; }
+            return LirBinaryOp::DivS;
+        }
+        BinaryOp::Mod => {
+            if is_unsigned(ty) { return LirBinaryOp::RemU; }
+            return LirBinaryOp::RemS;
+        }
+        BinaryOp::Eq => { return LirBinaryOp::CmpEq; }
+        BinaryOp::NotEq => { return LirBinaryOp::CmpNe; }
+        BinaryOp::Lt => {
+            if is_unsigned(ty) { return LirBinaryOp::CmpLtU; }
+            return LirBinaryOp::CmpLtS;
+        }
+        BinaryOp::LtEq => {
+            if is_unsigned(ty) { return LirBinaryOp::CmpLeU; }
+            return LirBinaryOp::CmpLeS;
+        }
+        BinaryOp::Gt => {
+            if is_unsigned(ty) { return LirBinaryOp::CmpLtU; }
+            return LirBinaryOp::CmpLtS;
+        }
+        BinaryOp::GtEq => {
+            if is_unsigned(ty) { return LirBinaryOp::CmpLeU; }
+            return LirBinaryOp::CmpLeS;
+        }
+        BinaryOp::And => { return LirBinaryOp::And; }
+        BinaryOp::Or => { return LirBinaryOp::Or; }
+        BinaryOp::BitAnd => { return LirBinaryOp::And; }
+        BinaryOp::BitOr => { return LirBinaryOp::Or; }
+        BinaryOp::BitXor => { return LirBinaryOp::Xor; }
+        BinaryOp::ShiftLeft => { return LirBinaryOp::Shl; }
+        BinaryOp::ShiftRight => {
+            if is_unsigned(ty) { return LirBinaryOp::ShrU; }
+            return LirBinaryOp::ShrS;
+        }
+    }
+}
+
+fn result_type(op: BinaryOp, operand_type: LirType) LirType {
+    match op {
+        BinaryOp::Eq => { return LirType::Bool; }
+        BinaryOp::NotEq => { return LirType::Bool; }
+        BinaryOp::Lt => { return LirType::Bool; }
+        BinaryOp::LtEq => { return LirType::Bool; }
+        BinaryOp::Gt => { return LirType::Bool; }
+        BinaryOp::GtEq => { return LirType::Bool; }
+        BinaryOp::And => { return LirType::Bool; }
+        BinaryOp::Or => { return LirType::Bool; }
+        BinaryOp::Add => { return operand_type; }
+        BinaryOp::Sub => { return operand_type; }
+        BinaryOp::Mul => { return operand_type; }
+        BinaryOp::Div => { return operand_type; }
+        BinaryOp::Mod => { return operand_type; }
+        BinaryOp::BitAnd => { return operand_type; }
+        BinaryOp::BitOr => { return operand_type; }
+        BinaryOp::BitXor => { return operand_type; }
+        BinaryOp::ShiftLeft => { return operand_type; }
+        BinaryOp::ShiftRight => { return operand_type; }
+    }
+}
+
+fn lower_expr(
+    source: &[u8],
+    program: &Program,
+    expr: usize,
+    locals: &[LowerLocal],
+    out: &mut LirFunction,
+    state: &mut LowerState,
+) LirValue {
+    if expr >= program.exprs.len {
+        state.ok = false;
+        let value: LirValue = fresh_value(state, LirType::I32);
+        append_instruction(
+            out,
+            state,
+            LirInstructionKind::ConstI64(value.id, 0),
+            Span { start: 0, len: 0 },
+        );
+        return value;
+    }
+    let span: Span = program.exprs[expr].span;
+    match program.exprs[expr].kind {
+        ExprKind::Int(value) => {
+            let result: LirValue = fresh_value(state, LirType::I32);
+            append_instruction(
+                out,
+                state,
+                LirInstructionKind::ConstI64(result.id, value),
+                span,
+            );
+            return result;
+        }
+        ExprKind::Bool(value) => {
+            let result: LirValue = fresh_value(state, LirType::Bool);
+            append_instruction(
+                out,
+                state,
+                LirInstructionKind::ConstBool(result.id, value),
+                span,
+            );
+            return result;
+        }
+        ExprKind::String(value_span) => {
+            let result: LirValue = fresh_value(state, LirType::ByteSlice);
+            append_instruction(
+                out,
+                state,
+                LirInstructionKind::ConstBytes(result.id, value_span.start),
+                span,
+            );
+            return result;
+        }
+        ExprKind::Name(name) => {
+            let local: usize = find_local(source, locals, name);
+            if local >= locals.len {
+                state.ok = false;
+                let result: LirValue = fresh_value(state, LirType::I32);
+                append_instruction(
+                    out,
+                    state,
+                    LirInstructionKind::ConstI64(result.id, 0),
+                    span,
+                );
+                return result;
+            }
+            let result: LirValue = fresh_value(state, locals[local].ty);
+            append_instruction(
+                out,
+                state,
+                LirInstructionKind::LoadLocal(result.id, locals[local].slot),
+                span,
+            );
+            return result;
+        }
+        ExprKind::Unary(op, inner) => {
+            match op {
+                UnaryOp::Negate => {
+                    let zero: LirValue = fresh_value(state, LirType::I32);
+                    append_instruction(
+                        out,
+                        state,
+                        LirInstructionKind::ConstI64(zero.id, 0),
+                        span,
+                    );
+                    let value: LirValue = lower_expr(
+                        source, program, inner, locals, out, state,
+                    );
+                    let result: LirValue = fresh_value(state, value.ty);
+                    append_instruction(
+                        out,
+                        state,
+                        LirInstructionKind::Binary(
+                            result.id, LirBinaryOp::Sub, zero.id, value.id,
+                        ),
+                        span,
+                    );
+                    return result;
+                }
+                UnaryOp::Not => {
+                    let value: LirValue = lower_expr(
+                        source, program, inner, locals, out, state,
+                    );
+                    let mask: LirValue = fresh_value(state, value.ty);
+                    match value.ty {
+                        LirType::Bool => {
+                            append_instruction(
+                                out,
+                                state,
+                                LirInstructionKind::ConstBool(mask.id, true),
+                                span,
+                            );
+                        }
+                        LirType::Unit => {
+                            append_instruction(
+                                out,
+                                state,
+                                LirInstructionKind::ConstI64(mask.id, -1),
+                                span,
+                            );
+                        }
+                        LirType::I32 => {
+                            append_instruction(
+                                out,
+                                state,
+                                LirInstructionKind::ConstI64(mask.id, -1),
+                                span,
+                            );
+                        }
+                        LirType::I64 => {
+                            append_instruction(
+                                out,
+                                state,
+                                LirInstructionKind::ConstI64(mask.id, -1),
+                                span,
+                            );
+                        }
+                        LirType::Usize => {
+                            append_instruction(
+                                out,
+                                state,
+                                LirInstructionKind::ConstI64(mask.id, -1),
+                                span,
+                            );
+                        }
+                        LirType::U8 => {
+                            append_instruction(
+                                out,
+                                state,
+                                LirInstructionKind::ConstI64(mask.id, -1),
+                                span,
+                            );
+                        }
+                        LirType::Pointer => {
+                            append_instruction(
+                                out,
+                                state,
+                                LirInstructionKind::ConstI64(mask.id, -1),
+                                span,
+                            );
+                        }
+                        LirType::ByteSlice => {
+                            append_instruction(
+                                out,
+                                state,
+                                LirInstructionKind::ConstI64(mask.id, -1),
+                                span,
+                            );
+                        }
+                    }
+                    let result: LirValue = fresh_value(state, value.ty);
+                    append_instruction(
+                        out,
+                        state,
+                        LirInstructionKind::Binary(
+                            result.id, LirBinaryOp::Xor, value.id, mask.id,
+                        ),
+                        span,
+                    );
+                    return result;
+                }
+                UnaryOp::BitNot => {
+                    let value: LirValue = lower_expr(
+                        source, program, inner, locals, out, state,
+                    );
+                    let mask: LirValue = fresh_value(state, value.ty);
+                    append_instruction(
+                        out,
+                        state,
+                        LirInstructionKind::ConstI64(mask.id, -1),
+                        span,
+                    );
+                    let result: LirValue = fresh_value(state, value.ty);
+                    append_instruction(
+                        out,
+                        state,
+                        LirInstructionKind::Binary(
+                            result.id, LirBinaryOp::Xor, value.id, mask.id,
+                        ),
+                        span,
+                    );
+                    return result;
+                }
+                UnaryOp::Reference => {
+                    if inner < program.exprs.len {
+                        match program.exprs[inner].kind {
+                            ExprKind::Name(name) => {
+                                let local: usize = find_local(
+                                    source, locals, name,
+                                );
+                                if local < locals.len {
+                                    let result: LirValue = fresh_value(
+                                        state, LirType::Pointer,
+                                    );
+                                    append_instruction(
+                                        out,
+                                        state,
+                                        LirInstructionKind::AddrLocal(
+                                            result.id, locals[local].slot,
+                                        ),
+                                        span,
+                                    );
+                                    return result;
+                                }
+                            }
+                            ExprKind::Int(value) => {}
+                            ExprKind::Bool(value) => {}
+                            ExprKind::String(value_span) => {}
+                            ExprKind::Unary(inner_op, nested) => {}
+                            ExprKind::Binary(left, inner_op, right) => {}
+                            ExprKind::Call(callee, first, count) => {}
+                            ExprKind::Field(nested, field) => {}
+                            ExprKind::Index(nested, index) => {}
+                            ExprKind::Cast(nested, ty) => {}
+                            ExprKind::ArrayLiteral(first, count) => {}
+                        }
+                    }
+                    state.ok = false;
+                    return lower_expr(
+                        source, program, inner, locals, out, state,
+                    );
+                }
+                UnaryOp::MutReference => {
+                    if inner < program.exprs.len {
+                        match program.exprs[inner].kind {
+                            ExprKind::Name(name) => {
+                                let local: usize = find_local(
+                                    source, locals, name,
+                                );
+                                if local < locals.len {
+                                    let result: LirValue = fresh_value(
+                                        state, LirType::Pointer,
+                                    );
+                                    append_instruction(
+                                        out,
+                                        state,
+                                        LirInstructionKind::AddrLocal(
+                                            result.id, locals[local].slot,
+                                        ),
+                                        span,
+                                    );
+                                    return result;
+                                }
+                            }
+                            ExprKind::Int(value) => {}
+                            ExprKind::Bool(value) => {}
+                            ExprKind::String(value_span) => {}
+                            ExprKind::Unary(inner_op, nested) => {}
+                            ExprKind::Binary(left, inner_op, right) => {}
+                            ExprKind::Call(callee, first, count) => {}
+                            ExprKind::Field(nested, field) => {}
+                            ExprKind::Index(nested, index) => {}
+                            ExprKind::Cast(nested, ty) => {}
+                            ExprKind::ArrayLiteral(first, count) => {}
+                        }
+                    }
+                    state.ok = false;
+                    return lower_expr(
+                        source, program, inner, locals, out, state,
+                    );
+                }
+                UnaryOp::Dereference => {
+                    let address: LirValue = lower_expr(
+                        source, program, inner, locals, out, state,
+                    );
+                    let result: LirValue = fresh_value(state, LirType::I32);
+                    append_instruction(
+                        out,
+                        state,
+                        LirInstructionKind::Load(result.id, address.id),
+                        span,
+                    );
+                    return result;
+                }
+            }
+        }
+        ExprKind::Binary(left, op, right) => {
+            var short_circuit: bool = false;
+            match op {
+                BinaryOp::And => { short_circuit = true; }
+                BinaryOp::Or => { short_circuit = true; }
+                BinaryOp::Add => {}
+                BinaryOp::Sub => {}
+                BinaryOp::Mul => {}
+                BinaryOp::Div => {}
+                BinaryOp::Mod => {}
+                BinaryOp::Eq => {}
+                BinaryOp::NotEq => {}
+                BinaryOp::Lt => {}
+                BinaryOp::LtEq => {}
+                BinaryOp::Gt => {}
+                BinaryOp::GtEq => {}
+                BinaryOp::BitAnd => {}
+                BinaryOp::BitOr => {}
+                BinaryOp::BitXor => {}
+                BinaryOp::ShiftLeft => {}
+                BinaryOp::ShiftRight => {}
+            }
+            if short_circuit {
+                let left_value: LirValue = lower_expr(
+                    source, program, left, locals, out, state,
+                );
+                let slot: usize = out.params.len + out.locals.len;
+                out.locals.push(LirLocal {
+                    name: span,
+                    ty: LirType::Bool,
+                    slot: slot,
+                });
+                append_instruction(
+                    out,
+                    state,
+                    LirInstructionKind::StoreLocal(slot, left_value.id),
+                    span,
+                );
+                let right_block: usize = create_block(out, span);
+                let merge_block: usize = create_block(out, span);
+                var evaluate_right_when_true: bool = true;
+                match op {
+                    BinaryOp::Or => { evaluate_right_when_true = false; }
+                    BinaryOp::And => {}
+                    BinaryOp::Add => {}
+                    BinaryOp::Sub => {}
+                    BinaryOp::Mul => {}
+                    BinaryOp::Div => {}
+                    BinaryOp::Mod => {}
+                    BinaryOp::Eq => {}
+                    BinaryOp::NotEq => {}
+                    BinaryOp::Lt => {}
+                    BinaryOp::LtEq => {}
+                    BinaryOp::Gt => {}
+                    BinaryOp::GtEq => {}
+                    BinaryOp::BitAnd => {}
+                    BinaryOp::BitOr => {}
+                    BinaryOp::BitXor => {}
+                    BinaryOp::ShiftLeft => {}
+                    BinaryOp::ShiftRight => {}
+                }
+                if evaluate_right_when_true {
+                    set_terminator(
+                        out,
+                        state,
+                        LirTerminator::Branch(
+                            left_value.id, right_block, merge_block,
+                        ),
+                    );
+                } else {
+                    set_terminator(
+                        out,
+                        state,
+                        LirTerminator::Branch(
+                            left_value.id, merge_block, right_block,
+                        ),
+                    );
+                }
+                set_current_block(out, state, right_block);
+                let right_value: LirValue = lower_expr(
+                    source, program, right, locals, out, state,
+                );
+                append_instruction(
+                    out,
+                    state,
+                    LirInstructionKind::StoreLocal(slot, right_value.id),
+                    span,
+                );
+                if !state.current_terminated {
+                    set_terminator(
+                        out, state, LirTerminator::Jump(merge_block),
+                    );
+                }
+                set_current_block(out, state, merge_block);
+                let result: LirValue = fresh_value(state, LirType::Bool);
+                append_instruction(
+                    out,
+                    state,
+                    LirInstructionKind::LoadLocal(result.id, slot),
+                    span,
+                );
+                return result;
+            }
+            let left_value: LirValue = lower_expr(
+                source, program, left, locals, out, state,
+            );
+            let right_value: LirValue = lower_expr(
+                source, program, right, locals, out, state,
+            );
+            var first_operand: usize = left_value.id;
+            var second_operand: usize = right_value.id;
+            match op {
+                BinaryOp::Gt => {
+                    first_operand = right_value.id;
+                    second_operand = left_value.id;
+                }
+                BinaryOp::GtEq => {
+                    first_operand = right_value.id;
+                    second_operand = left_value.id;
+                }
+                BinaryOp::Add => {}
+                BinaryOp::Sub => {}
+                BinaryOp::Mul => {}
+                BinaryOp::Div => {}
+                BinaryOp::Mod => {}
+                BinaryOp::Eq => {}
+                BinaryOp::NotEq => {}
+                BinaryOp::Lt => {}
+                BinaryOp::LtEq => {}
+                BinaryOp::And => {}
+                BinaryOp::Or => {}
+                BinaryOp::BitAnd => {}
+                BinaryOp::BitOr => {}
+                BinaryOp::BitXor => {}
+                BinaryOp::ShiftLeft => {}
+                BinaryOp::ShiftRight => {}
+            }
+            let result: LirValue = fresh_value(
+                state, result_type(op, left_value.ty),
+            );
+            append_instruction(
+                out,
+                state,
+                LirInstructionKind::Binary(
+                    result.id,
+                    lower_binary_op(op, left_value.ty),
+                    first_operand,
+                    second_operand,
+                ),
+                span,
+            );
+            return result;
+        }
+        ExprKind::Call(callee, first_arg, arg_count) => {
+            var callee_name: Span = span;
+            var is_name: bool = false;
+            if callee < program.exprs.len {
+                match program.exprs[callee].kind {
+                    ExprKind::Name(name) => {
+                        callee_name = name;
+                        is_name = true;
+                    }
+                    ExprKind::Int(value) => {}
+                    ExprKind::Bool(value) => {}
+                    ExprKind::String(value_span) => {}
+                    ExprKind::Unary(op, inner) => {}
+                    ExprKind::Binary(left, op, right) => {}
+                    ExprKind::Call(inner_callee, inner_first, inner_count) => {}
+                    ExprKind::Field(inner, field) => {}
+                    ExprKind::Index(inner, index) => {}
+                    ExprKind::Cast(inner, ty) => {}
+                    ExprKind::ArrayLiteral(first, count) => {}
+                }
+            }
+            if !is_name {
+                state.ok = false;
+            }
+            let function_index: usize = find_function(
+                source, program, callee_name,
+            );
+            if function_index >= program.functions.len {
+                state.ok = false;
+            }
+            let scratch_start: usize = state.arg_scratch.len;
+            var arg: usize = first_arg;
+            var checked: usize = 0;
+            while checked < arg_count && arg < program.exprs.len {
+                let value: LirValue = lower_expr(
+                    source, program, arg, locals, out, state,
+                );
+                state.arg_scratch.push(value);
+                if !program.exprs[arg].has_next_sibling {
+                    checked = arg_count;
+                } else {
+                    arg = program.exprs[arg].next_sibling;
+                    checked = checked + 1;
+                }
+            }
+            let first_call_arg: usize = out.call_args.len;
+            var copied: usize = scratch_start;
+            while copied < state.arg_scratch.len {
+                let value: LirValue = state.arg_scratch[copied];
+                out.call_args.push(LirCallArg {
+                    value: value.id,
+                    ty: value.ty,
+                });
+                copied = copied + 1;
+            }
+            state.arg_scratch.len = scratch_start;
+            var return_type: LirType = LirType::Unit;
+            if function_index < program.functions.len
+                && program.functions[function_index].has_return_type {
+                return_type = lir_type(
+                    program,
+                    program.functions[function_index].return_type, state,
+                );
+            }
+            let result: LirValue = fresh_value(state, return_type);
+            append_instruction(
+                out,
+                state,
+                LirInstructionKind::Call(
+                    result.id, function_index, first_call_arg, arg_count,
+                ),
+                span,
+            );
+            return result;
+        }
+        ExprKind::Field(inner, field) => {
+            state.ok = false;
+            let ignored: LirValue = lower_expr(
+                source, program, inner, locals, out, state,
+            );
+            let result: LirValue = fresh_value(state, LirType::Usize);
+            append_instruction(
+                out,
+                state,
+                LirInstructionKind::ConstI64(result.id, 0),
+                span,
+            );
+            return result;
+        }
+        ExprKind::Index(inner, index) => {
+            let base: LirValue = lower_expr(
+                source, program, inner, locals, out, state,
+            );
+            let offset: LirValue = lower_expr(
+                source, program, index, locals, out, state,
+            );
+            let address: LirValue = fresh_value(state, LirType::Pointer);
+            append_instruction(
+                out,
+                state,
+                LirInstructionKind::Binary(
+                    address.id, LirBinaryOp::Add, base.id, offset.id,
+                ),
+                span,
+            );
+            let result: LirValue = fresh_value(state, LirType::I32);
+            append_instruction(
+                out,
+                state,
+                LirInstructionKind::Load(result.id, address.id),
+                span,
+            );
+            return result;
+        }
+        ExprKind::Cast(inner, ty) => {
+            let value: LirValue = lower_expr(
+                source, program, inner, locals, out, state,
+            );
+            let target: LirType = lir_type(program, ty, state);
+            var cast_op: LirCastOp = LirCastOp::Sext;
+            if is_unsigned(value.ty) {
+                cast_op = LirCastOp::Zext;
+            }
+            match target {
+                LirType::U8 => { cast_op = LirCastOp::Trunc; }
+                LirType::Unit => {}
+                LirType::Bool => {}
+                LirType::I32 => {}
+                LirType::I64 => {}
+                LirType::Usize => {}
+                LirType::Pointer => {}
+                LirType::ByteSlice => {}
+            }
+            let result: LirValue = fresh_value(state, target);
+            append_instruction(
+                out,
+                state,
+                LirInstructionKind::Cast(result.id, cast_op, value.id),
+                span,
+            );
+            return result;
+        }
+        ExprKind::ArrayLiteral(first, count) => {
+            state.ok = false;
+            let result: LirValue = fresh_value(state, LirType::Pointer);
+            append_instruction(
+                out,
+                state,
+                LirInstructionKind::ConstI64(result.id, 0),
+                span,
+            );
+            return result;
+        }
+    }
+}
+
+fn lower_stmt_list(
+    source: &[u8],
+    program: &Program,
+    first_stmt: usize,
+    locals: &mut Vec<LowerLocal>,
+    out: &mut LirFunction,
+    state: &mut LowerState,
+    depth: usize,
+) {
+    let scope_start: usize = locals.len;
+    var stmt: usize = first_stmt;
+    var guard: usize = 0;
+    while stmt < program.stmts.len && guard <= program.stmts.len {
+        guard = guard + 1;
+        let span: Span = program.stmts[stmt].span;
+        match program.stmts[stmt].kind {
+            StmtKind::Let(name, has_type, ty, value) => {
+                let lowered: LirValue = lower_expr(
+                    source, program, value, locals, out, state,
+                );
+                var binding_type: LirType = lowered.ty;
+                if has_type {
+                    binding_type = lir_type(program, ty, state);
+                }
+                let slot: usize = out.params.len + out.locals.len;
+                out.locals.push(LirLocal {
+                    name: name,
+                    ty: binding_type,
+                    slot: slot,
+                });
+                locals.push(LowerLocal {
+                    name: name,
+                    ty: binding_type,
+                    slot: slot,
+                    depth: depth,
+                });
+                append_instruction(
+                    out,
+                    state,
+                    LirInstructionKind::StoreLocal(slot, lowered.id),
+                    span,
+                );
+            }
+            StmtKind::Var(name, has_type, ty, value) => {
+                let lowered: LirValue = lower_expr(
+                    source, program, value, locals, out, state,
+                );
+                var binding_type: LirType = lowered.ty;
+                if has_type {
+                    binding_type = lir_type(program, ty, state);
+                }
+                let slot: usize = out.params.len + out.locals.len;
+                out.locals.push(LirLocal {
+                    name: name,
+                    ty: binding_type,
+                    slot: slot,
+                });
+                locals.push(LowerLocal {
+                    name: name,
+                    ty: binding_type,
+                    slot: slot,
+                    depth: depth,
+                });
+                append_instruction(
+                    out,
+                    state,
+                    LirInstructionKind::StoreLocal(slot, lowered.id),
+                    span,
+                );
+            }
+            StmtKind::Assign(target, value) => {
+                let lowered: LirValue = lower_expr(
+                    source, program, value, locals, out, state,
+                );
+                var handled: bool = false;
+                if target < program.exprs.len {
+                    match program.exprs[target].kind {
+                        ExprKind::Name(name) => {
+                            handled = true;
+                            let local: usize = find_local(
+                                source, locals, name,
+                            );
+                            if local >= locals.len {
+                                state.ok = false;
+                            } else {
+                                append_instruction(
+                                    out,
+                                    state,
+                                    LirInstructionKind::StoreLocal(
+                                        locals[local].slot, lowered.id,
+                                    ),
+                                    span,
+                                );
+                            }
+                        }
+                        ExprKind::Int(inner) => {}
+                        ExprKind::Bool(inner) => {}
+                        ExprKind::String(value_span) => {}
+                        ExprKind::Unary(op, inner) => {}
+                        ExprKind::Binary(left, op, right) => {}
+                        ExprKind::Call(callee, first, count) => {}
+                        ExprKind::Field(inner, field) => {}
+                        ExprKind::Index(inner, index) => {}
+                        ExprKind::Cast(inner, ty) => {}
+                        ExprKind::ArrayLiteral(first, count) => {}
+                    }
+                }
+                if !handled {
+                    state.ok = false;
+                }
+            }
+            StmtKind::Return(has_value, value) => {
+                if has_value {
+                    let lowered: LirValue = lower_expr(
+                        source, program, value, locals, out, state,
+                    );
+                    set_terminator(
+                        out,
+                        state,
+                        LirTerminator::Return(true, lowered.id),
+                    );
+                } else {
+                    set_terminator(
+                        out,
+                        state,
+                        LirTerminator::Return(false, 0),
+                    );
+                }
+            }
+            StmtKind::If(condition, then_first, has_else, else_first) => {
+                let condition_value: LirValue = lower_expr(
+                    source, program, condition, locals, out, state,
+                );
+                let then_block: usize = create_block(out, span);
+                let else_block: usize = create_block(out, span);
+                let merge_block: usize = create_block(out, span);
+                set_terminator(
+                    out,
+                    state,
+                    LirTerminator::Branch(
+                        condition_value.id, then_block, else_block,
+                    ),
+                );
+                set_current_block(out, state, then_block);
+                lower_stmt_list(
+                    source,
+                    program,
+                    then_first,
+                    locals,
+                    out,
+                    state,
+                    depth + 1,
+                );
+                var then_falls_through: bool = false;
+                if !state.current_terminated {
+                    then_falls_through = true;
+                    set_terminator(
+                        out, state, LirTerminator::Jump(merge_block),
+                    );
+                }
+                set_current_block(out, state, else_block);
+                if has_else {
+                    lower_stmt_list(
+                        source,
+                        program,
+                        else_first,
+                        locals,
+                        out,
+                        state,
+                        depth + 1,
+                    );
+                }
+                var else_falls_through: bool = false;
+                if !state.current_terminated {
+                    else_falls_through = true;
+                    set_terminator(
+                        out, state, LirTerminator::Jump(merge_block),
+                    );
+                }
+                out.blocks[merge_block].reachable =
+                    then_falls_through || else_falls_through;
+                set_current_block(out, state, merge_block);
+            }
+            StmtKind::While(condition, body_first) => {
+                let header_block: usize = create_block(out, span);
+                let body_block: usize = create_block(out, span);
+                let exit_block: usize = create_block(out, span);
+                set_terminator(
+                    out, state, LirTerminator::Jump(header_block),
+                );
+                set_current_block(out, state, header_block);
+                let condition_value: LirValue = lower_expr(
+                    source, program, condition, locals, out, state,
+                );
+                set_terminator(
+                    out,
+                    state,
+                    LirTerminator::Branch(
+                        condition_value.id, body_block, exit_block,
+                    ),
+                );
+                let saved_header: usize = state.loop_header;
+                let saved_exit: usize = state.loop_exit;
+                let saved_has_loop: bool = state.has_loop;
+                state.loop_header = header_block;
+                state.loop_exit = exit_block;
+                state.has_loop = true;
+                set_current_block(out, state, body_block);
+                lower_stmt_list(
+                    source,
+                    program,
+                    body_first,
+                    locals,
+                    out,
+                    state,
+                    depth + 1,
+                );
+                if !state.current_terminated {
+                    set_terminator(
+                        out, state, LirTerminator::Jump(header_block),
+                    );
+                }
+                state.loop_header = saved_header;
+                state.loop_exit = saved_exit;
+                state.has_loop = saved_has_loop;
+                set_current_block(out, state, exit_block);
+            }
+            StmtKind::Block(has_first, first) => {
+                if has_first {
+                    lower_stmt_list(
+                        source,
+                        program,
+                        first,
+                        locals,
+                        out,
+                        state,
+                        depth + 1,
+                    );
+                }
+            }
+            StmtKind::Expr(expr) => {
+                let ignored: LirValue = lower_expr(
+                    source, program, expr, locals, out, state,
+                );
+            }
+            StmtKind::Break => {
+                if state.has_loop {
+                    set_terminator(
+                        out,
+                        state,
+                        LirTerminator::Jump(state.loop_exit),
+                    );
+                } else {
+                    state.ok = false;
+                    set_terminator(out, state, LirTerminator::Trap);
+                }
+            }
+            StmtKind::Continue => {
+                if state.has_loop {
+                    set_terminator(
+                        out,
+                        state,
+                        LirTerminator::Jump(state.loop_header),
+                    );
+                } else {
+                    state.ok = false;
+                    set_terminator(out, state, LirTerminator::Trap);
+                }
+            }
+        }
+        if !program.stmts[stmt].has_next_sibling {
+            stmt = program.stmts.len;
+        } else {
+            stmt = program.stmts[stmt].next_sibling;
+        }
+    }
+    locals.len = scope_start;
+}
+
+pub fn lower_function(
+    source: &[u8],
+    program: &Program,
+    function_index: usize,
+    locals: &mut Vec<LowerLocal>,
+    out: &mut LirFunction,
+    state: &mut LowerState,
+) bool {
+    if function_index >= program.functions.len {
+        state.ok = false;
+        return false;
+    }
+    let function = program.functions[function_index];
+    out.name = function.name;
+    if function.has_return_type {
+        out.return_type = lir_type(program, function.return_type, state);
+    } else {
+        out.return_type = LirType::Unit;
+    }
+    locals.len = 0;
+    var p: usize = 0;
+    while p < function.param_count {
+        let param = program.params[function.param_first + p];
+        let ty: LirType = lir_type(program, param.ty, state);
+        out.params.push(LirParam {
+            name: param.name,
+            ty: ty,
+            slot: p,
+        });
+        locals.push(LowerLocal {
+            name: param.name,
+            ty: ty,
+            slot: p,
+            depth: 0,
+        });
+        p = p + 1;
+    }
+    let entry: usize = create_block(out, function.span);
+    out.entry_block = entry;
+    set_current_block(out, state, entry);
+    lower_stmt_list(
+        source,
+        program,
+        function.body_first_stmt,
+        locals,
+        out,
+        state,
+        1,
+    );
+    if !state.current_terminated
+        && !out.blocks[state.current_block].reachable {
+        set_terminator(out, state, LirTerminator::Unreachable);
+    }
+    if !state.current_terminated {
+        match out.return_type {
+            LirType::Unit => {
+                set_terminator(
+                    out, state, LirTerminator::Return(false, 0),
+                );
+            }
+            LirType::Bool => {
+                set_terminator(out, state, LirTerminator::Trap);
+                state.ok = false;
+            }
+            LirType::I32 => {
+                set_terminator(out, state, LirTerminator::Trap);
+                state.ok = false;
+            }
+            LirType::I64 => {
+                set_terminator(out, state, LirTerminator::Trap);
+                state.ok = false;
+            }
+            LirType::Usize => {
+                set_terminator(out, state, LirTerminator::Trap);
+                state.ok = false;
+            }
+            LirType::U8 => {
+                set_terminator(out, state, LirTerminator::Trap);
+                state.ok = false;
+            }
+            LirType::Pointer => {
+                set_terminator(out, state, LirTerminator::Trap);
+                state.ok = false;
+            }
+            LirType::ByteSlice => {
+                set_terminator(out, state, LirTerminator::Trap);
+                state.ok = false;
+            }
+        }
+    }
+    return state.ok;
+}

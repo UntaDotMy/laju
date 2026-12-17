@@ -1,0 +1,12 @@
+fn add_i8(a: i8, b: i8) i8 { return a + b; }
+fn add_i16(a: i16, b: i16) i16 { return a + b; }
+fn add_u8(a: u8, b: u8) u8 { return a + b; }
+fn add_u16(a: u16, b: u16) u16 { return a + b; }
+fn add_u32(a: u32, b: u32) u32 { return a + b; }
+
+fn typed_let(a: i32) i32 { let x: u8 = 1; return a; }
+fn typed_var(a: i32) i32 { var x: u16 = 1; return a; }
+fn cast_target(a: i32) i32 { let x = a as u32; return a; }
+fn return_type() u8 { return 1; }
+fn invoke(a: i32) i32 { let x = return_type(); return a; }
+fn main() i32 { return 42; }

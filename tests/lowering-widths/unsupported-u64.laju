@@ -1,0 +1,5 @@
+fn div_u64(a: u64, b: u64) u64 { return a / b; }
+fn rem_u64(a: u64, b: u64) u64 { return a % b; }
+fn less_u64(a: u64, b: u64) bool { return a < b; }
+fn shift_u64(a: u64, b: usize) u64 { return a >> b; }
+fn main() i32 { return 42; }

@@ -64,3 +64,13 @@ the resulting compiler passes the full test suite on the claimed
 target. Byte equality alone does not prove semantic correctness; the
 test suite and benchmark qualification in [benchmarks.md](benchmarks.md)
 remain separate gates.
+
+
+## Stage model reconciliation
+
+The authoritative chain is audited temporary Seed A, then Stage0 built by
+Seed A, then Stage1 built by Stage0, then Stage2 built by Stage1. Stage1 and
+Stage2 must be byte-identical, with repeated clean chains and CI without
+Seed A before retirement. Older wording that called the seed itself Stage0
+or required Stage2 and Stage3 identity is superseded by this reconciliation
+and by `docs/seed-manifest.md`.

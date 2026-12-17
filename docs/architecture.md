@@ -66,6 +66,20 @@ The planned package files are `laju.toml` and `laju.lock`. Initial package suppo
 
 ## Current implementation
 
-The repository contains Laju modules for tokens with source spans, a lexer covering identifiers, keywords, integers, strings, comments, and symbols, a structure-validating recursive-descent parser, syntax-tree and diagnostic types, a checker that rejects duplicate functions, unresolved type and expression indices, and programs without `main`, LIR with jump-target validation, x86-64 and AArch64 instruction encoders, an ELF64 header and load-segment writer, linker input validation, a byte-exact ELF64 executable writer composing the header, load segment, and exit sequence for the first vertical slice (see [vertical-slice.md](vertical-slice.md)), and core and standard-library definitions.
+The repository contains Laju modules for tokens with source spans, a lexer,
+an arena parser with recoverable diagnostics, structured diagnostic codes,
+name resolution and exact type checking for the executable slice, typed
+LIR v1 basic blocks with SSA validation, lowering for scalar expressions,
+bindings, calls, branches, loops, and returns, x86-64 and AArch64
+instruction encoders, an ELF64 writer, linker input validation, a byte-exact
+ELF64 executable writer for the first vertical slice, and core and
+standard-library definitions. The slice boundary is specified in
+[execution-slice.md](execution-slice.md), and the seed contract is specified
+in [seed-manifest.md](seed-manifest.md).
 
-These modules define and partially implement the bootstrap subset. They are not yet a distributable compiler: no seed executable exists yet, the parser does not yet build the full syntax tree into arenas, ownership and borrowing checks are not implemented, and no target can yet compile and run a program end to end. Continuous integration currently audits that implementation source is Laju only and that documentation is present; it does not execute the compiler, and no test pass is claimed until a stage can build and run the test programs. The diagnostic contract in `tests/diagnostics/` (see `tests/README.md`) fixes the stable diagnostic codes that name resolution and type checking must emit, with parser recovery and no cascading errors; the current checker layer does not yet emit those codes, and the cases are written, not yet executed.
+These modules are not yet a distributable compiler: no seed executable
+exists, ownership and borrowing checks are not implemented, and no target
+can yet compile and run a program end to end. Continuous integration audits
+source, documentation, diagnostic contract presence, and the golden-byte
+digest; it does not execute the compiler. The diagnostic cases remain
+written, not executed, until a pinned compiler stage runs them.

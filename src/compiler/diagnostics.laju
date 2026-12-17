@@ -1,33 +1,185 @@
-// Diagnostics and stage errors. Every error carries the byte offset of
-// the offending source so the driver can render a span without guessing.
+// Structured diagnostics shared by every compiler stage. A diagnostic
+// always carries a stable code and a source span. Label, message, and help
+// are identifiers into the diagnostic catalogue so rendering can improve
+// without changing the code or span contract asserted by tests.
+pub struct Span {
+    start: usize,
+    len: usize,
+}
+
+pub fn span_end(span: Span) usize {
+    return span.start + span.len;
+}
+
 pub enum Severity { Error, Warning, Note }
+
+pub enum DiagnosticCode {
+    UnterminatedString,
+    MissingSemicolon,
+    UndefinedName,
+    DuplicateName,
+    AssignToImmutable,
+    TypeMismatch,
+    WrongArity,
+    ConditionNotBool,
+    InvalidOperands,
+    UnexpectedToken,
+    ExpectedSymbol,
+    ExpectedIdentifier,
+    ExpectedType,
+    UnterminatedBlock,
+    MissingMain,
+    InvalidMainSignature,
+    UnsupportedConstruct,
+    IntegerOutOfRange,
+}
+
+// Stable numeric suffixes for LAJU-E### codes. Published codes are never
+// reused for a different error. LAJU-E206 remains unassigned because no
+// contract case or freeze decision defines it.
+pub fn diagnostic_code_number(code: DiagnosticCode) usize {
+    match code {
+        DiagnosticCode::UnterminatedString => { return 2; }
+        DiagnosticCode::MissingSemicolon => { return 101; }
+        DiagnosticCode::UndefinedName => { return 201; }
+        DiagnosticCode::DuplicateName => { return 202; }
+        DiagnosticCode::AssignToImmutable => { return 203; }
+        DiagnosticCode::TypeMismatch => { return 204; }
+        DiagnosticCode::WrongArity => { return 205; }
+        DiagnosticCode::ConditionNotBool => { return 207; }
+        DiagnosticCode::InvalidOperands => { return 208; }
+        DiagnosticCode::UnexpectedToken => { return 102; }
+        DiagnosticCode::ExpectedSymbol => { return 103; }
+        DiagnosticCode::ExpectedIdentifier => { return 104; }
+        DiagnosticCode::ExpectedType => { return 105; }
+        DiagnosticCode::UnterminatedBlock => { return 106; }
+        DiagnosticCode::MissingMain => { return 209; }
+        DiagnosticCode::InvalidMainSignature => { return 210; }
+        DiagnosticCode::UnsupportedConstruct => { return 107; }
+        DiagnosticCode::IntegerOutOfRange => { return 211; }
+    }
+}
 
 pub struct Diagnostic {
     severity: Severity,
-    start: usize,
-    len: usize,
+    code: DiagnosticCode,
+    span: Span,
+    label: usize,
     message: usize,
+    help: usize,
+}
+
+pub fn error_diagnostic(code: DiagnosticCode, span: Span) Diagnostic {
+    return Diagnostic {
+        severity: Severity::Error,
+        code: code,
+        span: span,
+        label: diagnostic_code_number(code),
+        message: diagnostic_code_number(code),
+        help: diagnostic_code_number(code),
+    };
 }
 
 pub enum LexError {
-    UnexpectedByte(usize),
-    UnterminatedString(usize),
-    UnterminatedComment(usize),
+    UnexpectedByte(Span),
+    UnterminatedString(Span),
+    UnterminatedComment(Span),
 }
 
 pub enum ParseError {
-    UnexpectedToken(usize),
-    ExpectedSymbol(usize),
-    ExpectedIdent(usize),
-    ExpectedType(usize),
-    UnterminatedBlock(usize),
+    UnexpectedToken(Span),
+    ExpectedSymbol(Span),
+    ExpectedIdent(Span),
+    ExpectedType(Span),
+    UnterminatedBlock(Span),
+    MissingSemicolon(Span),
+    UnsupportedConstruct(Span),
+}
+
+pub fn parse_error_code(error: ParseError) DiagnosticCode {
+    match error {
+        ParseError::UnexpectedToken(span) => {
+            return DiagnosticCode::UnexpectedToken;
+        }
+        ParseError::ExpectedSymbol(span) => {
+            return DiagnosticCode::ExpectedSymbol;
+        }
+        ParseError::ExpectedIdent(span) => {
+            return DiagnosticCode::ExpectedIdentifier;
+        }
+        ParseError::ExpectedType(span) => {
+            return DiagnosticCode::ExpectedType;
+        }
+        ParseError::UnterminatedBlock(span) => {
+            return DiagnosticCode::UnterminatedBlock;
+        }
+        ParseError::MissingSemicolon(span) => {
+            return DiagnosticCode::MissingSemicolon;
+        }
+        ParseError::UnsupportedConstruct(span) => {
+            return DiagnosticCode::UnsupportedConstruct;
+        }
+    }
 }
 
 pub enum CheckError {
-    DuplicateFunction(usize),
-    UnknownType(usize),
-    UnknownExpression(usize),
+    DuplicateFunction(Span),
+    DuplicateName(Span),
+    UndefinedName(Span),
+    AssignToImmutable(Span),
+    TypeMismatch(Span),
+    WrongArity(Span),
+    ConditionNotBool(Span),
+    InvalidOperands(Span),
+    UnknownType(Span),
+    UnknownExpression(Span),
     MissingMain,
+    InvalidMainSignature(Span),
+    IntegerOutOfRange(Span),
+}
+
+pub fn check_error_code(error: CheckError) DiagnosticCode {
+    match error {
+        CheckError::DuplicateFunction(span) => {
+            return DiagnosticCode::DuplicateName;
+        }
+        CheckError::DuplicateName(span) => {
+            return DiagnosticCode::DuplicateName;
+        }
+        CheckError::UndefinedName(span) => {
+            return DiagnosticCode::UndefinedName;
+        }
+        CheckError::AssignToImmutable(span) => {
+            return DiagnosticCode::AssignToImmutable;
+        }
+        CheckError::TypeMismatch(span) => {
+            return DiagnosticCode::TypeMismatch;
+        }
+        CheckError::WrongArity(span) => {
+            return DiagnosticCode::WrongArity;
+        }
+        CheckError::ConditionNotBool(span) => {
+            return DiagnosticCode::ConditionNotBool;
+        }
+        CheckError::InvalidOperands(span) => {
+            return DiagnosticCode::InvalidOperands;
+        }
+        CheckError::UnknownType(span) => {
+            return DiagnosticCode::UndefinedName;
+        }
+        CheckError::UnknownExpression(span) => {
+            return DiagnosticCode::UndefinedName;
+        }
+        CheckError::MissingMain => {
+            return DiagnosticCode::MissingMain;
+        }
+        CheckError::InvalidMainSignature(span) => {
+            return DiagnosticCode::InvalidMainSignature;
+        }
+        CheckError::IntegerOutOfRange(span) => {
+            return DiagnosticCode::IntegerOutOfRange;
+        }
+    }
 }
 
 pub enum EmitError {

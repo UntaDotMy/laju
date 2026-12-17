@@ -1,0 +1,4 @@
+fn main() i32 {
+    if false != (true && true) { return 42; }
+    return 0;
+}

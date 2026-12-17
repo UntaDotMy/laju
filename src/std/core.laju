@@ -42,3 +42,64 @@ pub fn align_up_usize(value: usize, alignment: usize) usize {
     let mask: usize = alignment - 1;
     return (value + mask) & ~mask;
 }
+
+// Explicit allocator contract. Allocation returns a null pointer on
+// failure; callers must check before use. Size and alignment are repeated
+// at free time so an allocator never needs hidden per-allocation metadata
+// unless its own documented design chooses to store it.
+pub struct Allocator {
+    context: usize,
+    kind: usize,
+}
+
+pub struct Layout {
+    size: usize,
+    align: usize,
+}
+
+pub fn layout_is_valid(layout: Layout) bool {
+    if layout.align == 0 {
+        return false;
+    }
+    return (layout.align & (layout.align - 1)) == 0;
+}
+
+pub fn slice_len_u8(slice: Slice<u8>) usize {
+    return slice.len;
+}
+
+pub fn slice_is_empty_u8(slice: Slice<u8>) bool {
+    return slice.len == 0;
+}
+
+pub fn checked_add_usize(a: usize, b: usize) Option<usize> {
+    let result: usize = a + b;
+    if result < a {
+        return Option::None;
+    }
+    return Option::Some(result);
+}
+
+pub fn checked_mul_usize(a: usize, b: usize) Option<usize> {
+    if a == 0 || b == 0 {
+        return Option::Some(0);
+    }
+    let result: usize = a * b;
+    if result / a != b {
+        return Option::None;
+    }
+    return Option::Some(result);
+}
+
+// FNV-1a over bytes, provided as a deterministic checksum primitive for
+// tests and benchmark output verification. It is not a cryptographic hash.
+pub fn checksum_fnv1a_u8(bytes: &[u8]) u32 {
+    var hash: u32 = 2166136261;
+    var i: usize = 0;
+    while i < bytes.len {
+        hash = hash ^ (bytes[i] as u32);
+        hash = hash * 16777619;
+        i = i + 1;
+    }
+    return hash;
+}

@@ -2,7 +2,9 @@ fn main() i32 {
     let answer: i32 = 1;
     if answer == 1 {
         let answer: i32 = 2;
-        print_i32(answer);
+        if answer != 2 {
+            return 1;
+        }
     }
     return answer;
 }

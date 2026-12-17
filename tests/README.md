@@ -22,8 +22,9 @@ contract. Diagnostic codes are stable once published; a code is never
 reused for a different error.
 
 Status: **written, not yet executed.** There is no seed compiler binary, so
-these cases cannot run today, and the current checker layer does not yet
-emit these codes. They become acceptance evidence only when a pinned
+these cases cannot run today. The parser and checker source implement the
+codes and recovery contract, but source presence is not execution evidence.
+They become acceptance evidence only when a pinned
 compiler stage runs them in continuous integration on each claimed target.
 No case in this table is reported as passing before that.
 
@@ -42,9 +43,10 @@ No case in this table is reported as passing before that.
 | Operator precedence | `diagnostics/precedence.laju` | 0 errors; the root of `1 + 2 * 3` is `+` with right child `*` |
 | Shadowing in nested block | `diagnostics/shadowing.laju` | 0 errors |
 
-Valid-program cases complete the contract: the programs in `../examples/`
-must check with 0 errors, every file in `../src/compiler/` must lex and
-parse with 0 errors per file, and cross-file name resolution is required
+Valid-program cases complete the contract: bootstrap-subset programs in
+`../examples/` must check with 0 errors once a compiler stage exists.
+Future-subset sketches are labelled as such and are not valid-program
+evidence for the bootstrap slice. Cross-file name resolution is required
 only from the module milestone.
 
 Deep-test additions for the first executable milestone: empty file, file

@@ -6,6 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## Unreleased
 
+### Added
+
+- Executable compiler slice in Laju source: structured diagnostics with
+  stable codes and spans, arena syntax tree, recursive-descent parser with
+  missing-semicolon recovery, lexical name resolution and exact type
+  checking, typed LIR v1 basic blocks with SSA validation, and lowering for
+  scalar expressions, bindings, calls, branches, loops, and returns. The
+  slice is not yet executed by a compiler stage.
+- Seed manifest and exit42 gate contract, including temporary-seed
+  retirement, three clean builds, return-41 canary, sandbox verification,
+  and error-output sentinel rules. No seed artifact is published and the
+  gate remains unpassed.
+- Core allocator/layout/slice/checksum contracts, I/O open-mode and seek
+  contracts, and a pinned-checksum sorting benchmark kernel.
+
 ### Fixed
 
 - Freeze v1.2 golden-digest correction: the recorded SHA-256 for the unchanged 132-byte exit42 golden sequence is corrected, and CI now extracts the golden bytes, validates their length and final instruction bytes, and recomputes SHA-256 instead of only searching for a pinned string. The seed exit42 gate remains unpassed until a pinned seed produces the bytes.

@@ -9,8 +9,11 @@ correctness. No API hides allocation, blocking, or failure.
 
 ## Status
 
-`src/std/core.laju` contains `Option`, `Result`, slices, and integer
-helpers. `src/std/io.laju` contains the I/O error contract. The tiers
+`src/std/core.laju` contains `Option`, `Result`, slices, integer helpers,
+explicit allocator and layout contracts, checked arithmetic, and a
+deterministic checksum primitive. `src/std/io.laju` contains I/O error,
+open-mode, seek, and platform-code contracts. These definitions are not yet
+executed by a compiler stage and do not establish library parity. The tiers
 below are the implementation plan and acceptance contract; a module is
 claimed only when its tests pass on a claimed target. Library quality
 is measured by the correctness and benchmark gates in

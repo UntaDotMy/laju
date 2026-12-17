@@ -1,0 +1,29 @@
+// Sorting kernel: bubble sort over a fixed array with a verified final
+// order. Equivalent opponent programs must sort the same values and verify
+// the same checksum before timing is reported.
+fn main() i32 {
+    var values: [i32; 8] = [42, 7, 19, 3, 88, 1, 56, 13];
+    var outer: i32 = 0;
+    while outer < 8 {
+        var inner: i32 = 0;
+        while inner < 7 {
+            if values[inner] > values[inner + 1] {
+                let temporary: i32 = values[inner];
+                values[inner] = values[inner + 1];
+                values[inner + 1] = temporary;
+            }
+            inner = inner + 1;
+        }
+        outer = outer + 1;
+    }
+    var checksum: i32 = 0;
+    var i: i32 = 0;
+    while i < 8 {
+        checksum = (checksum * 31 + values[i]) % 1000003;
+        i = i + 1;
+    }
+    if checksum == 52035 {
+        return 0;
+    }
+    return 1;
+}

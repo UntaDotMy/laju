@@ -1,0 +1,16 @@
+fn zero_length(value: [u8; 0X0]) i32 {
+    return 0;
+}
+
+fn main() i32 {
+    let zero = 000_0;
+    let hzero = 0x0;
+    let hex = 0X7FFF_FFFF;
+    let dec = 2_147_483_647;
+    let max: i64 = 9_223_372_036_854_775_807;
+    let hex_max: i64 = 0x7fff_ffff_ffff_ffff;
+    let decimal_min = -2147483648;
+    let hex_min: i32 = -0x8000_0000;
+    let small_double_minus = --127;
+    return 0;
+}
