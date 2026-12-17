@@ -13,7 +13,7 @@ Input is limited to 64 KiB. Source and output must not alias. Invalid input
 or an output buffer shorter than 3072 bytes returns -1 without changing the
 output. Success returns 3072 and leaves any output suffix untouched.
 The emitter is independent of file I/O, libc, and host backend tools.
-The existing Linux source, public entry point and fixtures are unchanged.
+The literal milestone did not change the Linux entry point or its output. Later stages share small parser helpers without changing those Linux canary bytes.
 
 ## Scope of the evidence
 
@@ -77,7 +77,7 @@ canary bytes, and both native Linux canary exit statuses.
 The optional `compile_standalone_pe64_computed(source, scratch, output)`
 uses a distinct lowering path and the same PE image layout. Standalone
 literal programs still use the matching 3072-byte literal writer.
-Computed main bodies can contain one optional `var name:i32=expr;`, one
+At this milestone, computed main bodies could contain one optional `var name:i32=expr;`, one
 optional `while left < right { name=expr; }` after that declaration, and a
 required `return expr;`. Operands are bare decimal i32-range literals and
 reads of that declared local. Expressions support left-associative
@@ -230,8 +230,7 @@ See Microsoft's [PE format](https://learn.microsoft.com/en-us/windows/win32/debu
 The source-created test images contain 704 and 4348 bytes of machine
 code. The latter moves the import address table from the first
 adjacent page to RVA `0x3050`, and exercises that address through the
-stdout and exit calls. Windows proof for these two images is tracked
-separately from the compiler itself.
+stdout and exit calls. These two images [ran on Windows Server 2022 x64](https://github.com/UntaDotMy/laju/actions/runs/50076613449/job/154385891304), separately from the compiler itself.
 
 Two clean Linux compiler builds matched
 `c1f233d1f6e88b6b818a4abb693a13f114ad7e253c39b51cea543d332136bd84`,
@@ -254,3 +253,54 @@ LAJU_CHECKOUT=/path/to/paged/laju python3 /path/to/external/verify_stage0_pe64_l
 See [fixture expectations](../tests/windows-layout/README.md). This change
 does not add additional language forms, a Windows host compiler, or a
 calculator.
+
+## Multiple i32 locals and signed division
+
+The PE subset accepts up to 16 typed `let` and `var` declarations, followed
+by at most one simple `while lhs < rhs` containing assignments to initialized
+mutable locals, existing early-return guards, and a final return. Only
+earlier declarations are visible in an initializer. Duplicate names,
+reads before declaration and assignment to `let` are errors. The scope
+does not introduce nested declarations, helper calls or recursion.
+The experimental stdin call remains restricted to the first initializer.
+Shared Stage0 parser helpers track names, mutability, operator precedence
+and comparison tokens. The Windows emitter still lowers directly to
+machine code; it does not pull in the general compiler AST/LIR modules.
+
+Signed `/` has multiplication precedence and truncates toward zero.
+Division by zero and the unrepresentable signed `INT_MIN / -1` case branch
+to the normal trap (exit 101) before the hardware divide. General
+standalone checked arithmetic retains the same status behavior; this
+is not a claim of full SEED or language conformance.
+
+The frame stays 56 bytes for up to one local, then grows in 16-byte steps
+to at most 120 bytes. The first local, I/O home space and spill slots
+retain their original locations, and extra locals are placed above them.
+The function table describes the exact fixed allocation, and the divisor
+lives in a volatile integer register. Zero or one local with no new source
+features keeps the previous Windows PE bytes.
+
+Two Linux builds of the experimental PE compiler were identical
+(`01e5432470b18d6cd66b615ad3006ffbda700695f258ef07a80d9b0e40a93101`).
+The source and test-only adapter hash is
+`dcb6ba13a7fca0ff8557d25ad869c5863b2282d7302597fb9107c8b1ec67e4f6`.
+Native Linux and a Linux CPU replay with Win64 import stand-ins agreed
+on all 15 accepted inputs, including the 16-slot boundary. Nine invalid
+inputs were rejected by both compilers; three native tests verified output
+buffer sentinels. The shared Linux parser changes reproduced all 216
+comparison inputs' prior behavior and bytes. Both Linux ELF canaries
+and all earlier Windows reference images still match byte-for-byte.
+
+The external verifier SHA-256 is
+`21da53eb563d67744e44f46d79fb2f66551d5c5ddafc2ba3394a99fec9aa0113`.
+
+```sh
+LAJU_CHECKOUT=/path/to/locals/laju python3 /path/to/external/verify_stage0_pe64_locals_division.py /path/to/seed-prototype --export /path/to/empty/export
+```
+
+Next, lower a bounded helper signature with Win64 integer argument
+registers and fixed per-call slots, with no nested calls initially.
+The image writer needs a sorted runtime-function table and matching
+unwind entries for all frames before enabling helpers; deterministic
+call fixups can be resolved after function offsets are final. This
+milestone does not claim calculator or release support.

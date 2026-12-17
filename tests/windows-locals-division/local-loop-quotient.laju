@@ -1,0 +1,11 @@
+fn main() i32 {
+    let numerator:i32 = 0 - 43;
+    var divisor:i32 = 5;
+    var steps:i32 = 0;
+    let bias:i32 = 48;
+    while steps < 2 {
+        divisor = divisor + 1;
+        steps = steps + 1;
+    }
+    return numerator / divisor + bias;
+}

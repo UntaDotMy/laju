@@ -1,0 +1,5 @@
+fn main() i32 {
+    let numerator:i32 = 42;
+    var divisor:i32 = 10 - 10;
+    return numerator / divisor;
+}

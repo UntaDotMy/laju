@@ -1,0 +1,5 @@
+fn main() i32 {
+    let smallest:i32 = 0 - 2147483647 - 1;
+    let minus_one:i32 = 0 - 1;
+    return smallest / minus_one;
+}

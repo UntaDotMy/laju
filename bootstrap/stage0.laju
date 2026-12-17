@@ -194,10 +194,10 @@ fn parameter_index(source: &[u8], build: &Build) usize {
     return 0;
 }
 
-fn local_index(source: &[u8], build: &Build, scratch: &[u8]) usize {
+fn local_index_at(source: &[u8], build: &Build, scratch: &[u8], table: usize) usize {
     var index: usize = 0;
     while index < build.locals {
-        let slot: usize = build.limit + index * 8;
+        let slot: usize = table + index * 8;
         let size: usize = get32(scratch, slot + 4) as usize;
         if size == build.word_size
             && same(source, build.word_start, source, get32(scratch, slot) as usize, size) {
@@ -206,6 +206,10 @@ fn local_index(source: &[u8], build: &Build, scratch: &[u8]) usize {
         index = index + 1;
     }
     return 0;
+}
+
+fn local_index(source: &[u8], build: &Build, scratch: &[u8]) usize {
+    return local_index_at(source, build, scratch, build.limit);
 }
 
 // Parameters use rbp-4 and rbp-8; local slots 1..16 use rbp-12..rbp-72.
@@ -388,11 +392,14 @@ fn combine(build: &mut Build, scratch: &mut [u8], kind: u8, left_known: bool, le
     }
 }
 
+fn i32_product_operator(ch: u8) bool { return ch == 42 || ch == 47; }
+fn i32_sum_operator(ch: u8) bool { return ch == 43 || ch == 45; }
+
 fn product(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     atom(source, build, scratch);
     // Skip // comments before checking for a single division slash.
     space(source, build);
-    while !build.bad && (peek(source, build) == 42 || peek(source, build) == 47) {
+    while !build.bad && i32_product_operator(peek(source, build)) {
         let op: u8 = peek(source, build);
         build.cursor = build.cursor + 1;
         let left_known: bool = build.known_i32;
@@ -407,7 +414,7 @@ fn product(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
 fn expression(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     product(source, build, scratch);
     space(source, build);
-    while !build.bad && (peek(source, build) == 43 || peek(source, build) == 45) {
+    while !build.bad && i32_sum_operator(peek(source, build)) {
         let op: u8 = peek(source, build);
         build.cursor = build.cursor + 1;
         let left_known: bool = build.known_i32;
@@ -815,11 +822,28 @@ fn store_local(build: &mut Build, scratch: &mut [u8], index: usize) {
     emit(build, scratch, local_displacement(index));
 }
 
-fn read_local(source: &[u8], build: &mut Build, scratch: &mut [u8], changeable: bool) {
+fn local_declaration_name(source: &[u8], build: &mut Build, scratch: &[u8], table: usize) bool {
     if build.locals == 16 || !word(source, build) || reserved(source, build)
-        || parameter_index(source, build) != 0 || local_index(source, build, scratch) != 0 {
-        build.bad = true; return;
+        || parameter_index(source, build) != 0 || local_index_at(source, build, scratch, table) != 0 {
+        build.bad = true; return false;
     }
+    return true;
+}
+
+fn record_local(build: &mut Build, scratch: &mut [u8], table: usize,
+                start: usize, size: usize, changeable: bool) {
+    // Called only after the initializer has been checked and emitted.
+    let slot: usize = table + build.locals * 8;
+    put32(scratch, slot, start as u32);
+    put32(scratch, slot + 4, size as u32);
+    build.locals = build.locals + 1;
+    if changeable {
+        build.mutable_locals = build.mutable_locals | local_flag(build.locals);
+    }
+}
+
+fn read_local(source: &[u8], build: &mut Build, scratch: &mut [u8], changeable: bool) {
+    if !local_declaration_name(source, build, scratch, build.limit) { return; }
     let start: usize = build.word_start;
     let size: usize = build.word_size;
     expect(source, build, 58);
@@ -831,14 +855,7 @@ fn read_local(source: &[u8], build: &mut Build, scratch: &mut [u8], changeable: 
     if build.bad { return; }
     store_local(build, scratch, build.locals + 1);
     if build.bad { return; }
-    // Only earlier declarations are visible while parsing this initializer.
-    let slot: usize = build.limit + build.locals * 8;
-    put32(scratch, slot, start as u32);
-    put32(scratch, slot + 4, size as u32);
-    build.locals = build.locals + 1;
-    if changeable {
-        build.mutable_locals = build.mutable_locals | local_flag(build.locals);
-    }
+    record_local(build, scratch, build.limit, start, size, changeable);
 }
 
 fn assign_local(source: &[u8], build: &mut Build, scratch: &mut [u8]) {

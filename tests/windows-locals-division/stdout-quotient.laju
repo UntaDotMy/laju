@@ -1,0 +1,6 @@
+fn main() i32 {
+    let numerator:i32 = 0 - 43;
+    let divisor:i32 = 7;
+    let bias:i32 = 71;
+    return std::write_stdout_byte(numerator / divisor + bias);
+}
