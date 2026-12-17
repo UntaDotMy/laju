@@ -170,11 +170,33 @@ fn pe_image_layout(out: &mut [u8], layout: &PeLayout, entry: usize, frames: usiz
 // separate unwind entry for each function before publishing the image.
 // Opt-in buffered streams keep mutable state out of .text and .idata.
 // The tabulated base is the page after .xdata; no file bytes back it.
-fn pe_stream_bss(out: &mut [u8], layout: &PeLayout) {
-    pe_put16(out, 0x86, 5);
+fn pe_stream_bss(out: &mut [u8], layout: &PeLayout, has_literals: bool) {
+    var header: usize = 0x228;
+    var rva: usize = layout.image_size;
+    var sections: u32 = 5;
+    if has_literals {
+        header = header + 40;
+        rva = rva + 4096;
+        sections = sections + 1;
+    }
+    pe_put16(out, 0x86, sections);
     pe_put32(out, 0xa4, 0x4000); // SizeOfUninitializedData
-    pe_put32(out, 0xd0, (layout.image_size + 0x4000) as u32);
-    pe_section(out, 0x228, ".bss", 0x4000, layout.image_size, 0, 0, 0xc0000080);
+    pe_put32(out, 0xd0, (rva + 0x4000) as u32);
+    pe_section(out, header, ".bss", 0x4000, rva, 0, 0, 0xc0000080);
+}
+
+fn pe_stderr_rdata(out: &mut [u8], layout: &PeLayout, code: &[u8], start: usize,
+                    size: usize, raw: usize) {
+    pe_put16(out, 0x86, 5);
+    pe_put32(out, 0xa0, (0x600 + raw) as u32);
+    pe_put32(out, 0xd0, (layout.image_size + 4096) as u32);
+    pe_section(out, 0x228, ".rdata", size, layout.image_size, raw, layout.file_size, 0x40000040);
+    var i: usize = 0;
+    while i < raw {
+        if i < size { out[layout.file_size + i] = code[start + i]; }
+        else { out[layout.file_size + i] = 0; }
+        i = i + 1;
+    }
 }
 
 fn pe_write_frame(out: &mut [u8], layout: &PeLayout, index: usize,

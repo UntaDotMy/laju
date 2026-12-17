@@ -8,6 +8,9 @@ struct PeProgram {
     stream_read: usize,
     stream_flush: usize,
     stream_write: usize,
+    stderr: bool,
+    stderr_write: usize,
+    stderr_len: usize,
     fixups: usize,
     frames: usize,
     max_depth: usize,
@@ -20,7 +23,7 @@ struct PeProgram {
 
 // Windows staging prefix: 96 x 4-byte rel32 fixups at [0,384), sixteen
 // local name spans at [384,512), twenty helper names at [512,752), and
-// up to twenty-four packed function ranges at [752,848). Code starts at 888.
+// up to twenty-five packed function ranges at [752,852). Code starts at 888.
 fn pe_stack_operand(build: &mut Build, code: &mut [u8], reg: u8, displacement: usize) {
     if displacement < 128 {
         emit(build, code, 0x44 | (reg << 3)); emit(build, code, 0x24);
@@ -319,7 +322,7 @@ fn pe_if_return(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut
 
 // Packed record: low 16 bits are the displacement offset, high 16 bits
 // is an import index (0..5), stream state (0x4000 + effective displacement),
-// runtime entry (0x7000..0x7002), or ordinary prior helper (0x8000 + offset).
+// literal pool (0x6200 + offset), runtime entry (0x7000..0x7003), or prior helper (0x8000 + offset).
 fn pe_record_fixup(build: &mut Build, code: &mut [u8], program: &mut PeProgram, target: usize) {
     if program.fixups == 96 { build.bad = true; return; }
     let at: usize = build.next;
@@ -351,18 +354,33 @@ fn pe_patch_calls(build: &mut Build, code: &mut [u8], program: &PeProgram, layou
             }
             patch_branch(build, code, at, target);
         } else { if item >= 0x7000 {
-            if !program.stream || item > 0x7002 || code[at - 1] != 0xe8 {
+            if item > 0x7003 || code[at - 1] != 0xe8 {
                 build.bad = true; return;
             }
             var target: usize = program.stream_read;
-            if item == 0x7001 { target = program.stream_flush; }
-            if item == 0x7002 { target = program.stream_write; }
+            if item == 0x7003 {
+                if !program.stderr { build.bad = true; return; }
+                target = program.stderr_write;
+            } else {
+                if !program.stream { build.bad = true; return; }
+                if item == 0x7001 { target = program.stream_flush; }
+                if item == 0x7002 { target = program.stream_write; }
+            }
             if target < 888 || target >= build.next { build.bad = true; return; }
             patch_branch(build, code, at, target);
+        } else { if item >= 0x6200 {
+            let offset: usize = item - 0x6200;
+            let next_rva: usize = 0x1000 + at - 888 + 4;
+            let target: usize = layout.image_size + offset;
+            if !program.stderr || offset >= program.stderr_len || target < next_rva {
+                build.bad = true; return;
+            }
+            put32(code, at, (target - next_rva) as u32);
         } else { if item >= 0x4000 {
             let offset: usize = item - 0x4000;
             let next_rva: usize = 0x1000 + at - 888 + 4;
-            let target: usize = layout.image_size + offset;
+            var target: usize = layout.image_size + offset;
+            if program.stderr_len != 0 { target = target + 4096; }
             if !program.stream || offset > 8192 || target < next_rva {
                 build.bad = true; return;
             }
@@ -377,7 +395,7 @@ fn pe_patch_calls(build: &mut Build, code: &mut [u8], program: &PeProgram, layou
                 build.bad = true; return;
             }
             put32(code, at, (target - next_rva) as u32);
-        } } }
+        } } } }
         i = i + 1;
     }
 }
@@ -580,7 +598,7 @@ fn pe_end_frame(build: &mut Build, code: &mut [u8], program: &PeProgram, frame: 
 fn pe_record_frame(build: &mut Build, code: &mut [u8], program: &mut PeProgram,
                    start: usize, frame: usize) {
     if build.bad { return; }
-    if start < 888 || build.next < start + 7 || program.frames == 24
+    if start < 888 || build.next < start + 7 || program.frames == 25
         || frame < 56 || frame > 248 || frame % 16 != 8 || build.next >= 65536 {
         build.bad = true; return;
     }
@@ -678,7 +696,8 @@ fn pe_compile_program(source: &[u8], code: &mut [u8], out: &mut [u8], wide_mask:
     };
     var program: PeProgram = PeProgram {
         trap_head: 0, finish_head: 0, stdin: false, stream: false,
-        stream_read: 0, stream_flush: 0, stream_write: 0, fixups: 0, frames: 0, max_depth: 0, argument_depth: 0, control_depth: 0, wide_mask: wide_mask,
+        stream_read: 0, stream_flush: 0, stream_write: 0,
+        stderr: false, stderr_write: 0, stderr_len: 0, fixups: 0, frames: 0, max_depth: 0, argument_depth: 0, control_depth: 0, wide_mask: wide_mask,
         needed_wide: 0, operations: 0,
     };
     keyword(source, &mut build, "fn");
@@ -719,7 +738,7 @@ fn pe_compile_program(source: &[u8], code: &mut [u8], out: &mut [u8], wide_mask:
 
     var io: u8 = 0;
     if program.stream && (program.stdin || stdout) { return -1; }
-    if program.stdin || program.stream { io = 2; } else { if stdout { io = 1; } }
+    if program.stdin || program.stream { io = 2; } else { if stdout || program.stderr { io = 1; } }
     pe_exit_range(&mut build, code, &mut program);
     if stdout { pe_stdout_byte(&mut build, code, &mut program); }
     let clean: usize = near_jump(&mut build, code, 0xe9);
@@ -742,6 +761,7 @@ fn pe_compile_program(source: &[u8], code: &mut [u8], out: &mut [u8], wide_mask:
         pe_emit_stream_flush(&mut build, code, &mut program);
         pe_emit_stream_enqueue(&mut build, code, &mut program);
     }
+    if program.stderr { pe_emit_stream_stderr(&mut build, code, &mut program); }
     if build.bad { return -1; }
     let length: usize = build.next - 888;
     var layout: PeLayout = PeLayout {
@@ -754,9 +774,14 @@ fn pe_compile_program(source: &[u8], code: &mut [u8], out: &mut [u8], wide_mask:
         if wide_mask != 0 || program.needed_wide == 0 { return -1; }
         return 0x10000000 + program.needed_wide as i32;
     }
-    if out.len < layout.file_size { return -1; }
+    let literals: usize = ((program.stderr_len + 511) / 512) * 512;
+    if out.len < layout.file_size + literals { return -1; }
     pe_image_layout(out, &layout, 0x1000 + main - 888, program.frames, io);
-    if program.stream { pe_stream_bss(out, &layout); }
+    if literals != 0 {
+        let start: usize = (888 + pe_text_limit());
+        pe_stderr_rdata(out, &layout, code, start, program.stderr_len, literals);
+    }
+    if program.stream { pe_stream_bss(out, &layout, literals != 0); }
     var frame_index: usize = 0;
     while frame_index < program.frames {
         let span: usize = get32(code, 752 + frame_index * 4) as usize;
@@ -772,7 +797,7 @@ fn pe_compile_program(source: &[u8], code: &mut [u8], out: &mut [u8], wide_mask:
         out[0x400 + index] = code[888 + index];
         index = index + 1;
     }
-    return layout.file_size as i32;
+    return (layout.file_size + literals) as i32;
 }
 
 // The std name and first colon have already been read. Preserve the
@@ -781,6 +806,14 @@ fn pe_stream_atom(source: &[u8], build: &mut Build, code: &mut [u8], program: &m
     if peek(source, build) != 58 { build.bad = true; return; }
     build.cursor = build.cursor + 1;
     if !word(source, build) { build.bad = true; return; }
+    if word_is(source, build, "write_stderr") {
+        pe_stderr_atom(source, build, code, program, true);
+        return;
+    }
+    if word_is(source, build, "write_stderr_byte") {
+        pe_stderr_atom(source, build, code, program, false);
+        return;
+    }
     var index: usize = 0;
     if word_is(source, build, "read_stdin_byte_buffered") {
         index = 0;
@@ -966,3 +999,106 @@ fn pe_emit_stream_enqueue(build: &mut Build, code: &mut [u8], program: &mut PePr
     pe_record_frame(build, code, program, start, 56);
 }
 
+
+// A bounded read-only literal pool is staged above the maximum .text
+// scratch, never in the source buffer or any live function frame.
+fn pe_stderr_atom(source: &[u8], build: &mut Build, code: &mut [u8],
+                  program: &mut PeProgram, literal: bool) {
+    expect(source, build, 40);
+    if !literal {
+        let previous: usize = build.depth;
+        if !pe_enter_value(build, program) { return; }
+        pe_expression(source, build, code, program);
+        expect(source, build, 41);
+        if build.bad { return; }
+        pe_exit_range(build, code, program);
+        let slot: usize = pe_eval_slot(build.depth, 3);
+        pe_slot(build, code, 0x88, slot); // preserve exactly one byte
+        emit(build, code, 0x48); emit(build, code, 0x8d);
+        pe_stack_operand(build, code, 1, slot); // lea rcx,[rsp+slot]
+        emit(build, code, 0xba); immediate(build, code, 1);
+        build.depth = previous;
+        program.stderr = true;
+        program.operations = program.operations + 1;
+        pe_stream_call(build, code, program, 3);
+        return;
+    }
+    expect(source, build, 34);
+    let first: usize = program.stderr_len;
+    while !build.bad && peek(source, build) != 34 {
+        var byte: u8 = peek(source, build);
+        if byte == 0 || byte == 10 || byte == 13 || program.stderr_len == 2048 {
+            build.bad = true; return;
+        }
+        build.cursor = build.cursor + 1;
+        if byte == 92 {
+            byte = peek(source, build);
+            if byte == 110 { byte = 10; }
+            else { if byte == 114 { byte = 13; }
+            else { if byte == 116 { byte = 9; }
+            else { if byte != 34 && byte != 92 { build.bad = true; return; } } } }
+            build.cursor = build.cursor + 1;
+        }
+        let at: usize = (888 + pe_text_limit()) + program.stderr_len;
+        if at >= code.len { build.bad = true; return; }
+        code[at] = byte;
+        program.stderr_len = program.stderr_len + 1;
+    }
+    if build.bad { return; }
+    build.cursor = build.cursor + 1;
+    expect(source, build, 41);
+    if build.bad { return; }
+    program.operations = program.operations + 1;
+    if first == program.stderr_len {
+        emit(build, code, 0x31); emit(build, code, 0xc0); // empty, no OS call
+        return;
+    }
+    emit(build, code, 0x48); emit(build, code, 0x8d); emit(build, code, 0x0d); // lea rcx,[rip+literal]
+    pe_record_fixup(build, code, program, 0x6200 + first);
+    emit(build, code, 0xba); immediate(build, code, (program.stderr_len - first) as u32);
+    program.stderr = true;
+    pe_stream_call(build, code, program, 3);
+}
+
+// Raw stderr is intentionally independent of buffered stdout. The
+// program chooses when to flush stdout, as the Linux calculator does.
+fn pe_emit_stream_stderr(build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
+    let start: usize = build.next;
+    program.stderr_write = start;
+    immediate(build, code, 0x48ec8348); // sub    rsp,0x48
+    emit(build, code, 0x85); emit(build, code, 0xd2); // test   edx,edx
+    emit(build, code, 0x74); emit(build, code, 0x66); // je     6e <.done>
+    immediate(build, code, 0x244c8948); emit(build, code, 0x30); // mov    QWORD PTR [rsp+0x30],rcx
+    immediate(build, code, 0x2c245489); // mov    DWORD PTR [rsp+0x2c],edx
+    immediate(build, code, 0xfffff4b9); emit(build, code, 0xff); // mov    ecx,0xfffffff4
+    pe_call_import(build, code, program, 1); // GetStdHandle
+    emit(build, code, 0x48); emit(build, code, 0x85); emit(build, code, 0xc0); // test   rax,rax
+    emit(build, code, 0x74); emit(build, code, 0x51); // je     72 <.err>
+    immediate(build, code, 0xfff88348); // cmp    rax,0xffffffffffffffff
+    emit(build, code, 0x74); emit(build, code, 0x4b); // je     72 <.err>
+    immediate(build, code, 0x24448948); emit(build, code, 0x38); // mov    QWORD PTR [rsp+0x38],rax
+    immediate(build, code, 0x244c8b48); emit(build, code, 0x38); // mov    rcx,QWORD PTR [rsp+0x38]
+    immediate(build, code, 0x24548b48); emit(build, code, 0x30); // mov    rdx,QWORD PTR [rsp+0x30]
+    immediate(build, code, 0x24448b44); emit(build, code, 0x2c); // mov    r8d,DWORD PTR [rsp+0x2c]
+    immediate(build, code, 0x244c8d4c); emit(build, code, 0x28); // lea    r9,[rsp+0x28]
+    emit(build, code, 0x31); emit(build, code, 0xc0); // xor    eax,eax
+    immediate(build, code, 0x24448948); emit(build, code, 0x20); // mov    QWORD PTR [rsp+0x20],rax
+    immediate(build, code, 0x28244489); // mov    DWORD PTR [rsp+0x28],eax
+    pe_call_import(build, code, program, 2); // WriteFile
+    emit(build, code, 0x85); emit(build, code, 0xc0); // test   eax,eax
+    emit(build, code, 0x74); emit(build, code, 0x1d); // je     72 <.err>
+    immediate(build, code, 0x2824448b); // mov    eax,DWORD PTR [rsp+0x28]
+    emit(build, code, 0x85); emit(build, code, 0xc0); // test   eax,eax
+    emit(build, code, 0x74); emit(build, code, 0x15); // je     72 <.err>
+    immediate(build, code, 0x2c24443b); // cmp    eax,DWORD PTR [rsp+0x2c]
+    emit(build, code, 0x77); emit(build, code, 0x0f); // ja     72 <.err>
+    immediate(build, code, 0x24440148); emit(build, code, 0x30); // add    QWORD PTR [rsp+0x30],rax
+    immediate(build, code, 0x2c244429); // sub    DWORD PTR [rsp+0x2c],eax
+    emit(build, code, 0x75); emit(build, code, 0xbe); // jne    2c <.retry>
+    emit(build, code, 0x31); emit(build, code, 0xc0); // xor    eax,eax
+    emit(build, code, 0xeb); emit(build, code, 0x05); // jmp    77 <.end>
+    immediate(build, code, 0xfffffeb8); emit(build, code, 0xff); // mov    eax,0xfffffffe
+    immediate(build, code, 0x48c48348); // add    rsp,0x48
+    emit(build, code, 0xc3); // ret
+    pe_record_frame(build, code, program, start, 72);
+}
