@@ -1,0 +1,254 @@
+// Linux x86-64 experimental named-inventory runtime. Typed static bindings
+// are required; unresolved calls are deliberately fail-closed.
+fn sys_reader_open(path: &[u8]) i64 { return -38; }
+fn sys_reader_stat(fd: i64, info: &mut [u8]) i64 { return -38; }
+fn sys_reader_read(fd: i64, bytes: &mut [u8], amount: usize) i64 { return -38; }
+fn sys_reader_close(fd: i64) i64 { return -38; }
+fn sys_inventory_write(fd: i64, bytes: &[u8], offset: usize, amount: usize) i64 { return -38; }
+
+struct InventoryFile {
+    fd: i64,
+    pos: usize,
+    end: usize,
+    used: usize,
+    eof: bool,
+}
+
+struct InventoryResult {
+    rows: i32,
+    total: i32,
+}
+
+fn inventory_word(src: &[u8], at: usize) u32 {
+    return (src[at] as u32) | ((src[at+1] as u32)<<8)
+        | ((src[at+2] as u32)<<16) | ((src[at+3] as u32)<<24);
+}
+fn inventory_info(fd: i64, info: &mut [u8]) bool {
+    var tries: usize = 0;
+    while tries < 8 {
+        let status: i64 = sys_reader_stat(fd,info);
+        if status == 0 {
+            return (inventory_word(info,0) & 705) == 705 &&
+                (inventory_word(info,28) & 61440) == 32768 &&
+                inventory_word(info,44) == 0 && inventory_word(info,40) <= 4194304;
+        }
+        if status != -4 { return false; }
+        tries = tries + 1;
+    }
+    return false;
+}
+fn inventory_write(fd: i64, bytes: &[u8], length: usize) i32 {
+    if length > bytes.len { return 3; }
+    var at: usize = 0;
+    var retries: usize = 0;
+    while at < length {
+        let wrote: i64 = sys_inventory_write(fd,bytes,at,length-at);
+        if wrote == -4 {
+            retries = retries + 1;
+            if retries >= 8 { return 3; }
+            continue;
+        }
+        if wrote <= 0 || wrote > (length-at) as i64 { return 3; }
+        retries = 0;
+        at = at + wrote as usize;
+    }
+    return 0;
+}
+fn inventory_text_error(msg: &[u8], code: i32) i32 {
+    if inventory_write(2,msg,msg.len) != 0 { return 3; }
+    return code;
+}
+fn inventory_error(status: i32) i32 {
+    if status == -1000002 { return inventory_text_error("inventory: invalid CSV record or header\n",2); }
+    if status == -1000003 { return inventory_text_error("inventory: delta outside -1000000..1000000\n",2); }
+    if status == -1000005 { return inventory_text_error("inventory: running total overflows i32\n",2); }
+    if status == -1000006 { return inventory_text_error("inventory: more than 100000 records\n",2); }
+    return inventory_text_error("inventory: I/O error\n",3);
+}
+
+fn inventory_emit_int(value: i32, out: &mut [u8], start: usize) usize {
+    var at: usize = start;
+    var v: i32 = value;
+    if value < 0 { out[at] = 45; at = at + 1; }
+    if value > 0 { v = 0 - value; }
+    var div: i32 = 1;
+    while div <= (0 - (v / 10)) { div = div * 10; }
+    while div > 0 {
+        let digit: i32 = v / div;
+        out[at] = (48 - digit) as u8;
+        at = at + 1;
+        v = v - digit * div;
+        div = div / 10;
+    }
+    return at;
+}
+// Same checked inventory grammar; one parser call per read chunk.
+// Stages: header bytes 0, header line-end 1/2, SKU 3, delta 4/5/6.
+struct CsvState {
+    stage: i32, head: usize, sku: usize,
+    magnitude: i32, negative: bool, seen: bool, problem: i32,
+    rows: i32, total: i32,
+}
+
+fn chunk_finish(state: &mut CsvState, magnitude: i32, negative: bool, seen: bool, problem: i32) i32 {
+    if !seen || problem == 1 { return -1000002; }
+    if problem == 2 { return -1000003; }
+    if state.rows == 100000 { return -1000006; }
+    var delta: i32 = magnitude;
+    if negative { delta = 0 - magnitude; }
+    if delta > 0 {
+        if state.total > 2147483647 - delta { return -1000005; }
+    } else {
+        if state.total < (0 - 2147483647 - 1) - delta { return -1000005; }
+    }
+    state.total = state.total + delta;
+    state.rows = state.rows + 1;
+    return 0;
+}
+
+fn chunk_bytes(state: &mut CsvState, block: &[u8], used: usize, header: &[u8]) i32 {
+    if used > block.len || header.len != 9 { return -1000004; }
+    var stage: i32 = state.stage;
+    var head: usize = state.head;
+    var sku: usize = state.sku;
+    var magnitude: i32 = state.magnitude;
+    var negative: bool = state.negative;
+    var seen: bool = state.seen;
+    var problem: i32 = state.problem;
+    var i: usize = 0;
+    while i < used {
+        let c: u8 = block[i];
+        i = i + 1;
+        if stage == 3 {
+            if c == 44 {
+                if sku == 0 { return -1000002; }
+                stage = 4; magnitude = 0; negative = false; seen = false; problem = 0;
+            } else {
+                sku = sku + 1;
+                if sku > 16 || !((c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 45 || c == 95) { return -1000002; }
+            }
+            continue;
+        }
+        if stage < 3 {
+            if stage == 0 {
+                if head >= 9 || c != header[head] { return -1000002; }
+                head = head + 1;
+                if head == 9 { stage = 1; }
+                continue;
+            }
+            if stage == 1 && c == 13 { stage = 2; continue; }
+            if c != 10 { return -1000002; }
+            stage = 3;
+            sku = 0;
+            continue;
+        }
+        if stage == 4 {
+            stage = 5;
+            if c == 45 { negative = true; continue; }
+            if c == 43 { continue; }
+        }
+        if stage == 6 && c != 10 {
+            // Normalize exactly like line_byte: consume the byte after CR.
+            problem = 1; seen = true; stage = 5; continue;
+        }
+        if c == 10 {
+            let status: i32 = chunk_finish(state,magnitude,negative,seen,problem);
+            if status != 0 { return status; }
+            sku = 0; stage = 3;
+            continue;
+        }
+        if c == 13 { stage = 6; continue; }
+        seen = true;
+        if c < 48 || c > 57 {
+            problem = 1;
+        } else {
+            if problem == 0 {
+                let digit: i32 = c as i32 - 48;
+                if magnitude > 100000 || (magnitude == 100000 && digit != 0) {
+                    problem = 2;
+                } else {
+                    magnitude = magnitude * 10 + digit;
+                }
+            }
+        }
+    }
+    state.stage = stage; state.head = head; state.sku = sku;
+    state.magnitude = magnitude; state.negative = negative; state.seen = seen; state.problem = problem;
+    return 0;
+}
+
+fn inventory_parse(file: &mut InventoryFile, buffer: &mut [u8], result: &mut InventoryResult) i32 {
+    var state: CsvState = CsvState {
+        stage: 0, head: 0, sku: 0, magnitude: 0, negative: false, seen: false, problem: 0,
+        rows: 0, total: 0,
+    };
+    while !file.eof {
+        var amount: usize = 4194305 - file.used;
+        if amount > 8192 { amount = 8192; }
+        if amount > buffer.len { return -1000004; }
+        var got: i64 = -4;
+        var retry: usize = 0;
+        while got == -4 && retry < 8 {
+            got = sys_reader_read(file.fd,buffer,amount);
+            retry = retry + 1;
+        }
+        if got < 0 || got > amount as i64 { return -1000004; }
+        if got == 0 {
+            file.eof = true;
+        } else {
+            file.used = file.used + got as usize;
+            if file.used > 4194304 { return -1000004; }
+            let status: i32 = chunk_bytes(&mut state,buffer,got as usize,"sku,delta");
+            if status != 0 { return status; }
+        }
+    }
+    if state.stage == 5 {
+        let status: i32 = chunk_finish(&mut state,state.magnitude,state.negative,state.seen,state.problem);
+        if status != 0 { return status; }
+    } else {
+        if state.stage != 3 || state.sku != 0 { return -1000002; }
+    }
+    result.rows = state.rows;
+    result.total = state.total;
+    return 0;
+}
+pub fn inventory_run(path: &[u8], buffer: &mut [u8], info: &mut [u8], out: &mut [u8]) i32 {
+    if path.len < 2 || path.len > 4096 || path[path.len-1] != 0 ||
+        buffer.len < 8192 || info.len < 256 || out.len < 32 { return 64; }
+    var fd: i64 = -4;
+    var attempts: usize = 0;
+    while fd == -4 && attempts < 8 {
+        fd = sys_reader_open(path);
+        attempts = attempts + 1;
+    }
+    if fd < 0 { return inventory_error(-1000004); }
+    var status: i32 = -1000004;
+    var result: InventoryResult = InventoryResult { rows: 0, total: 0 };
+    if inventory_info(fd,info) {
+        let size: usize = inventory_word(info,40) as usize;
+        let ct0: u32 = inventory_word(info,96);
+        let ct1: u32 = inventory_word(info,100);
+        let ct2: u32 = inventory_word(info,104);
+        let mt0: u32 = inventory_word(info,112);
+        let mt1: u32 = inventory_word(info,116);
+        let mt2: u32 = inventory_word(info,120);
+        var file: InventoryFile = InventoryFile { fd: fd, pos: 0, end: 0, used: 0, eof: false };
+        status = inventory_parse(&mut file,buffer,&mut result);
+        if status == 0 {
+            if !inventory_info(fd,info) || file.used != size || inventory_word(info,40) as usize != size
+                || inventory_word(info,96) != ct0 || inventory_word(info,100) != ct1 || inventory_word(info,104) != ct2
+                || inventory_word(info,112) != mt0 || inventory_word(info,116) != mt1 || inventory_word(info,120) != mt2 {
+                status = -1000004;
+            }
+        }
+    }
+    let closed: i64 = sys_reader_close(fd);
+    if status != 0 { return inventory_error(status); }
+    if closed != 0 { return inventory_error(-1000004); }
+    var at: usize = inventory_emit_int(result.rows,out,0);
+    out[at] = 44;
+    at = inventory_emit_int(result.total,out,at+1);
+    out[at] = 10;
+    return inventory_write(1,out,at+1);
+}
+fn main() i32 { return 38; }
