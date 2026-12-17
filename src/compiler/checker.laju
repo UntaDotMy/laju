@@ -312,6 +312,31 @@ fn find_local(
     return locals.len;
 }
 
+// i32::MIN is spelled as a unary minus on a positive magnitude that
+// cannot itself default to i32. The optional second form detects applying
+// one more minus, which would produce an out-of-range positive value.
+fn is_i32_min_operand(program: &Program, expr: usize, signed: bool) bool {
+    if expr >= program.exprs.len {
+        return false;
+    }
+    match program.exprs[expr].kind {
+        ExprKind::Int(value) => { return !signed && value == 2147483648; }
+        ExprKind::Unary(op, inner) => {
+            return signed && op == UnaryOp::Negate
+                && is_i32_min_operand(program, inner, false);
+        }
+        ExprKind::Bool(value) => { return false; }
+        ExprKind::Name(name) => { return false; }
+        ExprKind::String(value_span) => { return false; }
+        ExprKind::Binary(left, op, right) => { return false; }
+        ExprKind::Call(callee, first, count) => { return false; }
+        ExprKind::Field(inner, field) => { return false; }
+        ExprKind::Index(inner, index) => { return false; }
+        ExprKind::Cast(inner, ty) => { return false; }
+        ExprKind::ArrayLiteral(first, count) => { return false; }
+    }
+}
+
 fn check_expr(
     source: &[u8],
     program: &Program,
@@ -331,6 +356,7 @@ fn check_expr(
     let span: Span = program.exprs[expr].span;
     match program.exprs[expr].kind {
         ExprKind::Int(value) => {
+            var literal_type: CheckedType = expected;
             var valid: bool = true;
             match expected {
                 CheckedType::I8 => { valid = value >= -128 && value <= 127; }
@@ -342,7 +368,10 @@ fn check_expr(
                 CheckedType::U32 => { valid = value >= 0 && value <= 4294967295; }
                 CheckedType::U64 => { valid = value >= 0; }
                 CheckedType::Usize => { valid = value >= 0; }
-                CheckedType::Unknown => { return CheckedType::I32; }
+                CheckedType::Unknown => {
+                    literal_type = CheckedType::I32;
+                    valid = value >= -2147483648 && value <= 2147483647;
+                }
                 CheckedType::Unit => { return CheckedType::I32; }
                 CheckedType::Bool => { return CheckedType::I32; }
                 CheckedType::ByteSlice => { return CheckedType::I32; }
@@ -363,7 +392,7 @@ fn check_expr(
                     span,
                 );
             }
-            return expected;
+            return literal_type;
         }
         ExprKind::Bool(value) => { return CheckedType::Bool; }
         ExprKind::String(value_span) => { return CheckedType::ByteSlice; }
@@ -376,6 +405,16 @@ fn check_expr(
             return CheckedType::Unknown;
         }
         ExprKind::Unary(op, inner) => {
+            if op == UnaryOp::Negate
+                && (checked_type_code(expected) == 0 || checked_type_code(expected) == 5) {
+                if is_i32_min_operand(program, inner, false) {
+                    return CheckedType::I32;
+                }
+                if is_i32_min_operand(program, inner, true) {
+                    report(diagnostics, DiagnosticCode::IntegerOutOfRange, span);
+                    return CheckedType::I32;
+                }
+            }
             let inner_type: CheckedType = check_expr(
                 source,
                 program,

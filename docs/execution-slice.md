@@ -87,12 +87,14 @@ slice; full-node span widening is a tracked follow-up. Parser recovery
 must always advance or stop, require list separators, and report qualified
 paths as unsupported in this slice.
 
-[Typed integer fixtures](../tests/checker-integers/README.md) exercise the
-contract for explicit integer types. The checker rejects out-of-range
-values in the existing signed i64 literal representation; source-level
-negative-expression typing, unsigned magnitudes beyond signed i64, default-i32
-range validation, and
-native lowering that preserves all widths and signedness are separate work.
+[Typed integer fixtures](../tests/checker-integers/README.md) cover explicit
+integer bounds. [Integer parsing and inference fixtures](../tests/literal-parsing/README.md)
+cover the checked signed-i64 magnitude limit, malformed digit tokens,
+and bounds for default i32 literals. Attached decimal type suffixes are
+not implemented in this parser; they are diagnosed rather than ignored.
+The narrow i32-min typing exception does not qualify native lowering
+or implement i64-min magnitude, the full u64 range, or narrow negative
+literal typing.
 
 ## Review fixes in this revision
 

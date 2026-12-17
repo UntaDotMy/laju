@@ -246,8 +246,9 @@ fn parse_type(
         }
         var length: usize = 0;
         if peek_kind(tokens, parser) == TokenKind::Int {
-            length = parse_integer(source, current_span(tokens, parser)) as usize;
+            let integer_span: Span = current_span(tokens, parser);
             advance(parser);
+            length = parse_integer(source, integer_span, parser, diagnostics) as usize;
         } else {
             report(
                 parser,
@@ -348,16 +349,34 @@ fn digit_value(byte: u8) i64 {
     return -1;
 }
 
-fn parse_integer(source: &[u8], span: Span) i64 {
+fn is_integer_suffix(source: &[u8], span: Span) bool {
+    return word_is(source, span, "i8") || word_is(source, span, "i16")
+        || word_is(source, span, "i32") || word_is(source, span, "i64")
+        || word_is(source, span, "u8") || word_is(source, span, "u16")
+        || word_is(source, span, "u32") || word_is(source, span, "u64")
+        || word_is(source, span, "usize");
+}
+
+// A zero returned after reporting is only an arena recovery value. The
+// retained diagnostic invalidates the source, including an array length.
+fn parse_integer(
+    source: &[u8], span: Span, parser: &mut Parser,
+    diagnostics: &mut Vec<Diagnostic>,
+) i64 {
+    if span.start > source.len || span.len > source.len - span.start {
+        report(parser, diagnostics, DiagnosticCode::UnexpectedToken, span);
+        return 0;
+    }
     var i: usize = span.start;
     let end: usize = span.start + span.len;
     var base: i64 = 10;
-    if span.len > 2 && source[i] == 48
+    if span.len >= 2 && source[i] == 48
         && (source[i + 1] == 120 || source[i + 1] == 88) {
         base = 16;
         i = i + 2;
     }
     var value: i64 = 0;
+    var has_digit: bool = false;
     while i < end {
         let byte: u8 = source[i];
         if byte == 95 {
@@ -366,10 +385,26 @@ fn parse_integer(source: &[u8], span: Span) i64 {
         }
         let digit: i64 = digit_value(byte);
         if digit < 0 || digit >= base {
-            break;
+            let suffix: Span = Span { start: i, len: end - i };
+            if has_digit && is_integer_suffix(source, suffix) {
+                // The AST does not carry an explicit suffix type yet.
+                report(parser, diagnostics, DiagnosticCode::UnsupportedConstruct, span);
+            } else {
+                report(parser, diagnostics, DiagnosticCode::UnexpectedToken, span);
+            }
+            return 0;
         }
+        if value > (9223372036854775807 - digit) / base {
+            report(parser, diagnostics, DiagnosticCode::IntegerOutOfRange, span);
+            return 0;
+        }
+        has_digit = true;
         value = value * base + digit;
         i = i + 1;
+    }
+    if !has_digit {
+        report(parser, diagnostics, DiagnosticCode::UnexpectedToken, span);
+        return 0;
     }
     return value;
 }
@@ -771,7 +806,7 @@ fn parse_primary(
         advance(parser);
         return push_expr(
             program,
-            ExprKind::Int(parse_integer(source, span)),
+            ExprKind::Int(parse_integer(source, span, parser, diagnostics)),
             span,
         );
     }
