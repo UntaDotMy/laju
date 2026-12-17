@@ -18,6 +18,13 @@ struct Build {
     second_parameter_start: usize,
     second_parameter_size: usize,
     locals: usize,
+    mutable_locals: u32,
+}
+
+struct Comparison {
+    known: bool,
+    value: bool,
+    jump: usize,
 }
 
 fn peek(source: &[u8], build: &Build) u8 {
@@ -439,20 +446,21 @@ fn known_comparison(branch: u8, left: i32, right: i32) bool {
 }
 
 // The displacement starts after the opcode. Only patch a fully emitted
-// rel32, inside this body's code area. Scratch is bounded at 64 KiB.
-fn patch_forward(build: &mut Build, scratch: &mut [u8], slot: usize) {
+// rel32 inside the active code region and target an emitted instruction or
+// the next one to be emitted. 64 KiB ensures either direction fits i32.
+fn patch_branch(build: &mut Build, scratch: &mut [u8], slot: usize, target: usize) {
     if build.bad { return; }
-    if slot < 888 || build.next > build.limit || build.limit > scratch.len
+    if slot < 888 || target < 888 || target > build.next
+        || build.next > build.limit || build.limit > scratch.len
         || slot > build.next || build.next - slot < 4 {
         build.bad = true; return;
     }
-    put32(scratch, slot, (build.next - slot - 4) as u32);
+    let displacement: i32 = (target as i32) - (slot as i32) - 4;
+    put32(scratch, slot, displacement as u32);
 }
 
-// Both arms are parsed and checked; each leaves one i32 in EAX with the
-// same stack it entered with. Neither arm executes the other arm's traps.
-fn conditional(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
-    let stack: usize = build.stack;
+fn compare_and_branch(source: &[u8], build: &mut Build, scratch: &mut [u8],
+    test: &mut Comparison) {
     expression(source, build, scratch);
     let left_known: bool = build.known_i32;
     let left: i32 = build.known_value;
@@ -460,16 +468,24 @@ fn conditional(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     if build.bad { return; }
     save_left(build, scratch);
     expression(source, build, scratch);
-    expect(source, build, 123);
     if build.bad { return; }
-    let cond_known: bool = left_known && build.known_i32;
-    let choose_first: bool = cond_known && known_comparison(branch, left, build.known_value);
+    test.known = left_known && build.known_i32;
+    test.value = test.known && known_comparison(branch, left, build.known_value);
     emit(build, scratch, 0x59); // pop rcx (left)
     build.stack = build.stack - 1;
     emit(build, scratch, 0x39); emit(build, scratch, 0xC1); // cmp ecx, eax
     emit(build, scratch, 0x0F); emit(build, scratch, branch);
-    let to_else: usize = build.next;
+    test.jump = build.next;
     immediate(build, scratch, 0);
+}
+
+// Both arms are parsed and checked; each leaves one i32 in EAX with the
+// same stack it entered with. Neither arm executes the other arm's traps.
+fn conditional(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    let stack: usize = build.stack;
+    var test: Comparison = Comparison { known: false, value: false, jump: 0 };
+    compare_and_branch(source, build, scratch, &mut test);
+    expect(source, build, 123);
     expression(source, build, scratch);
     expect(source, build, 125);
     keyword(source, build, "else");
@@ -480,17 +496,19 @@ fn conditional(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     emit(build, scratch, 0xE9); // jmp past second arm
     let to_end: usize = build.next;
     immediate(build, scratch, 0);
-    patch_forward(build, scratch, to_else);
+    let second_arm: usize = build.next;
+    patch_branch(build, scratch, test.jump, second_arm);
     expression(source, build, scratch);
     expect(source, build, 125);
     if build.bad || build.stack != stack { build.bad = true; return; }
-    patch_forward(build, scratch, to_end);
+    let join: usize = build.next;
+    patch_branch(build, scratch, to_end, join);
     // Preserve selected-arm folding only when evaluating the condition
     // is known not to trap. Unknown comparisons keep the runtime check.
-    if !cond_known {
+    if !test.known {
         build.known_i32 = false;
     } else {
-        if choose_first {
+        if test.value {
             build.known_i32 = first_known;
             build.known_value = first_value;
         }
@@ -543,7 +561,7 @@ fn read_parameter(source: &[u8], build: &mut Build) {
 fn open_body(source: &[u8], build: &mut Build, scratch: &[u8]) bool {
     expect(source, build, 123);
     if build.bad || !word(source, build) { build.bad = true; return false; }
-    if !word_is(source, build, "let") { return false; }
+    if !word_is(source, build, "let") && !word_is(source, build, "var") { return false; }
     // Scratch is at least 888 bytes. A body with locals owns 16 name spans
     // in the last 128 bytes until its code is emitted; earlier code cannot
     // overlap this tail. Emit checks the reduced limit before each write.
@@ -553,7 +571,16 @@ fn open_body(source: &[u8], build: &mut Build, scratch: &[u8]) bool {
     return true;
 }
 
-fn read_local(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+fn local_flag(index: usize) u32 {
+    return (1 as u32) << ((index - 1) as u32);
+}
+
+fn store_local(build: &mut Build, scratch: &mut [u8], index: usize) {
+    emit(build, scratch, 0x89); emit(build, scratch, 0x45); // mov [rbp+disp8], eax
+    emit(build, scratch, local_displacement(index));
+}
+
+fn read_local(source: &[u8], build: &mut Build, scratch: &mut [u8], changeable: bool) {
     if build.locals == 16 || !word(source, build) || reserved(source, build)
         || parameter_index(source, build) != 0 || local_index(source, build, scratch) != 0 {
         build.bad = true; return;
@@ -567,22 +594,70 @@ fn read_local(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     expression(source, build, scratch);
     expect(source, build, 59);
     if build.bad { return; }
-    emit(build, scratch, 0x89); emit(build, scratch, 0x45); // mov [rbp+disp8], eax
-    emit(build, scratch, local_displacement(build.locals + 1));
+    store_local(build, scratch, build.locals + 1);
     if build.bad { return; }
     // Only earlier declarations are visible while parsing this initializer.
     let slot: usize = build.limit + build.locals * 8;
     put32(scratch, slot, start as u32);
     put32(scratch, slot + 4, size as u32);
     build.locals = build.locals + 1;
+    if changeable {
+        build.mutable_locals = build.mutable_locals | local_flag(build.locals);
+    }
+}
+
+fn assign_local(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    let index: usize = local_index(source, build, scratch);
+    if index == 0 || (build.mutable_locals & local_flag(index)) == 0 {
+        build.bad = true; return;
+    }
+    expect(source, build, 61);
+    expression(source, build, scratch);
+    expect(source, build, 59);
+    if build.bad { return; }
+    store_local(build, scratch, index);
+}
+
+fn update_statement(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    if word_is(source, build, "while") {
+        emit_while(source, build, scratch);
+    } else {
+        assign_local(source, build, scratch);
+    }
+}
+
+fn emit_while(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    if build.depth == 32 { build.bad = true; return; }
+    build.depth = build.depth + 1;
+    let start: usize = build.next;
+    let stack: usize = build.stack;
+    var test: Comparison = Comparison { known: false, value: false, jump: 0 };
+    compare_and_branch(source, build, scratch, &mut test);
+    expect(source, build, 123);
+    while !build.bad && !take(source, build, 125) {
+        if !word(source, build) { build.bad = true; }
+        if !build.bad { update_statement(source, build, scratch); }
+    }
+    build.depth = build.depth - 1;
+    if build.bad || build.stack != stack { build.bad = true; return; }
+    emit(build, scratch, 0xE9); // jmp back to evaluate the condition again
+    let back: usize = build.next;
+    immediate(build, scratch, 0);
+    patch_branch(build, scratch, back, start);
+    let done: usize = build.next;
+    patch_branch(build, scratch, test.jump, done);
 }
 
 fn read_until_return(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
-    while !build.bad && word_is(source, build, "let") {
-        read_local(source, build, scratch);
+    while !build.bad && (word_is(source, build, "let") || word_is(source, build, "var")) {
+        let changeable: bool = word_is(source, build, "var");
+        read_local(source, build, scratch, changeable);
         if !build.bad && !word(source, build) { build.bad = true; }
     }
-    if !build.bad && !word_is(source, build, "return") { build.bad = true; }
+    while !build.bad && !word_is(source, build, "return") {
+        update_statement(source, build, scratch);
+        if !build.bad && !word(source, build) { build.bad = true; }
+    }
 }
 
 fn emit_stack_frame(build: &mut Build, scratch: &mut [u8], bytes: u8) {
@@ -646,6 +721,7 @@ fn emit_function(source: &[u8], build: &mut Build, scratch: &mut [u8]) usize {
     build.functions = build.functions + 1;
     build.parameters = 0;
     build.locals = 0;
+    build.mutable_locals = 0;
     build.limit = scratch.len;
     return position;
 }
@@ -682,7 +758,7 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], output: &mut [u8]) 
     if source.len > 65536 || scratch.len < 888 || scratch.len > 65536 { return -1; }
     var build: Build = Build {
         cursor: 0, word_start: 0, word_size: 0, next: 888,
-        limit: scratch.len, locals: 0,
+        limit: scratch.len, locals: 0, mutable_locals: 0,
         functions: 0, stack: 0, depth: 0, bad: false,
         known_i32: false, known_value: 0,
         parameters: 0,
@@ -752,7 +828,7 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], output: &mut [u8]) 
         && (build.known_value < 0 || build.known_value > 255) { return -1; }
     let length: usize = build.next - 768;
     if build.bad || output.len < length { return -1; }
-    elf(scratch, length as u32, entry as u32, literal_exit && build.functions == 0 && !has_locals);
+    elf(scratch, length as u32, entry as u32, literal_exit && length == 132);
     var index: usize = 0;
     while index < length {
         output[index] = scratch[768 + index];

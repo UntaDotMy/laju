@@ -1,0 +1,17 @@
+fn main() i32 {
+    var row: i32 = 0;
+    var column: i32 = 0;
+    var count: i32 = 0;
+    while row < 6 {
+        column = 0;
+        while column < 7 {
+            count = count + 1;
+            column = column + 1;
+        }
+        row = row + 1;
+    }
+    while row < 0 {
+        count = count / 0;
+    }
+    return count;
+}

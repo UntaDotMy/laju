@@ -1,0 +1,5 @@
+fn main() i32 {
+    let amount: i32 = 42;
+    amount = 1;
+    return amount;
+}

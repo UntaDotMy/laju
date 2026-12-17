@@ -14,8 +14,10 @@ assembler, linker, libc, or external compiler is part of the implementation.
 The experimental grammar is deliberately narrower than frozen Laju v1:
 up to 64 named helpers returning `i32`, each with zero, one, or two
 explicitly typed `i32` parameters. The zero-argument `fn main() i32` is
-last. Each body contains one return expression preceded by zero or more
-immutable `let name: i32 = expression;` declarations. Expressions can contain
+last. Each body starts with zero or more initialized `let name: i32 = expression;`
+or `var name: i32 = expression;` declarations, then zero or more assignments
+or `while` statements, then one terminal `return expression;`.
+Expressions can contain
 decimal literals, local and parameter reads, calls to previously declared helpers,
 parentheses, and left-associative addition, subtraction, multiplication and
 checked signed division. Division truncates toward zero and shares
@@ -43,15 +45,25 @@ System V integer argument registers and are spilled to frame slots.
 
 Each body has a single lexical scope with up to 16 local slots. A name is
 visible only after its initializer, and may not duplicate a local or hide
-a parameter in that body. Only `i32` declarations are accepted; assignment,
-nested blocks, and forward local reads are rejected. Functions with locals
-reserve one 80-byte frame; a local uses a four-byte slot. Initializers run
-in source order, and a local read is not folded even if its initializer
-is a constant.
+a parameter in that body. Only `i32` declarations are accepted. A
+`name = expression;` statement can update only an initialized `var` in that
+body, never a `let`, parameter, or helper. Reads before declaration, late
+declarations, compound assignments, and assigning through references are
+rejected. Functions with locals reserve one 80-byte frame; a local uses a
+four-byte slot. Initializers run in source order, and a local read is not
+folded even if its initializer is a constant.
+
+A `while left < right { ... }` statement uses the same signed `i32`
+comparison grammar as `if` and tests the condition before each iteration.
+A loop body can contain assignments and nested loops, or be empty. It
+does not introduce a new declaration scope and cannot contain a
+`return`, `break`, or `continue`. Even a never-entered body is checked.
+Executed expressions keep the usual checked arithmetic traps. This
+prototype does not limit the number of runtime iterations.
 
 ASCII whitespace and line comments are recognized. Input and scratch are
-each bounded at 64 KiB. Parentheses, argument-bearing calls, and conditionals
-share the depth limit of 32. The first 768 scratch bytes are the helper symbol table;
+each bounded at 64 KiB. Parentheses, argument-bearing calls, conditionals,
+and loops share the depth limit of 32. The first 768 scratch bytes are the helper symbol table;
 the staged ELF grows above it. While emitting a body with locals, the last
 128 scratch bytes hold its name spans; that tail is reclaimed after each
 helper.
@@ -60,7 +72,7 @@ A main return expression made only of decimal literals, parentheses and the
 supported arithmetic rejects a known, non-overflowing result outside 0–255
 at compile time. An `if` with two known comparison operands uses the
 selected arm for this check; unknown or trapping comparisons keep the
-runtime behavior. With no helper functions or local declarations, a valid bare
+runtime behavior. With no helper functions, declarations, or other statements, a valid bare
 literal emits the compact, historical 132-byte ELF for any status 0–255. That layout retains the historical
 `e_shentsize=64` despite there being no section table and `p_paddr=0x4000` despite
 `p_vaddr=0x400000`. Linux uses the virtual address for this userspace load.
@@ -104,6 +116,11 @@ match the 132-byte literal layout.
 - `if-signed-nested.laju`: exits 42 across negative, equal, and greater inputs.
 - `if-i32-condition.laju` and `if-invalid-unselected-arm.laju`: reject an
   integer used as a condition and an ill-typed arm that would not execute.
+- `while-signed-counter.laju`: a helper counts from a negative starting value.
+- `while-nested-skips-trap.laju`: nested loops count to 42, then an untaken
+  loop leaves a divide-by-zero expression unevaluated.
+- `assign-immutable-local.laju` and `while-no-such-local.laju`: reject writes
+  to a `let` or to an unknown name, even in a never-entered loop.
 
 The preceding main-expression milestone used an external test-only
 source-translation harness that checked 364 deterministic
@@ -200,6 +217,29 @@ on failures including partial branch emission, and output bounds on
 success. Disassembly of the nested fixture showed signed conditional and
 unconditional jumps over the appropriate arms. This is not an interactive
 calculator, a Windows run, or a bootstrap qualification.
+
+### Mutable locals and while native replay
+
+On one Linux x86-64 worker, the rebuilt, hash-checked scratch seed
+reproduced the pinned conditional compiler and built the mutable-locals
+compiler twice to the same bytes. Source SHA-256:
+`475bc1849347a3271bae7ad4308e350b3b762539e0af49aef4ef534fcc56410a`.
+Native Stage0 ELF SHA-256:
+`8a4ed9e3c03889d1cb2d7e6c65b83e0dd3ecc9964df7b2f68ab898b2b1c2b1f1`.
+
+The two prior native regression suites emitted byte-identical executables
+for 1,063 successful cases and preserved 308 rejections. Another 304
+successful cases and 49 rejections exercised mutation, sign boundaries,
+checked traps, nested loops, and overlong code. Disassembly of one loop
+showed a signed jump out and a backward jump to the start of the test.
+A further 213 native buffer probes checked failure without changing an
+existing output buffer (including when branch emission ran out of
+scratch) and checked exact-fit output.
+
+Mutation and loops are prerequisites for parsing input, not a calculator
+CLI. The standalone compiler still needs an audited interface for
+reading arguments or input and writing output, plus integer parsing and
+formatting, before a real comparison with a Rust calculator.
 
 The next executable milestone must implement host argv/read/write/exit and
 pin a source-shaped bootstrap input plus an independently auditable Seed A

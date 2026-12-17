@@ -1,0 +1,7 @@
+fn main() i32 {
+    var amount: i32 = 42;
+    while amount < 0 {
+        missing = 1;
+    }
+    return amount;
+}
