@@ -331,29 +331,39 @@ fn check_expr(
     let span: Span = program.exprs[expr].span;
     match program.exprs[expr].kind {
         ExprKind::Int(value) => {
-            if is_numeric(expected) {
-                match expected {
-                    CheckedType::I32 => {
-                        if value < -2147483648 || value > 2147483647 {
-                            report(
-                                diagnostics,
-                                DiagnosticCode::IntegerOutOfRange,
-                                span,
-                            );
-                        }
-                        return CheckedType::I32;
-                    }
-                    CheckedType::Unknown => { return CheckedType::I32; }
-                    CheckedType::Unit => { return CheckedType::I32; }
-                    CheckedType::Bool => { return CheckedType::I32; }
-                    CheckedType::I64 => { return CheckedType::I64; }
-                    CheckedType::Usize => { return CheckedType::Usize; }
-                    CheckedType::U8 => { return CheckedType::U8; }
-                    CheckedType::ByteSlice => { return CheckedType::I32; }
-                    CheckedType::Named(name) => { return CheckedType::I32; }
-                }
+            var valid: bool = true;
+            match expected {
+                CheckedType::I8 => { valid = value >= -128 && value <= 127; }
+                CheckedType::I16 => { valid = value >= -32768 && value <= 32767; }
+                CheckedType::I32 => { valid = value >= -2147483648 && value <= 2147483647; }
+                CheckedType::I64 => { valid = true; }
+                CheckedType::U8 => { valid = value >= 0 && value <= 255; }
+                CheckedType::U16 => { valid = value >= 0 && value <= 65535; }
+                CheckedType::U32 => { valid = value >= 0 && value <= 4294967295; }
+                CheckedType::U64 => { valid = value >= 0; }
+                CheckedType::Usize => { valid = value >= 0; }
+                CheckedType::Unknown => { return CheckedType::I32; }
+                CheckedType::Unit => { return CheckedType::I32; }
+                CheckedType::Bool => { return CheckedType::I32; }
+                CheckedType::ByteSlice => { return CheckedType::I32; }
+                CheckedType::MutByteSlice => { return CheckedType::I32; }
+                CheckedType::Named(name) => { return CheckedType::I32; }
+                CheckedType::Generic(name, first, count) => { return CheckedType::I32; }
+                CheckedType::Reference(inner) => { return CheckedType::I32; }
+                CheckedType::MutReference(inner) => { return CheckedType::I32; }
+                CheckedType::Pointer(inner) => { return CheckedType::I32; }
+                CheckedType::Slice(inner) => { return CheckedType::I32; }
+                CheckedType::MutSlice(inner) => { return CheckedType::I32; }
+                CheckedType::Array(inner, length) => { return CheckedType::I32; }
             }
-            return CheckedType::I32;
+            if !valid {
+                report(
+                    diagnostics,
+                    DiagnosticCode::IntegerOutOfRange,
+                    span,
+                );
+            }
+            return expected;
         }
         ExprKind::Bool(value) => { return CheckedType::Bool; }
         ExprKind::String(value_span) => { return CheckedType::ByteSlice; }

@@ -76,15 +76,23 @@ benchmark claims remain governed by [library.md](library.md) and
 
 ## Diagnostic catalogue
 
-Assigned codes are LAJU-E001, E002, E101-E107, E201-E205, and E207-E211.
-LAJU-E206 is reserved and unassigned; no diagnostic may use it until a
-versioned contract amendment assigns it. E102 expected identifier, E103
-expected type, E104 expected expression, E105 unterminated block, E106
-unsupported construct, E107 integer out of range, E209 missing main, E210
-invalid main signature, and E211 duplicate name. Spans are anchor spans for
-the offending token or construct in this slice; full-node span widening is a
-tracked follow-up. Parser recovery must always advance or stop, require list
-separators, and report qualified paths as unsupported in this slice.
+Assigned codes in the implementation are LAJU-E002, E101-E107, E201-E205,
+and E207-E211. LAJU-E206 is reserved and unassigned; no diagnostic may use
+it until a versioned contract amendment assigns it. E102 unexpected token,
+E103 expected symbol, E104 expected identifier, E105 expected type, E106
+unterminated block, E107 unsupported construct, E209 missing main, E210
+invalid main signature, and E211 integer out of range. Duplicate names use
+E202. Spans are anchor spans for the offending token or construct in this
+slice; full-node span widening is a tracked follow-up. Parser recovery
+must always advance or stop, require list separators, and report qualified
+paths as unsupported in this slice.
+
+[Typed integer fixtures](../tests/checker-integers/README.md) exercise the
+contract for explicit integer types. The checker rejects out-of-range
+values in the existing signed i64 literal representation; source-level
+negative-expression typing, unsigned magnitudes beyond signed i64, default-i32
+range validation, and
+native lowering that preserves all widths and signedness are separate work.
 
 ## Review fixes in this revision
 
