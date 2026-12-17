@@ -15,8 +15,10 @@ The experimental grammar is deliberately narrower than frozen Laju v1:
 up to 64 named zero-argument `i32` helper functions, each with a single return
 expression, followed by `fn main() i32 { return expression; }`. Expressions can
 contain decimal literals, calls to previously declared helpers, parentheses,
-and left-associative addition, subtraction, and multiplication with ordinary
-precedence. Forward calls, recursive calls, and trailing items are rejected.
+and left-associative addition, subtraction, multiplication and checked signed
+division. Division truncates toward zero and shares multiplication's precedence;
+remainder is not supported. Forward calls, recursive calls, and trailing
+items are rejected.
 ASCII whitespace and line comments are recognized. Input and scratch are each
 bounded at 64 KiB and nested parentheses at depth 32. The first 768 scratch
 bytes are the symbol table; the remaining space holds the staged ELF.
@@ -28,10 +30,11 @@ historical 132-byte ELF for any status 0–255. That layout retains the historic
 `e_shentsize=64` despite there being no section table and `p_paddr=0x4000` despite
 `p_vaddr=0x400000`. Linux uses the virtual address for this userspace load.
 General expressions use normal code generation and a runtime status check.
-Helper-call results are not folded. Signed overflow in an intermediate
-operation or a runtime exit value outside 0–255 traps with status 101. An
-expression such as `20 + 22` exits 42 but is not claimed to match the 132-byte
-literal layout.
+Helper-call results are not folded. Signed overflow, division by zero, or a
+runtime exit value outside 0–255 traps with status 101. This includes
+`INT_MIN / -1`; neither division error is allowed to become an uncontrolled
+hardware fault. An expression such as `20 + 22` exits 42 but is not claimed to
+match the 132-byte literal layout.
 
 ## Development verification
 
@@ -46,6 +49,12 @@ literal layout.
   without writing output even though the return is not a bare literal.
 - `constant-exit-overflow-trap.laju`: compiles and traps with exit 101; the
   final multiplication must not erase overflow in an earlier operation.
+- `division-signed-call.laju`: exits 42 after dividing a negative dividend by a
+  helper result; the quotient truncates toward zero.
+- `division-by-zero.laju` and `division-overflow.laju`: compile and trap with
+  exit 101, including when a later multiplication would erase the result.
+- `division-exit-out-of-range.laju`: rejects a known quotient of 256 before
+  writing output.
 
 The preceding main-expression milestone used an external test-only
 source-translation harness that checked 364 deterministic
@@ -64,6 +73,26 @@ unchanged. SHA-256 of the follow-up `bootstrap/stage0.laju`:
 `b8794edfcdddf400acd18b34e41ea761202d71cd5ffdedae0a766d21f5d0697a`.
 
 These checks are not seed qualification or acceptance-gate results.
+
+### Checked division native replay
+
+On one Linux x86-64 worker, a clean rebuild of the scratch direct-native seed
+matched its prior binary SHA-256
+`aa74f2b05844ded5fe1ef7d2bc58790b4ecd4e507e34df444ce83e2cd4d87733`.
+The rebuilt seed separately reproduced the pinned parent replay, then compiled
+the division source and the scratch stdio adapter twice to the same ELF.
+Division source SHA-256:
+`3ecbead9641ba2f6e5605498d3048463775d5852064c54fd579a310c6d93160b`.
+Native Stage0 ELF SHA-256:
+`ddf96e0a88c7a23377874f2c7724c01f2a67a23b1596c1613fc9cf04ff1825f0`.
+
+That Stage0 compiled and ran 263 unchanged regression cases and 269 more
+division and comment cases, with exact deterministic bytes. It rejected
+19 inputs without stdout. A separately compiled Laju caller verified that
+rejecting out-of-range division and malformed syntax left its output
+buffer unchanged. The canonical exit42 bytes and return41 canary were
+unchanged. This is native prototype verification, not a qualified seed,
+self-hosted compiler, or release CLI.
 
 The next executable milestone must implement host argv/read/write/exit and
 pin a source-shaped bootstrap input plus an independently auditable Seed A

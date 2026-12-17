@@ -203,26 +203,48 @@ fn save_left(build: &mut Build, scratch: &mut [u8]) {
     build.stack = build.stack + 1;
 }
 
+fn emit_signed_division(build: &mut Build, scratch: &mut [u8]) {
+    // ECX is the dividend and EAX is the divisor. Dividing by zero or
+    // INT_MIN / -1 would fault; route both to the normal trap instead.
+    emit(build, scratch, 0x85); emit(build, scratch, 0xC0); // test eax, eax
+    emit(build, scratch, 0x74); emit(build, scratch, 13);   // jz trap
+    emit(build, scratch, 0x83); emit(build, scratch, 0xF8);
+    emit(build, scratch, 0xFF);                            // cmp eax, -1
+    emit(build, scratch, 0x75); emit(build, scratch, 20);   // jne quotient
+    emit(build, scratch, 0x81); emit(build, scratch, 0xF9);
+    immediate(build, scratch, 0x80000000);                 // cmp ecx, INT_MIN
+    emit(build, scratch, 0x75); emit(build, scratch, 12);   // jne quotient
+    exit_code(build, scratch, 101);                       // trap (12 bytes)
+    emit(build, scratch, 0x89); emit(build, scratch, 0xC6); // mov esi, eax
+    emit(build, scratch, 0x89); emit(build, scratch, 0xC8); // mov eax, ecx
+    emit(build, scratch, 0x99);                            // cdq
+    emit(build, scratch, 0xF7); emit(build, scratch, 0xFE); // idiv esi
+}
+
 fn combine(build: &mut Build, scratch: &mut [u8], kind: u8, left_known: bool, left_value: i32) {
     emit(build, scratch, 0x59);
     build.stack = build.stack - 1;
-    if kind == 42 {
-        emit(build, scratch, 0x0F); emit(build, scratch, 0xAF);
-        emit(build, scratch, 0xC1);
+    if kind == 47 {
+        emit_signed_division(build, scratch);
     } else {
-        if kind == 43 {
-            emit(build, scratch, 0x01); emit(build, scratch, 0xC8);
+        if kind == 42 {
+            emit(build, scratch, 0x0F); emit(build, scratch, 0xAF);
+            emit(build, scratch, 0xC1);
         } else {
-            emit(build, scratch, 0x29); emit(build, scratch, 0xC1);
-            emit(build, scratch, 0x89); emit(build, scratch, 0xC8);
+            if kind == 43 {
+                emit(build, scratch, 0x01); emit(build, scratch, 0xC8);
+            } else {
+                emit(build, scratch, 0x29); emit(build, scratch, 0xC1);
+                emit(build, scratch, 0x89); emit(build, scratch, 0xC8);
+            }
         }
+        emit(build, scratch, 0x71); emit(build, scratch, 12);
+        exit_code(build, scratch, 101);
     }
-    emit(build, scratch, 0x71); emit(build, scratch, 12);
-    exit_code(build, scratch, 101);
 
-    // Track the value without changing emitted arithmetic. An overflowing
+    // Track the value without changing emitted arithmetic. A trapping
     // subexpression still traps at runtime, even if a later operation could
-    // mathematically bring its value back into range.
+    // erase its value.
     if !left_known || !build.known_i32 {
         build.known_i32 = false;
         return;
@@ -230,13 +252,23 @@ fn combine(build: &mut Build, scratch: &mut [u8], kind: u8, left_known: bool, le
     let left: i64 = left_value as i64;
     let right: i64 = build.known_value as i64;
     var value: i64 = 0 as i64;
-    if kind == 42 {
-        value = left * right;
+    if kind == 47 {
+        if right == (0 as i64) {
+            build.known_i32 = false;
+            return;
+        }
+        // Widening makes INT_MIN / -1 evaluable here; the i32 range check
+        // below leaves its already-emitted runtime trap intact.
+        value = left / right;
     } else {
-        if kind == 43 {
-            value = left + right;
+        if kind == 42 {
+            value = left * right;
         } else {
-            value = left - right;
+            if kind == 43 {
+                value = left + right;
+            } else {
+                value = left - right;
+            }
         }
     }
     let minimum: i64 = (-2147483647 as i64) - (1 as i64);
@@ -250,12 +282,17 @@ fn combine(build: &mut Build, scratch: &mut [u8], kind: u8, left_known: bool, le
 
 fn product(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     atom(source, build, scratch);
-    while !build.bad && take(source, build, 42) {
+    // Skip // comments before checking for a single division slash.
+    space(source, build);
+    while !build.bad && (peek(source, build) == 42 || peek(source, build) == 47) {
+        let op: u8 = peek(source, build);
+        build.cursor = build.cursor + 1;
         let left_known: bool = build.known_i32;
         let left_value: i32 = build.known_value;
         save_left(build, scratch);
         atom(source, build, scratch);
-        combine(build, scratch, 42, left_known, left_value);
+        combine(build, scratch, op, left_known, left_value);
+        space(source, build);
     }
 }
 

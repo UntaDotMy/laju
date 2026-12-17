@@ -1,0 +1,8 @@
+fn divisor() i32 {
+    return 3;
+}
+
+fn main() i32 {
+    // Signed division truncates toward zero.
+    return (0 - 7) / divisor() + 44;
+}
