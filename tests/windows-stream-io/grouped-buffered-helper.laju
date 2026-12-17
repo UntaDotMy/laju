@@ -1,0 +1,10 @@
+fn twice_sum(left:i32, right:i32) i32 {
+    return (left + right) * 2;
+}
+
+fn main() i32 {
+    let ch:i32 = std::read_stdin_byte_buffered();
+    let result:i32 = if ch < 0 { 0 } else { twice_sum((ch + 1), 2) };
+    let status:i32 = if result > 255 { 0 - 2 } else { std::write_stdout_byte_buffered(result) };
+    return if status < 0 { 74 } else { if std::flush_stdout() < 0 { 74 } else { 0 } };
+}

@@ -4,6 +4,10 @@ struct PeProgram {
     trap_head: usize,
     finish_head: usize,
     stdin: bool,
+    stream: bool,
+    stream_read: usize,
+    stream_flush: usize,
+    stream_write: usize,
     fixups: usize,
     frames: usize,
     max_depth: usize,
@@ -16,7 +20,7 @@ struct PeProgram {
 
 // Windows staging prefix: 96 x 4-byte rel32 fixups at [0,384), sixteen
 // local name spans at [384,512), twenty helper names at [512,752), and
-// twenty-one packed function ranges at [752,836). Code starts at 888.
+// up to twenty-four packed function ranges at [752,848). Code starts at 888.
 fn pe_stack_operand(build: &mut Build, code: &mut [u8], reg: u8, displacement: usize) {
     if displacement < 128 {
         emit(build, code, 0x44 | (reg << 3)); emit(build, code, 0x24);
@@ -97,6 +101,10 @@ fn pe_term(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PePr
     if !word(source, build) { build.bad = true; return; }
     if word_is(source, build, "if") {
         pe_value_if(source, build, code, program);
+        return;
+    }
+    if word_is(source, build, "std") && take(source, build, 58) {
+        pe_stream_atom(source, build, code, program);
         return;
     }
     let local: usize = local_index_at(source, build, code, 384);
@@ -310,7 +318,8 @@ fn pe_if_return(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut
 }
 
 // Packed record: low 16 bits are the displacement offset, high 16 bits
-// are IAT index 0..5 or 0x8000 plus a previously emitted helper offset.
+// is an import index (0..5), stream state (0x4000 + effective displacement),
+// runtime entry (0x7000..0x7002), or ordinary prior helper (0x8000 + offset).
 fn pe_record_fixup(build: &mut Build, code: &mut [u8], program: &mut PeProgram, target: usize) {
     if program.fixups == 96 { build.bad = true; return; }
     let at: usize = build.next;
@@ -341,6 +350,23 @@ fn pe_patch_calls(build: &mut Build, code: &mut [u8], program: &PeProgram, layou
                 build.bad = true; return;
             }
             patch_branch(build, code, at, target);
+        } else { if item >= 0x7000 {
+            if !program.stream || item > 0x7002 || code[at - 1] != 0xe8 {
+                build.bad = true; return;
+            }
+            var target: usize = program.stream_read;
+            if item == 0x7001 { target = program.stream_flush; }
+            if item == 0x7002 { target = program.stream_write; }
+            if target < 888 || target >= build.next { build.bad = true; return; }
+            patch_branch(build, code, at, target);
+        } else { if item >= 0x4000 {
+            let offset: usize = item - 0x4000;
+            let next_rva: usize = 0x1000 + at - 888 + 4;
+            let target: usize = layout.image_size + offset;
+            if !program.stream || offset > 8192 || target < next_rva {
+                build.bad = true; return;
+            }
+            put32(code, at, (target - next_rva) as u32);
         } else {
             if item > maximum || code[at - 2] != 0xff || code[at - 1] != 0x15 {
                 build.bad = true; return;
@@ -351,7 +377,7 @@ fn pe_patch_calls(build: &mut Build, code: &mut [u8], program: &PeProgram, layou
                 build.bad = true; return;
             }
             put32(code, at, (target - next_rva) as u32);
-        }
+        } } }
         i = i + 1;
     }
 }
@@ -513,7 +539,10 @@ fn pe_std_prefix(source: &[u8], build: &mut Build, name: &[u8]) bool {
     // As in the Linux target, whitespace cannot split the two colons.
     if peek(source, build) != 58 { build.bad = true; return false; }
     build.cursor = build.cursor + 1;
-    keyword(source, build, name);
+    if !word(source, build) || !word_is(source, build, name) {
+        build.cursor = start;
+        return false;
+    }
     expect(source, build, 40);
     return true;
 }
@@ -551,7 +580,7 @@ fn pe_end_frame(build: &mut Build, code: &mut [u8], program: &PeProgram, frame: 
 fn pe_record_frame(build: &mut Build, code: &mut [u8], program: &mut PeProgram,
                    start: usize, frame: usize) {
     if build.bad { return; }
-    if start < 888 || build.next < start + 7 || program.frames == 21
+    if start < 888 || build.next < start + 7 || program.frames == 24
         || frame < 56 || frame > 248 || frame % 16 != 8 || build.next >= 65536 {
         build.bad = true; return;
     }
@@ -648,7 +677,8 @@ fn pe_compile_program(source: &[u8], code: &mut [u8], out: &mut [u8], wide_mask:
         second_parameter_start: 0, second_parameter_size: 0,
     };
     var program: PeProgram = PeProgram {
-        trap_head: 0, finish_head: 0, stdin: false, fixups: 0, frames: 0, max_depth: 0, argument_depth: 0, control_depth: 0, wide_mask: wide_mask,
+        trap_head: 0, finish_head: 0, stdin: false, stream: false,
+        stream_read: 0, stream_flush: 0, stream_write: 0, fixups: 0, frames: 0, max_depth: 0, argument_depth: 0, control_depth: 0, wide_mask: wide_mask,
         needed_wide: 0, operations: 0,
     };
     keyword(source, &mut build, "fn");
@@ -688,7 +718,8 @@ fn pe_compile_program(source: &[u8], code: &mut [u8], out: &mut [u8], wide_mask:
     }
 
     var io: u8 = 0;
-    if program.stdin { io = 2; } else { if stdout { io = 1; } }
+    if program.stream && (program.stdin || stdout) { return -1; }
+    if program.stdin || program.stream { io = 2; } else { if stdout { io = 1; } }
     pe_exit_range(&mut build, code, &mut program);
     if stdout { pe_stdout_byte(&mut build, code, &mut program); }
     let clean: usize = near_jump(&mut build, code, 0xe9);
@@ -704,14 +735,20 @@ fn pe_compile_program(source: &[u8], code: &mut [u8], out: &mut [u8], wide_mask:
     emit(&mut build, code, 0xcc); // ExitProcess never returns
     if build.bad { return -1; }
 
+    let fixed: usize = pe_frame_need(&program, build.locals);
+    pe_record_frame(&mut build, code, &mut program, main, fixed);
+    if program.stream {
+        pe_emit_stream_read(&mut build, code, &mut program);
+        pe_emit_stream_flush(&mut build, code, &mut program);
+        pe_emit_stream_enqueue(&mut build, code, &mut program);
+    }
+    if build.bad { return -1; }
     let length: usize = build.next - 888;
     var layout: PeLayout = PeLayout {
         text_size: 0, text_raw: 0, idata_rva: 0, idata_file: 0, file_size: 0, image_size: 0,
     };
     if !pe_plan_layout(length, &mut layout) { return -1; }
     pe_patch_calls(&mut build, code, &program, &layout, io);
-    let fixed: usize = pe_frame_need(&program, build.locals);
-    pe_record_frame(&mut build, code, &mut program, main, fixed);
     if build.bad { return -1; }
     if program.needed_wide != wide_mask {
         if wide_mask != 0 || program.needed_wide == 0 { return -1; }
@@ -719,6 +756,7 @@ fn pe_compile_program(source: &[u8], code: &mut [u8], out: &mut [u8], wide_mask:
     }
     if out.len < layout.file_size { return -1; }
     pe_image_layout(out, &layout, 0x1000 + main - 888, program.frames, io);
+    if program.stream { pe_stream_bss(out, &layout); }
     var frame_index: usize = 0;
     while frame_index < program.frames {
         let span: usize = get32(code, 752 + frame_index * 4) as usize;
@@ -736,3 +774,195 @@ fn pe_compile_program(source: &[u8], code: &mut [u8], out: &mut [u8], wide_mask:
     }
     return layout.file_size as i32;
 }
+
+// The std name and first colon have already been read. Preserve the
+// lexer rule: the two :: bytes must be adjacent.
+fn pe_stream_atom(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
+    if peek(source, build) != 58 { build.bad = true; return; }
+    build.cursor = build.cursor + 1;
+    if !word(source, build) { build.bad = true; return; }
+    var index: usize = 0;
+    if word_is(source, build, "read_stdin_byte_buffered") {
+        index = 0;
+    } else { if word_is(source, build, "flush_stdout") {
+        index = 1;
+    } else { if word_is(source, build, "write_stdout_byte_buffered") {
+        index = 2;
+    } else {
+        build.bad = true; return;
+    } } }
+    expect(source, build, 40);
+    if index == 2 {
+        // Argument subexpressions cannot overwrite an outer operand spill.
+        let previous: usize = build.depth;
+        if !pe_enter_value(build, program) { return; }
+        pe_expression(source, build, code, program);
+        build.depth = previous;
+        emit(build, code, 0x89); emit(build, code, 0xc1); // mov ecx,eax
+    }
+    expect(source, build, 41);
+    if build.bad { return; }
+    program.stream = true;
+    program.operations = program.operations + 1;
+    pe_stream_call(build, code, program, index);
+}
+
+fn pe_stream_call(build: &mut Build, code: &mut [u8], program: &mut PeProgram, index: usize) {
+    emit(build, code, 0xe8);
+    pe_record_fixup(build, code, program, 0x7000 + index);
+}
+
+// x86 RIP refers to the end of the instruction, which may contain an
+// immediate after the displacement. Account for any such bytes here.
+fn pe_stream_state_ref(build: &mut Build, code: &mut [u8], program: &mut PeProgram,
+                       offset: usize, tail: usize) {
+    if offset < tail || offset > 8192 || tail > 4 { build.bad = true; return; }
+    pe_record_fixup(build, code, program, 0x4000 + offset - tail);
+}
+
+// Opt-in fixed-frame Win64 stream routines. Only caller-owned reserved RW
+// state is shared (DWORD cursors at 0/4/8/12, input at 4096, output at
+// 8192). Every API uses its own sync call area: the NULL fifth argument
+// and temporary counts/handles do not borrow the compiled caller's locals.
+fn pe_emit_stream_read(build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
+    let start: usize = build.next;
+    program.stream_read = start;
+    immediate(build, code, 0x38ec8348); // sub rsp,0x38
+    emit(build, code, 0x8b); emit(build, code, 0x05); pe_stream_state_ref(build, code, program, 0, 0); // mov eax,DWORD PTR [rip+0x0]; state + 0
+    emit(build, code, 0x3b); emit(build, code, 0x05); pe_stream_state_ref(build, code, program, 4, 0); // cmp eax,DWORD PTR [rip+0x0]; state + 4
+    emit(build, code, 0x72); emit(build, code, 0x77); // jb 89 <.read_cached>
+    immediate(build, code, 0xfffff6b9); emit(build, code, 0xff); // mov ecx,0xfffffff6
+    pe_call_import(build, code, program, 1); // api_handle
+    emit(build, code, 0x48); emit(build, code, 0x85); emit(build, code, 0xc0); // test rax,rax
+    immediate(build, code, 0x00a1840f); emit(build, code, 0x00); emit(build, code, 0x00); // je c7 <.read_err>
+    immediate(build, code, 0xfff88348); // cmp rax,0xffffffffffffffff
+    immediate(build, code, 0x0097840f); emit(build, code, 0x00); emit(build, code, 0x00); // je c7 <.read_err>
+    immediate(build, code, 0x24448948); emit(build, code, 0x30); // mov QWORD PTR [rsp+0x30],rax
+    emit(build, code, 0x48); emit(build, code, 0x89); emit(build, code, 0xc1); // mov rcx,rax
+    pe_call_import(build, code, program, 5); // api_type
+    emit(build, code, 0x83); emit(build, code, 0xf8); emit(build, code, 0x03); // cmp eax,0x3
+    immediate(build, code, 0x2444940f); emit(build, code, 0x2c); // sete BYTE PTR [rsp+0x2c]
+    immediate(build, code, 0x244c8b48); emit(build, code, 0x30); // mov rcx,QWORD PTR [rsp+0x30]
+    emit(build, code, 0x48); emit(build, code, 0x8d); emit(build, code, 0x15);
+    pe_stream_state_ref(build, code, program, 4096, 0); // state + 4096
+    immediate(build, code, 0x1000b841); emit(build, code, 0x00); emit(build, code, 0x00); // mov r8d,0x1000
+    immediate(build, code, 0x244c8d4c); emit(build, code, 0x28); // lea r9,[rsp+0x28]
+    emit(build, code, 0x31); emit(build, code, 0xc0); // xor eax,eax
+    immediate(build, code, 0x24448948); emit(build, code, 0x20); // mov QWORD PTR [rsp+0x20],rax
+    immediate(build, code, 0x28244489); // mov DWORD PTR [rsp+0x28],eax
+    pe_call_import(build, code, program, 3); // api_read
+    emit(build, code, 0x85); emit(build, code, 0xc0); // test eax,eax
+    emit(build, code, 0x74); emit(build, code, 0x37); // je a9 <.read_failed>
+    immediate(build, code, 0x2824448b); // mov eax,DWORD PTR [rsp+0x28]
+    emit(build, code, 0x85); emit(build, code, 0xc0); // test eax,eax
+    emit(build, code, 0x74); emit(build, code, 0x26); // je a0 <.read_zero>
+    immediate(build, code, 0x0010003d); emit(build, code, 0x00); // cmp eax,0x1000
+    emit(build, code, 0x77); emit(build, code, 0x46); // ja c7 <.read_err>
+    emit(build, code, 0x89); emit(build, code, 0x05); pe_stream_state_ref(build, code, program, 4, 0); // mov DWORD PTR [rip+0x0],eax; state + 4
+    emit(build, code, 0x31); emit(build, code, 0xc0); // xor eax,eax
+    emit(build, code, 0x48); emit(build, code, 0x8d); emit(build, code, 0x15);
+    pe_stream_state_ref(build, code, program, 4096, 0); // state + 4096
+    immediate(build, code, 0x0214b60f); // movzx edx,BYTE PTR [rdx+rax*1]
+    emit(build, code, 0xff); emit(build, code, 0xc0); // inc eax
+    emit(build, code, 0x89); emit(build, code, 0x05); pe_stream_state_ref(build, code, program, 0, 0); // mov DWORD PTR [rip+0x0],eax; state + 0
+    emit(build, code, 0x89); emit(build, code, 0xd0); // mov eax,edx
+    emit(build, code, 0xeb); emit(build, code, 0x2c); // jmp cc <.read_end>
+    immediate(build, code, 0x2c247c80); emit(build, code, 0x00); // cmp BYTE PTR [rsp+0x2c],0x0
+    emit(build, code, 0x75); emit(build, code, 0x9f); // jne 46 <.read_retry>
+    emit(build, code, 0xeb); emit(build, code, 0x17); // jmp c0 <.read_eof>
+    pe_call_import(build, code, program, 4); // api_error
+    emit(build, code, 0x83); emit(build, code, 0xf8); emit(build, code, 0x26); // cmp eax,0x26
+    emit(build, code, 0x74); emit(build, code, 0x0c); // je c0 <.read_eof>
+    emit(build, code, 0x83); emit(build, code, 0xf8); emit(build, code, 0x6d); // cmp eax,0x6d
+    emit(build, code, 0x75); emit(build, code, 0x0e); // jne c7 <.read_err>
+    immediate(build, code, 0x2c247c80); emit(build, code, 0x00); // cmp BYTE PTR [rsp+0x2c],0x0
+    emit(build, code, 0x74); emit(build, code, 0x07); // je c7 <.read_err>
+    immediate(build, code, 0xffffffb8); emit(build, code, 0xff); // mov eax,0xffffffff
+    emit(build, code, 0xeb); emit(build, code, 0x05); // jmp cc <.read_end>
+    immediate(build, code, 0xfffffeb8); emit(build, code, 0xff); // mov eax,0xfffffffe
+    immediate(build, code, 0x38c48348); // add rsp,0x38
+    emit(build, code, 0xc3); // ret
+    pe_record_frame(build, code, program, start, 56);
+}
+
+fn pe_emit_stream_flush(build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
+    let start: usize = build.next;
+    program.stream_flush = start;
+    immediate(build, code, 0x38ec8348); // sub rsp,0x38
+    emit(build, code, 0x8b); emit(build, code, 0x05); pe_stream_state_ref(build, code, program, 8, 0); // mov eax,DWORD PTR [rip+0x0]; state + 8
+    emit(build, code, 0x3b); emit(build, code, 0x05); pe_stream_state_ref(build, code, program, 12, 0); // cmp eax,DWORD PTR [rip+0x0]; state + 12
+    immediate(build, code, 0x0083840f); emit(build, code, 0x00); emit(build, code, 0x00); // je 16a <.flush_done>
+    immediate(build, code, 0xfffff5b9); emit(build, code, 0xff); // mov ecx,0xfffffff5
+    pe_call_import(build, code, program, 1); // api_handle
+    emit(build, code, 0x48); emit(build, code, 0x85); emit(build, code, 0xc0); // test rax,rax
+    emit(build, code, 0x74); emit(build, code, 0x6c); // je 163 <.flush_err>
+    immediate(build, code, 0xfff88348); // cmp rax,0xffffffffffffffff
+    emit(build, code, 0x74); emit(build, code, 0x66); // je 163 <.flush_err>
+    immediate(build, code, 0x24448948); emit(build, code, 0x30); // mov QWORD PTR [rsp+0x30],rax
+    emit(build, code, 0x8b); emit(build, code, 0x05); pe_stream_state_ref(build, code, program, 8, 0); // mov eax,DWORD PTR [rip+0x0]; state + 8
+    emit(build, code, 0x44); emit(build, code, 0x8b); emit(build, code, 0x05);
+    pe_stream_state_ref(build, code, program, 12, 0); // state + 12
+    immediate(build, code, 0x00f88141); emit(build, code, 0x20); emit(build, code, 0x00); emit(build, code, 0x00); // cmp r8d,0x2000
+    emit(build, code, 0x77); emit(build, code, 0x4b); // ja 163 <.flush_err>
+    emit(build, code, 0x41); emit(build, code, 0x29); emit(build, code, 0xc0); // sub r8d,eax
+    emit(build, code, 0x74); emit(build, code, 0x4d); // je 16a <.flush_done>
+    emit(build, code, 0x72); emit(build, code, 0x44); // jb 163 <.flush_err>
+    immediate(build, code, 0x244c8b48); emit(build, code, 0x30); // mov rcx,QWORD PTR [rsp+0x30]
+    emit(build, code, 0x48); emit(build, code, 0x8d); emit(build, code, 0x15);
+    pe_stream_state_ref(build, code, program, 8192, 0); // state + 8192
+    emit(build, code, 0x48); emit(build, code, 0x01); emit(build, code, 0xc2); // add rdx,rax
+    immediate(build, code, 0x244c8d4c); emit(build, code, 0x28); // lea r9,[rsp+0x28]
+    immediate(build, code, 0x24448944); emit(build, code, 0x2c); // mov DWORD PTR [rsp+0x2c],r8d
+    emit(build, code, 0x31); emit(build, code, 0xc0); // xor eax,eax
+    immediate(build, code, 0x24448948); emit(build, code, 0x20); // mov QWORD PTR [rsp+0x20],rax
+    immediate(build, code, 0x28244489); // mov DWORD PTR [rsp+0x28],eax
+    pe_call_import(build, code, program, 2); // api_write
+    emit(build, code, 0x85); emit(build, code, 0xc0); // test eax,eax
+    emit(build, code, 0x74); emit(build, code, 0x16); // je 163 <.flush_err>
+    immediate(build, code, 0x2824448b); // mov eax,DWORD PTR [rsp+0x28]
+    emit(build, code, 0x85); emit(build, code, 0xc0); // test eax,eax
+    emit(build, code, 0x74); emit(build, code, 0x0e); // je 163 <.flush_err>
+    immediate(build, code, 0x2c24443b); // cmp eax,DWORD PTR [rsp+0x2c]
+    emit(build, code, 0x77); emit(build, code, 0x08); // ja 163 <.flush_err>
+    emit(build, code, 0x01); emit(build, code, 0x05); pe_stream_state_ref(build, code, program, 8, 0); // add DWORD PTR [rip+0x0],eax; state + 8
+    emit(build, code, 0xeb); emit(build, code, 0x9f); // jmp 102 <.flush_more>
+    immediate(build, code, 0xfffffeb8); emit(build, code, 0xff); // mov eax,0xfffffffe
+    emit(build, code, 0xeb); emit(build, code, 0x09); // jmp 173 <.flush_end>
+    emit(build, code, 0x31); emit(build, code, 0xc0); // xor eax,eax
+    emit(build, code, 0x48); emit(build, code, 0x89); emit(build, code, 0x05);
+    pe_stream_state_ref(build, code, program, 8, 0); // state + 8
+    immediate(build, code, 0x38c48348); // add rsp,0x38
+    emit(build, code, 0xc3); // ret
+    pe_record_frame(build, code, program, start, 56);
+}
+
+fn pe_emit_stream_enqueue(build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
+    let start: usize = build.next;
+    program.stream_write = start;
+    immediate(build, code, 0x38ec8348); // sub rsp,0x38
+    immediate(build, code, 0x00fff981); emit(build, code, 0x00); emit(build, code, 0x00); // cmp ecx,0xff
+    emit(build, code, 0x77); emit(build, code, 0x39); // ja 1bd <.invalid_byte>
+    immediate(build, code, 0x30244c89); // mov DWORD PTR [rsp+0x30],ecx
+    emit(build, code, 0x81); emit(build, code, 0x3d);
+    pe_stream_state_ref(build, code, program, 12, 4); immediate(build, code, 0x00002000); // state + 12
+    emit(build, code, 0x72); emit(build, code, 0x09); // jb 19d <.enqueue_ready>
+    pe_stream_call(build, code, program, 1); // stream_flush
+    emit(build, code, 0x85); emit(build, code, 0xc0); // test eax,eax
+    emit(build, code, 0x75); emit(build, code, 0x2c); // jne 1c9 <.enqueue_end>
+    emit(build, code, 0x8b); emit(build, code, 0x05); pe_stream_state_ref(build, code, program, 12, 0); // mov eax,DWORD PTR [rip+0x0]; state + 12
+    emit(build, code, 0x48); emit(build, code, 0x8d); emit(build, code, 0x15);
+    pe_stream_state_ref(build, code, program, 8192, 0); // state + 8192
+    immediate(build, code, 0x30244c8b); // mov ecx,DWORD PTR [rsp+0x30]
+    emit(build, code, 0x88); emit(build, code, 0x0c); emit(build, code, 0x02); // mov BYTE PTR [rdx+rax*1],cl
+    emit(build, code, 0xff); emit(build, code, 0xc0); // inc eax
+    emit(build, code, 0x89); emit(build, code, 0x05); pe_stream_state_ref(build, code, program, 12, 0); // mov DWORD PTR [rip+0x0],eax; state + 12
+    emit(build, code, 0x31); emit(build, code, 0xc0); // xor eax,eax
+    emit(build, code, 0xeb); emit(build, code, 0x0c); // jmp 1c9 <.enqueue_end>
+    immediate(build, code, 0x000065b9); emit(build, code, 0x00); // mov ecx,0x65
+    pe_call_import(build, code, program, 0); // api_exit
+    emit(build, code, 0xcc); // int3
+    immediate(build, code, 0x38c48348); // add rsp,0x38
+    emit(build, code, 0xc3); // ret
+    pe_record_frame(build, code, program, start, 56);
+}
+

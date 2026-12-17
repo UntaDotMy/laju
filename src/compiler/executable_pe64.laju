@@ -168,6 +168,15 @@ fn pe_image_layout(out: &mut [u8], layout: &PeLayout, entry: usize, frames: usiz
 
 // The caller validates ordered non-overlapping code ranges and writes a
 // separate unwind entry for each function before publishing the image.
+// Opt-in buffered streams keep mutable state out of .text and .idata.
+// The tabulated base is the page after .xdata; no file bytes back it.
+fn pe_stream_bss(out: &mut [u8], layout: &PeLayout) {
+    pe_put16(out, 0x86, 5);
+    pe_put32(out, 0xa4, 0x4000); // SizeOfUninitializedData
+    pe_put32(out, 0xd0, (layout.image_size + 0x4000) as u32);
+    pe_section(out, 0x228, ".bss", 0x4000, layout.image_size, 0, 0, 0xc0000080);
+}
+
 fn pe_write_frame(out: &mut [u8], layout: &PeLayout, index: usize,
                   start: usize, end: usize, frame: usize) {
     let function: usize = layout.idata_file + 0x200 + index * 12;
