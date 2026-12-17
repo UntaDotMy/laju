@@ -60,20 +60,20 @@ produces records `id:sum_2`, `sym:=`, `sym:(`, `int:40`, `sym:+`,
 The later [expression successor](expression-successor.md) uses a bounded
 postfix arena and its own x86-64/ELF writer. The host compiler adds typed
 conditional update blocks so that the parser can update state naturally.
-This follows the first item below for constant-expression programs;
-it does not accept the full production source or prove a Stage1 build.
+It progressed from constant-expression programs to a bounded sequence of
+immutable local bindings and a terminal return. A second fixed array in
+the host compiler lets the successor keep a symbol table independently
+of the postfix arena. The emitted local loads and stores execute
+natively. This does not accept the full production source or prove
+a Stage1 build.
 
 ## Next implementable sequence
 
-1. Define a pinned one-module Stage1 pilot for arbitrary well-typed
-   return-expression programs. Extend the component to preserve bounded
-   spans/tokens across stages and implement a real expression parser,
-   checked evaluation or lowering, and a general Linux ELF emission
-   path. For a small precedence parser, a bounded token/value/operator
-   arena with indices avoids needing recursively allocated ASTs. Test
-   varied computed source, rejection, exact exit files and actual native
-   execution without embedding fixture identities. This is a pilot,
-   not the full frozen grammar.
+1. Pin the intended one-module successor source before adding broader features.
+   The current parser and ELF emitter establish a bounded expression/binding
+   pilot. Extend it toward that source, preserving checked spans or token
+   records, stable diagnostics, native execution, and exact old exits
+   without identifying individual fixtures.
 2. Add the smallest frozen primitives this next source actually needs:
    typed `u8`/`usize` and explicit conversion, multiple or caller-owned
    bounded arenas, then slice/reference and wider/forward call ABI.

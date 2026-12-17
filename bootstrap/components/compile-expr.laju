@@ -1,4 +1,4 @@
-// Bounded native successor pilot: compile a single return-expression program
+// Bounded native successor: compile a return and optional immutable bindings
 // from stdin into a Linux x86-64 ELF on stdout. No tools are invoked.
 // Input cursor packs a remaining-byte budget and an ASCII lookahead.
 fn character(cursor: i32) i32 {
@@ -49,17 +49,75 @@ fn prefix(cursor: i32) i32 {
     at = skip(take(skip(at), 40));
     at = skip(take(at, 41));
     at = skip(take(take(take(at, 105), 51), 50)); // i32
-    at = skip(take(at, 123));
-    at = take(take(take(take(take(take(at, 114), 101), 116), 117), 114), 110); // return
+    return skip(take(at, 123));
+}
+
+fn let_prefix(cursor: i32) i32 {
+    return gap(take(take(take(cursor, 108), 101), 116));
+}
+
+fn return_prefix(cursor: i32) i32 {
+    let at: i32 = take(take(take(take(take(take(cursor, 114), 101), 116), 117), 114), 110);
     return if character(at) == 40 { at } else { gap(at) };
+}
+
+fn initializer(cursor: i32) i32 {
+    var at: i32 = skip(take(skip(cursor), 58));
+    at = take(take(take(at, 105), 51), 50);
+    return skip(take(skip(at), 61));
+}
+
+// ASCII identifier codes occupy 1..63: upper-case, lower-case, digits, underscore.
+// Five symbols fit per i32, so equality of two packed cells is exact (not a hash).
+fn letter(byte: i32) i32 {
+    return if byte >= 65 {
+        if byte <= 90 { byte - 64 } else {
+            if byte >= 97 { if byte <= 122 { byte - 70 } else { 0 } } else {
+                if byte == 95 { 63 } else { 0 }
+            }
+        }
+    } else { 0 };
+}
+
+fn identifier_code(byte: i32) i32 {
+    return if digit(byte) == 1 { byte + 5 } else { letter(byte) };
+}
+
+fn reserved_name(first: i32, last: i32) i32 {
+    var result: i32 = 0;
+    if first == 1773 { if last == 0 { result = 1; } } // as
+    if first == 481425125 { if last == 0 { result = 1; } } // break
+    if first == 497453934 { if last == 0 { result = 1; } } // const
+    if first == 497453987 { if last == 166879 { result = 1; } } // continue
+    if first == 8285023 { if last == 0 { result = 1; } } // else
+    if first == 8293351 { if last == 0 { result = 1; } } // enum
+    if first == 544107359 { if last == 0 { result = 1; } } // false
+    if first == 2088 { if last == 0 { result = 1; } } // fn
+    if first == 133740 { if last == 0 { result = 1; } } // for
+    if first == 2272 { if last == 0 { result = 1; } } // if
+    if first == 2280 { if last == 0 { result = 1; } } // in
+    if first == 157678 { if last == 0 { result = 1; } } // let
+    if first == 661579618 { if last == 0 { result = 1; } } // match
+    if first == 162798 { if last == 0 { result = 1; } } // mut
+    if first == 175068 { if last == 0 { result = 1; } } // pub
+    if first == 746515436 { if last == 40 { result = 1; } } // return
+    if first == 767216605 { if last == 46 { result = 1; } } // struct
+    if first == 12241887 { if last == 0 { result = 1; } } // true
+    if first == 799200992 { if last == 31 { result = 1; } } // unsafe
+    if first == 195423 { if last == 0 { result = 1; } } // use
+    if first == 198380 { if last == 0 { result = 1; } } // var
+    if first == 831142303 { if last == 0 { result = 1; } } // while
+    if first == 146999 { if last == 0 { result = 1; } } // i32
+    if first == 10336488 { if last == 0 { result = 1; } } // main
+    return result;
 }
 
 fn status_for(cursor: i32) i32 {
     return if cursor == (0 - 2) { 74 } else { if cursor == (0 - 4) { 66 } else { 65 } };
 }
 
-// Negative records are operators or delimiters; a positive record or
-// zero is a literal. Only operators and literals enter the postfix arena.
+// Postfix records: nonnegative literals, -1..-4 operators, -16..-23
+// local loads, -24..-31 local stores. -5..-7 delimiters never enter it.
 fn punctuation(byte: i32) i32 {
     return if byte == 43 { 0 - 1 } else {
         if byte == 45 { 0 - 2 } else {
@@ -173,9 +231,28 @@ fn runtime_exit() i32 {
 
 fn record_size(item: i32) i32 {
     return if item >= 0 { 6 } else {
-        if item == (0 - 1) { 19 } else {
-            if item == (0 - 2) { 21 } else { if item == (0 - 3) { 20 } else { 39 } }
+        if item <= (0 - 16) { 4 } else {
+            if item == (0 - 1) { 19 } else {
+                if item == (0 - 2) { 21 } else { if item == (0 - 3) { 20 } else { 39 } }
+            }
         }
+    };
+}
+
+fn local_frame(count: i32) i32 {
+    // _start owns RBP. An aligned block below entry RSP keeps all slots
+    // above temporary pushes; neither path returns to a caller.
+    return byte(72) + byte(137) + byte(229)
+        + byte(72) + byte(131) + byte(236) + byte(((count + 3) / 4) * 16);
+}
+
+fn local_instruction(item: i32) i32 {
+    return if item <= (0 - 24) {
+        // pop rax; mov [rbp+disp8],eax
+        byte(88) + byte(137) + byte(69) + byte(252 - ((0 - 24) - item) * 4)
+    } else {
+        // mov eax,[rbp+disp8]; push rax
+        byte(139) + byte(69) + byte(252 - ((0 - 16) - item) * 4) + byte(80)
     };
 }
 
@@ -193,7 +270,7 @@ fn divide_instructions() i32 {
 fn record(item: i32) i32 {
     return if item >= 0 {
         byte(184) + le32(item) + byte(80) // mov eax,imm32; push rax
-    } else {
+    } else { if item <= (0 - 16) { local_instruction(item) } else {
         // pop rax (right); pop rcx (left); arithmetic; push result
         byte(88) + byte(89) +
         (if item == (0 - 4) { divide_instructions() } else {
@@ -205,7 +282,7 @@ fn record(item: i32) i32 {
                 } else { byte(15) + byte(175) + byte(193) }
             }) + byte(113) + byte(12) + exit_constant(101)
         }) + byte(80)
-    };
+    } };
 }
 
 fn main() i32 {
@@ -216,14 +293,21 @@ fn main() i32 {
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     ];
+    // Cells 0..15 hold up to eight completed spelling pairs. After
+    // parsing, their first cells hold the corresponding folded values.
+    // Cells 16..: binding count, pending spelling pair, completed-fold
+    // count, and flag for the legacy syntactically bare return layout.
+    var bindings: [i32; 21] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 1
+    ];
     var cursor: i32 = prefix(advance(4096 * 256));
     var code: i32 = 0;
     var stack: i32 = 0;
     var end: i32 = 16;
     var need_atom: i32 = 1;
-    var bare: i32 = 1;
     var status: i32 = 0;
-    var finished: i32 = 0;
+    var phase: i32 = 0; // need statement, binding name, initializer, return
     var top: i32 = 0;
     var number: i32 = 0;
     var op: i32 = 0;
@@ -231,105 +315,175 @@ fn main() i32 {
     var value: i32 = 0;
     var left: i32 = 0;
     var right: i32 = 0;
-    while finished == 0 {
-        if status != 0 {
-            finished = 1;
+    while status == 0 {
+        cursor = skip(cursor);
+        code = character(cursor);
+        if code < 0 {
+            status = status_for(cursor);
         } else {
-            cursor = skip(cursor);
-            code = character(cursor);
-            if code < 0 {
-                status = status_for(cursor);
-            } else {
-                if need_atom == 1 {
-                    if code == 40 {
-                        if stack == 16 {
-                            status = 66;
-                        } else {
-                            arena[stack] = 0 - 5;
-                            stack = stack + 1;
-                            bare = 0;
-                            cursor = advance(cursor);
-                        }
-                    } else {
-                        if digit(code) != 1 {
-                            status = 65;
-                        } else {
+            if phase == 0 {
+                need_atom = 1;
+                if code == 108 { // let
+                    cursor = let_prefix(cursor);
+                    phase = 1;
+                    bindings[20] = 0;
+                    if bindings[16] == 8 { status = 66; }
+                } else {
+                    cursor = return_prefix(cursor);
+                    phase = 3;
+                }
+            } else { if phase == 1 { if letter(code) == 0 { status = 65; }
+                }
+                if status == 0 {
+                    if need_atom == 1 {
+                        if letter(code) != 0 {
+                            // Read one whole token, then resolve its spelling. A pending
+                            // declaration is never in this table during its initializer.
                             number = 0;
-                            while digit(code) == 1 {
-                                value = code - 48;
-                                if number > (2147483647 - value) / 10 {
-                                    code = 0 - 3;
-                                    status = 65;
+                            left = 0;
+                            right = 0;
+                            reduce = identifier_code(code);
+                            while reduce != 0 {
+                                if number == 10 {
+                                    status = 66;
+                                    reduce = 0;
                                 } else {
-                                    number = number * 10 + value;
+                                    if number < 5 { left = left * 64 + reduce; } else { right = right * 64 + reduce; }
+                                    number = number + 1;
                                     cursor = advance(cursor);
-                                    code = character(cursor);
+                                    reduce = identifier_code(character(cursor));
                                 }
                             }
                             if status == 0 {
-                                if end == 64 {
-                                    status = 66;
+                                top = 0;
+                                number = 0 - 1;
+                                while top < bindings[16] {
+                                    if bindings[top * 2] == left {
+                                        if bindings[top * 2 + 1] == right { number = top; }
+                                    }
+                                    top = top + 1;
+                                }
+                                if phase == 1 {
+                                    if number >= 0 { status = 65; }
+                                    if reserved_name(left, right) == 1 { status = 65; }
+                                    bindings[17] = left;
+                                    bindings[18] = right;
+                                    cursor = initializer(cursor);
+                                    phase = 2;
                                 } else {
-                                    arena[end] = number;
-                                    end = end + 1;
-                                    need_atom = 0;
+                                    if number < 0 { status = 65; } else {
+                                        if end == 64 { status = 66; } else {
+                                            arena[end] = (0 - 16) - number;
+                                            end = end + 1;
+                                            need_atom = 0;
+                                        }
+                                    }
                                 }
                             }
-                        }
-                    }
-                } else {
-                    op = punctuation(code);
-                    if op == 0 {
-                        status = 65;
-                    } else {
-                        reduce = 1;
-                        number = 0; // matched a closing delimiter
-                        while reduce == 1 {
-                            if stack == 0 {
-                                reduce = 0;
-                            } else {
-                                top = arena[stack - 1];
-                                if top == (0 - 5) {
-                                    if op == (0 - 6) {
-                                        stack = stack - 1;
-                                        number = 1;
-                                    }
-                                    if op == (0 - 7) { status = 65; }
-                                    reduce = 0;
+                        } else {
+                            if code == 40 {
+                                if stack == 16 {
+                                    status = 66;
                                 } else {
-                                    if op >= (0 - 4) {
-                                        if precedence(top) < precedence(op) { reduce = 0; }
+                                    arena[stack] = 0 - 5;
+                                    stack = stack + 1;
+                                    bindings[20] = 0;
+                                    cursor = advance(cursor);
+                                }
+                            } else {
+                                if digit(code) != 1 {
+                                    status = 65;
+                                } else {
+                                    number = 0;
+                                    while digit(code) == 1 {
+                                        value = code - 48;
+                                        if number > (2147483647 - value) / 10 {
+                                            code = 0 - 3;
+                                            status = 65;
+                                        } else {
+                                            number = number * 10 + value;
+                                            cursor = advance(cursor);
+                                            code = character(cursor);
+                                        }
                                     }
-                                    if reduce == 1 {
+                                    if status == 0 {
                                         if end == 64 {
                                             status = 66;
-                                            reduce = 0;
                                         } else {
-                                            arena[end] = top;
+                                            arena[end] = number;
                                             end = end + 1;
-                                            stack = stack - 1;
+                                            need_atom = 0;
                                         }
                                     }
                                 }
                             }
                         }
-                        if status == 0 {
-                            if op == (0 - 7) {
-                                cursor = skip(advance(cursor));
-                                cursor = skip(take(cursor, 125)); // }
-                                if cursor == (0 - 1) { finished = 1; } else { status = status_for(cursor); }
-                            } else {
-                                if op == (0 - 6) {
-                                    if number == 0 { status = 65; } else { cursor = advance(cursor); }
+                    } else {
+                        op = punctuation(code);
+                        if op == 0 {
+                            status = 65;
+                        } else {
+                            reduce = 1;
+                            number = 0; // matched a closing delimiter
+                            while reduce == 1 {
+                                if stack == 0 {
+                                    reduce = 0;
                                 } else {
-                                    if stack == 16 {
-                                        status = 66;
+                                    top = arena[stack - 1];
+                                    if top == (0 - 5) {
+                                        if op == (0 - 6) {
+                                            stack = stack - 1;
+                                            number = 1;
+                                        }
+                                        if op == (0 - 7) { status = 65; }
+                                        reduce = 0;
                                     } else {
-                                        arena[stack] = op;
-                                        stack = stack + 1;
-                                        bare = 0;
-                                        need_atom = 1;
-                                        cursor = advance(cursor);
+                                        if op >= (0 - 4) {
+                                            if precedence(top) < precedence(op) { reduce = 0; }
+                                        }
+                                        if reduce == 1 {
+                                            if end == 64 {
+                                                status = 66;
+                                                reduce = 0;
+                                            } else {
+                                                arena[end] = top;
+                                                end = end + 1;
+                                                stack = stack - 1;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if status == 0 {
+                                if op == (0 - 7) {
+                                    cursor = skip(advance(cursor));
+                                    if phase == 2 {
+                                        if end == 64 { status = 66; } else {
+                                            top = bindings[16];
+                                            arena[end] = (0 - 24) - top;
+                                            end = end + 1;
+                                            bindings[top * 2] = bindings[17];
+                                            bindings[top * 2 + 1] = bindings[18];
+                                            bindings[16] = top + 1;
+                                            phase = 0;
+                                        }
+                                    } else {
+                                        cursor = skip(take(cursor, 125)); // }
+                                        if cursor == (0 - 1) { status = 1; } else { status = status_for(cursor); }
+                                    }
+                                } else {
+                                    if op == (0 - 6) {
+                                        if number == 0 { status = 65; } else { cursor = advance(cursor); }
+                                    } else {
+                                        if stack == 16 {
+                                            status = 66;
+                                        } else {
+                                            arena[stack] = op;
+                                            stack = stack + 1;
+                                            bindings[20] = 0;
+                                            need_atom = 1;
+                                            cursor = advance(cursor);
+                                        }
                                     }
                                 }
                             }
@@ -339,6 +493,7 @@ fn main() i32 {
             }
         }
     }
+    if status == 1 { status = 0; } // closed body and reached end of input
 
     // Propagate constant exit-range errors without optimising away a runtime
     // trap. Once a bounded checked operation cannot be folded, keep the
@@ -350,37 +505,58 @@ fn main() i32 {
         while cursor < end {
             op = arena[cursor];
             cursor = cursor + 1;
-            if op >= 0 {
-                if stack == 16 {
-                    status = 66;
-                    cursor = end;
-                } else {
-                    arena[stack] = op;
-                    stack = stack + 1;
+            if op <= (0 - 24) {
+                top = (0 - 24) - op;
+                if stack != 1 { status = 65; cursor = end; } else {
+                    if top != bindings[19] { status = 65; cursor = end; } else {
+                        if reduce == 1 { bindings[top * 2] = arena[0]; }
+                        bindings[19] = top + 1;
+                        stack = 0;
+                    }
                 }
             } else {
-                if stack < 2 {
-                    status = 65;
-                    cursor = end;
+                if op >= 0 {
+                    if stack == 16 {
+                        status = 66;
+                        cursor = end;
+                    } else {
+                        arena[stack] = op;
+                        stack = stack + 1;
+                    }
                 } else {
-                    right = arena[stack - 1];
-                    left = arena[stack - 2];
-                    stack = stack - 1;
-                    if reduce == 1 {
-                        if op == (0 - 1) {
-                            reduce = add_fits(left, right);
-                            if reduce == 1 { arena[stack - 1] = left + right; }
+                    if op <= (0 - 16) {
+                        top = (0 - 16) - op;
+                        if top >= bindings[19] { status = 65; cursor = end; } else {
+                            if stack == 16 { status = 66; cursor = end; } else {
+                                if reduce == 1 { arena[stack] = bindings[top * 2]; }
+                                stack = stack + 1;
+                            }
+                        }
+                    } else {
+                        if stack < 2 {
+                            status = 65;
+                            cursor = end;
                         } else {
-                            if op == (0 - 2) {
-                                reduce = subtract_fits(left, right);
-                                if reduce == 1 { arena[stack - 1] = left - right; }
-                            } else {
-                                if op == (0 - 3) {
-                                    reduce = multiply_fits(left, right);
-                                    if reduce == 1 { arena[stack - 1] = left * right; }
+                            right = arena[stack - 1];
+                            left = arena[stack - 2];
+                            stack = stack - 1;
+                            if reduce == 1 {
+                                if op == (0 - 1) {
+                                    reduce = add_fits(left, right);
+                                    if reduce == 1 { arena[stack - 1] = left + right; }
                                 } else {
-                                    reduce = divide_fits(left, right);
-                                    if reduce == 1 { arena[stack - 1] = left / right; }
+                                    if op == (0 - 2) {
+                                        reduce = subtract_fits(left, right);
+                                        if reduce == 1 { arena[stack - 1] = left - right; }
+                                    } else {
+                                        if op == (0 - 3) {
+                                            reduce = multiply_fits(left, right);
+                                            if reduce == 1 { arena[stack - 1] = left * right; }
+                                        } else {
+                                            reduce = divide_fits(left, right);
+                                            if reduce == 1 { arena[stack - 1] = left / right; }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -402,16 +578,18 @@ fn main() i32 {
 
     // Do not write any byte before both syntax and checked-exit validation.
     if status == 0 {
-        if bare == 1 {
+        if bindings[20] == 1 {
             value = elf(132, 1) + exit_constant(arena[16]);
         } else {
             code = 29; // runtime_exit bytes
+            if bindings[16] != 0 { code = code + 7; } // local_frame bytes
             cursor = 16;
             while cursor < end {
                 code = code + record_size(arena[cursor]);
                 cursor = cursor + 1;
             }
             value = elf(120 + code, 0);
+            if bindings[16] != 0 { value = value + local_frame(bindings[16]); }
             cursor = 16;
             while cursor < end {
                 value = value + record(arena[cursor]);

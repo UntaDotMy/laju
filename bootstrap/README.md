@@ -15,7 +15,7 @@ The experimental grammar is deliberately narrower than frozen Laju v1:
 up to 64 named helpers returning `i32`, each with zero, one, or two
 explicitly typed `i32` parameters. The zero-argument `fn main() i32` is
 last. Each body starts with zero or more initialized `let name: i32 = expression;`
-or `var name: i32 = expression;` declarations (plus the fixed array described
+or `var name: i32 = expression;` declarations (plus the fixed arrays described
 below), then zero or more assignments
 or `while` and `if` statements, then one terminal `return expression;`.
 Expressions can contain
@@ -54,9 +54,9 @@ rejected. Functions with locals reserve one 80-byte frame; a local uses a
 four-byte slot. Initializers run in source order, and a local read is not
 folded even if its initializer is a constant.
 
-One local per body may instead have type `[i32; N]` with a decimal
-length of 1–64. It takes one of the 16 local names and owns a separate
-stack region. Its initializer must list exactly N `i32` expressions,
+Up to two locals per body may instead have type `[i32; N]` with a decimal
+length of 1–64 each. Each takes one of the 16 local names and owns a
+separate stack region. Each initializer must list exactly N `i32` expressions,
 evaluated in source order before the name becomes visible. For example:
 
 ```laju
@@ -67,10 +67,10 @@ values[2] = values[0] + values[1] + 1;
 Index reads and `var` element assignments require `i32` indices. Negative
 indices and indices at or past N trap with status 101. Assignment checks
 the index before evaluating the value; `let` element writes are rejected.
-Whole-array operations, multiple arrays in one body, inferred length,
+Whole-array operations, more than two arrays per body, inferred length,
 nested arrays, non-`i32` elements, aliasing and slice conversion are not
-part of the prototype. Arrays maintain the same 16-byte call alignment as
-ordinary locals.
+part of the prototype. Each array adds up to 256 bytes below the 80-byte
+scalar frame, with distinct checked bounds and unchanged call alignment.
 
 A `while left < right { ... }` statement uses the same signed `i32`
 comparison grammar as `if` and tests the condition before each iteration.

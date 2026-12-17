@@ -1,0 +1,5 @@
+fn main() i32 {
+    let zero: i32 = 42 - 42;
+    let unused: i32 = 1 / zero;
+    return 42;
+}

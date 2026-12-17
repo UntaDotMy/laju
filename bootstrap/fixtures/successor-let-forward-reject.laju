@@ -1,0 +1,5 @@
+fn main() i32 {
+    let first: i32 = next;
+    let next: i32 = 42;
+    return first;
+}

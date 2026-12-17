@@ -1,0 +1,5 @@
+fn main() i32 {
+    let Abcdef123_: i32 = 8 + 4 * 9;
+    let half: i32 = Abcdef123_ / 2;
+    return half + 20;
+}
