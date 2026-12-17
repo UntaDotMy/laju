@@ -61,6 +61,24 @@ does not introduce a new declaration scope and cannot contain a
 Executed expressions keep the usual checked arithmetic traps. This
 prototype does not limit the number of runtime iterations.
 
+The standalone Linux prototype recognizes exactly two experimental
+`std::` calls:
+
+| Call | Result |
+| --- | --- |
+| `std::read_stdin_byte()` | The next byte as an `i32` in 0–255; -1 at EOF; -2 on a returned I/O error. |
+| `std::write_stdout_byte(value)` | 0 after writing exactly one byte; -2 on a returned I/O error. An `i32` outside 0–255 traps with status 101 before writing. |
+
+The generated program reads only its inherited stdin and writes only its
+inherited stdout. These calls do not open files, access the environment,
+choose a descriptor, or expose syscall numbers, addresses, or lengths.
+Each call uses one byte of private stack storage and retries an interrupted
+system call (`EINTR`); a would-block result is an error, not a retry.
+A broken output pipe keeps normal Linux `SIGPIPE` behavior. This is a
+byte-level, unbuffered experiment, not the frozen public std API; it does
+not support importing modules or any other `std::` call. The compiler's own
+buffer API still performs no I/O.
+
 ASCII whitespace and line comments are recognized. Input and scratch are
 each bounded at 64 KiB. Parentheses, argument-bearing calls, conditionals,
 and loops share the depth limit of 32. The first 768 scratch bytes are the helper symbol table;
@@ -121,6 +139,10 @@ match the 132-byte literal layout.
   loop leaves a divide-by-zero expression unevaluated.
 - `assign-immutable-local.laju` and `while-no-such-local.laju`: reject writes
   to a `let` or to an unknown name, even in a never-entered loop.
+- `stdio-byte-copy.laju`: preserves every byte of stdin on stdout and
+  distinguishes EOF from I/O failure.
+- `stdio-byte-out-of-range.laju`: traps before writing an invalid byte.
+- `stdio-unsupported-call.laju`: rejects an unknown `std::` call.
 
 The preceding main-expression milestone used an external test-only
 source-translation harness that checked 364 deterministic
@@ -240,6 +262,29 @@ Mutation and loops are prerequisites for parsing input, not a calculator
 CLI. The standalone compiler still needs an audited interface for
 reading arguments or input and writing output, plus integer parsing and
 formatting, before a real comparison with a Rust calculator.
+
+### Bounded byte I/O native replay
+
+On one Linux x86-64 worker, a clean, hash-checked scratch seed rebuilt the
+pinned loop compiler and built this compiler twice to identical bytes.
+Source SHA-256:
+`8c38d77abb8a599226eb00b613e7f28196d2a7477ae30129064de6d49b6a02a0`.
+Native Stage0 ELF SHA-256:
+`b6b7332677eb9d7710952a1718807bb072bf3f704f1e588d61068dccdc9b3c2a`.
+
+All 1,367 prior success cases remained byte-identical and ran, and all 357
+prior rejection cases still rejected. The new suite made 305 native runs,
+including every byte value, exact binary streams, empty input, invalid
+bytes, closed descriptors, a full/nonblocking pipe, and returned write
+errors. It rejected 27 invalid programs and passed 120 native buffer
+probes. Disassembly checked fixed descriptors and lengths, stack
+restoration, call alignment and the retry branches. Live injection of
+`EINTR` was not verified because tracing was unavailable on this worker.
+
+This permits a future streamed parser and formatter. A complete calculator
+still needs those parts, an agreed input protocol, and the same behavior
+as the comparison implementation. No Windows, speed, or portable std API
+claim follows from this experiment.
 
 The next executable milestone must implement host argv/read/write/exit and
 pin a source-shaped bootstrap input plus an independently auditable Seed A

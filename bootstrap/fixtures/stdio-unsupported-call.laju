@@ -1,0 +1,4 @@
+// Rejected: this prototype never accepts an arbitrary descriptor or length.
+fn main() i32 {
+    return std::read(0, 1);
+}

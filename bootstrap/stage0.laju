@@ -264,6 +264,13 @@ fn atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
         build.depth = build.depth - 1;
         return;
     }
+    if word_is(source, build, "std") && take(source, build, 58) {
+        // Only an adjacent second colon forms a namespace separator.
+        if peek(source, build) != 58 { build.bad = true; return; }
+        build.cursor = build.cursor + 1;
+        stdio_atom(source, build, scratch);
+        return;
+    }
     let parameter: usize = parameter_index(source, build);
     let local: usize = local_index(source, build, scratch);
     if !take(source, build, 40) {
@@ -457,6 +464,92 @@ fn patch_branch(build: &mut Build, scratch: &mut [u8], slot: usize, target: usiz
     }
     let displacement: i32 = (target as i32) - (slot as i32) - 4;
     put32(scratch, slot, displacement as u32);
+}
+
+fn near_jump(build: &mut Build, scratch: &mut [u8], opcode: u8) usize {
+    if opcode != 0xE9 { emit(build, scratch, 0x0F); }
+    emit(build, scratch, opcode);
+    let slot: usize = build.next;
+    immediate(build, scratch, 0);
+    return slot;
+}
+
+// Standalone-only standard I/O pilot: always exactly one byte on fd 0
+// (read) or fd 1 (write). No source-provided pointers, lengths or fds.
+fn emit_byte_io(build: &mut Build, scratch: &mut [u8], reading: bool) {
+    if !reading {
+        emit(build, scratch, 0x3D); immediate(build, scratch, 255); // cmp eax, 255
+        emit(build, scratch, 0x76); emit(build, scratch, 12);     // jbe in_range
+        exit_code(build, scratch, 101);
+    }
+    // A private 16-byte slot preserves stack alignment at every entry depth.
+    // Only one byte is initialized for write or fetched after a full read.
+    emit_stack_frame(build, scratch, 16);
+    if !reading {
+        emit(build, scratch, 0x88); emit(build, scratch, 0x04);
+        emit(build, scratch, 0x24); // mov byte [rsp], al
+    }
+    var mode: u32 = 0;
+    if !reading { mode = 1; }
+    let retry: usize = build.next;
+    emit(build, scratch, 0xB8); immediate(build, scratch, mode); // Linux SYS_read/SYS_write
+    emit(build, scratch, 0xBF); immediate(build, scratch, mode); // fd stdin/stdout
+    emit(build, scratch, 0x48); emit(build, scratch, 0x89);
+    emit(build, scratch, 0xE6);                                 // mov rsi, rsp
+    emit(build, scratch, 0xBA); immediate(build, scratch, 1);   // one byte
+    emit(build, scratch, 0x0F); emit(build, scratch, 0x05);       // syscall
+    emit(build, scratch, 0x48); emit(build, scratch, 0x83);
+    emit(build, scratch, 0xF8); emit(build, scratch, 0xFC);       // cmp rax, -EINTR
+    let interrupted: usize = near_jump(build, scratch, 0x84);   // je retry
+    patch_branch(build, scratch, interrupted, retry);
+    emit(build, scratch, 0x48); emit(build, scratch, 0x83);
+    emit(build, scratch, 0xF8); emit(build, scratch, 1);          // cmp rax, 1
+    let incomplete: usize = near_jump(build, scratch, 0x85);    // jne short_or_error
+    if reading {
+        emit(build, scratch, 0x0F); emit(build, scratch, 0xB6);
+        emit(build, scratch, 0x04); emit(build, scratch, 0x24);   // movzx eax, byte [rsp]
+    } else {
+        emit(build, scratch, 0x31); emit(build, scratch, 0xC0);   // xor eax, eax
+    }
+    let success: usize = near_jump(build, scratch, 0xE9);
+    let short_or_error: usize = build.next;
+    patch_branch(build, scratch, incomplete, short_or_error);
+    if reading {
+        emit(build, scratch, 0x48); emit(build, scratch, 0x85);
+        emit(build, scratch, 0xC0);                             // test rax, rax
+    }
+    emit(build, scratch, 0xB8); immediate(build, scratch, 0xFFFFFFFE); // error: -2
+    var errored: usize = 0;
+    if reading {
+        // MOV preserves flags set by TEST. A zero read is EOF, not an error.
+        errored = near_jump(build, scratch, 0x85);               // jne finish
+        emit(build, scratch, 0xB8); immediate(build, scratch, 0xFFFFFFFF); // EOF: -1
+    }
+    let finish: usize = build.next;
+    if reading { patch_branch(build, scratch, errored, finish); }
+    patch_branch(build, scratch, success, finish);
+    emit(build, scratch, 0x48); emit(build, scratch, 0x83);
+    emit(build, scratch, 0xC4); emit(build, scratch, 16);          // add rsp, 16
+}
+
+fn stdio_atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    if !word(source, build) { build.bad = true; return; }
+    let reading: bool = word_is(source, build, "read_stdin_byte");
+    if !reading && !word_is(source, build, "write_stdout_byte") {
+        build.bad = true; return;
+    }
+    expect(source, build, 40);
+    if build.bad { return; }
+    if !reading {
+        if build.depth == 32 { build.bad = true; return; }
+        build.depth = build.depth + 1;
+        expression(source, build, scratch);
+        build.depth = build.depth - 1;
+    }
+    expect(source, build, 41);
+    if build.bad { return; }
+    emit_byte_io(build, scratch, reading);
+    build.known_i32 = false;
 }
 
 fn compare_and_branch(source: &[u8], build: &mut Build, scratch: &mut [u8],

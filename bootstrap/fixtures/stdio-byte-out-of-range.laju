@@ -1,0 +1,4 @@
+fn main() i32 {
+    let byte: i32 = 256;
+    return std::write_stdout_byte(byte);
+}
