@@ -137,8 +137,16 @@ jobs:
             $cases = @([Text.Encoding]::UTF8.GetString($casesBytes) | ConvertFrom-Json)
             if ($cases.Count -ne 32) { throw 'Corpus size mismatch.' }
             foreach ($case in $cases) {
-              $bytes = [Text.Encoding]::UTF8.GetBytes([string]$case.input)
-              Run-Exact $dst @() $bytes ([int]$case.exit) ([string]$case.stdout) ([string]$case.stderr)
+              if ($null -ne $case.input_hex) {
+                [byte[]]$bytes = [Convert]::FromHexString([string]$case.input_hex)
+              } else {
+                [byte[]]$bytes = [Text.Encoding]::UTF8.GetBytes([string]$case.input)
+              }
+              try {
+                Run-Exact $dst @() $bytes ([int]$case.exit) ([string]$case.stdout) ([string]$case.stderr)
+              } catch {
+                throw "Corpus case $($case.name): $($_.Exception.Message)"
+              }
               Write-Host "PASS CASE $($case.name) exit=$($case.exit)"
             }
             Write-Host 'PASS: 32 shared calculator cases on the freshly compiled Windows PE.'
