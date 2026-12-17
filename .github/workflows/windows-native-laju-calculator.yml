@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   windows-calculator-functionality:
-    runs-on: windows-2022
+    runs-on: windows-latest
     timeout-minutes: 5
     steps:
       - name: Verify the output program, shared corpus and mixed batch
