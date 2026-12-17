@@ -1,0 +1,8 @@
+fn choose(value: i32, enabled: bool) i32 {
+    if enabled { return value; }
+    return 0;
+}
+
+fn main() i32 {
+    return choose(42, true && false);
+}
