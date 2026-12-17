@@ -1,0 +1,164 @@
+# One-shot Windows gate for exact Linux-generated artifacts; no checkout or downloads.
+# Do not merge this isolation workflow into main.
+name: Windows computed PE64 e73b4d6
+
+on:
+  push:
+    branches: [verify/windows-computed-pe64-e73b4d6]
+    paths: ['.github/workflows/windows-computed-pe64-e73b4d6.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  native-windows:
+    if: github.repository == 'UntaDotMy/laju' && github.ref == 'refs/heads/verify/windows-computed-pe64-e73b4d6'
+    runs-on: windows-2022
+    timeout-minutes: 3
+    steps:
+      - name: Run only the two reviewed computed PE outputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
+            throw 'Requires Windows x64.'
+          }
+          Write-Host 'Test subject: two PE outputs compiled on Linux from Laju source commit e73b4d68ef99601df5f05881a1271422eddef647.'
+          Write-Host 'Linux-hosted compiler SHA-256: 15c9e81a9f0a2b139c2f8d157d5ad8ff5f342dd18b5b07184f5a721f66a63497'
+          Write-Host 'This is a Windows loader/execution test, not a run of the compiler.'
+          $rows42 = @'
+          0000 4d5a0000000000000000000000000000
+          0030 00000000000000000000000080000000
+          0080 50450000648604000000000000000000
+          0090 00000000f00023000b02000000020000
+          00a0 00060000000000000010000000100000
+          00b0 00000040010000000010000000020000
+          00c0 06000000000000000600000000000000
+          00d0 00500000000400000000000003000001
+          00e0 00001000000000000010000000000000
+          00f0 00001000000000000010000000000000
+          0100 00000000100000000000000000000000
+          0110 00200000280000000000000000000000
+          0120 003000000c0000000000000000000000
+          0160 00000000000000003820000010000000
+          0180 00000000000000002e74657874000000
+          0190 91000000001000000002000000040000
+          01a0 00000000000000000000000020000060
+          01b0 2e696461746100006400000000200000
+          01c0 00020000000600000000000000000000
+          01d0 00000000400000c02e70646174610000
+          01e0 0c000000003000000002000000080000
+          01f0 00000000000000000000000040000040
+          0200 2e786461746100000800000000400000
+          0210 00020000000a00000000000000000000
+          0220 00000000400000400000000000000000
+          0400 4883ec38b80000000089442428b80300
+          0410 00008b54242829c289d00f8063000000
+          0420 894424208b4424208944242cb8070000
+          0430 003944242c0f8d200000008b44242089
+          0440 442428b802000000034424280f803100
+          0450 000089442420e9c9ffffff8b44242089
+          0460 442424b8060000000faf4424240f8010
+          0470 0000003dff0000000f8705000000e905
+          0480 000000b86500000089c1ff15a80f0000
+          0490 cc000000000000000000000000000000
+          0600 28200000000000000000000048200000
+          0610 38200000000000000000000000000000
+          0620 00000000000000005620000000000000
+          0630 00000000000000005620000000000000
+          0640 00000000000000004b45524e454c3332
+          0650 2e646c6c000000004578697450726f63
+          0660 65737300000000000000000000000000
+          0800 00100000911000000040000000000000
+          0a00 01040100046200000000000000000000
+          '@
+          $rows54 = @'
+          0000 4d5a0000000000000000000000000000
+          0030 00000000000000000000000080000000
+          0080 50450000648604000000000000000000
+          0090 00000000f00023000b02000000020000
+          00a0 00060000000000000010000000100000
+          00b0 00000040010000000010000000020000
+          00c0 06000000000000000600000000000000
+          00d0 00500000000400000000000003000001
+          00e0 00001000000000000010000000000000
+          00f0 00001000000000000010000000000000
+          0100 00000000100000000000000000000000
+          0110 00200000280000000000000000000000
+          0120 003000000c0000000000000000000000
+          0160 00000000000000003820000010000000
+          0180 00000000000000002e74657874000000
+          0190 91000000001000000002000000040000
+          01a0 00000000000000000000000020000060
+          01b0 2e696461746100006400000000200000
+          01c0 00020000000600000000000000000000
+          01d0 00000000400000c02e70646174610000
+          01e0 0c000000003000000002000000080000
+          01f0 00000000000000000000000040000040
+          0200 2e786461746100000800000000400000
+          0210 00020000000a00000000000000000000
+          0220 00000000400000400000000000000000
+          0400 4883ec38b80000000089442428b80300
+          0410 00008b54242829c289d00f8063000000
+          0420 894424208b4424208944242cb8090000
+          0430 003944242c0f8d200000008b44242089
+          0440 442428b802000000034424280f803100
+          0450 000089442420e9c9ffffff8b44242089
+          0460 442424b8060000000faf4424240f8010
+          0470 0000003dff0000000f8705000000e905
+          0480 000000b86500000089c1ff15a80f0000
+          0490 cc000000000000000000000000000000
+          0600 28200000000000000000000048200000
+          0610 38200000000000000000000000000000
+          0620 00000000000000005620000000000000
+          0630 00000000000000005620000000000000
+          0640 00000000000000004b45524e454c3332
+          0650 2e646c6c000000004578697450726f63
+          0660 65737300000000000000000000000000
+          0800 00100000911000000040000000000000
+          0a00 01040100046200000000000000000000
+          '@
+          $fixture = @{
+            42 = @{ Rows = $rows42; SHA256 = '4d58420d467c4c50a44adbe712ecc316470c22679fcdbe06b30ff504b2cc5dbe' }
+            54 = @{ Rows = $rows54; SHA256 = '46cdfb6a2bdaccc5f6f6fb208cf49281ee07bb3cc42cd50bfa5d1cd8e35d5144' }
+          }
+          $work = Join-Path $env:RUNNER_TEMP ('laju-pe-run-' + [Guid]::NewGuid())
+          New-Item -ItemType Directory -Path $work | Out-Null
+          try {
+            foreach ($code in 42, 54) {
+              $bytes = [byte[]]::new(3072)
+              $prev = -16
+              foreach ($row in ($fixture[$code].Rows -split '\r?\n')) {
+                if ($row -cnotmatch '^([0-9a-f]{4}) ([0-9a-f]{32})$') { throw "Invalid reviewed row: $row" }
+                $at = [Convert]::ToInt32($Matches[1], 16)
+                if ($at -le $prev -or $at % 16 -ne 0 -or $at + 16 -gt $bytes.Length) {
+                  throw "Invalid reviewed offset: $at"
+                }
+                [Array]::Copy([Convert]::FromHexString($Matches[2]), 0, $bytes, $at, 16)
+                $prev = $at
+              }
+              $exe = Join-Path $work "computed-$code.exe"
+              [IO.File]::WriteAllBytes($exe, $bytes)
+              $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
+              if ($digest -cne $fixture[$code].SHA256) { throw "Refusing to run unexpected file: $exe" }
+              $stdout = Join-Path $work "$code.stdout"
+              $stderr = Join-Path $work "$code.stderr"
+              $p = Start-Process -FilePath $exe -WorkingDirectory $work -PassThru -NoNewWindow `
+                -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              try {
+                if (-not $p.WaitForExit(5000)) {
+                  Stop-Process -Id $p.Id -ErrorAction SilentlyContinue
+                  throw "Test image timed out: $code"
+                }
+                if ($p.ExitCode -ne $code -or (Get-Item -LiteralPath $stdout).Length -ne 0 `
+                    -or (Get-Item -LiteralPath $stderr).Length -ne 0) {
+                  throw "Unexpected result: wanted $code and empty streams; got $($p.ExitCode)."
+                }
+                Write-Host "PASS: native Windows x64 computed image exited $code with no output (SHA-256 $digest)."
+              } finally {
+                $p.Dispose()
+              }
+            }
+          } finally {
+            Remove-Item -LiteralPath $work -Recurse -Force
+          }
