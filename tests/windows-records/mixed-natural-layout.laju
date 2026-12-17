@@ -1,0 +1,8 @@
+struct Layout { x: i32, hi: usize, y: i32, right: usize, }
+fn act(add: i32) i32 {
+    var r: Layout = Layout { right: 10, hi: 4294967296, y: 41, x: -1, };
+    r.hi = r.hi + 1;
+    r.y = r.y + add;
+    return if r.hi > r.right { r.x + r.y } else { 1 };
+}
+fn main() i32 { return act(2); }

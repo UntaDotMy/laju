@@ -19,11 +19,19 @@ struct PeProgram {
     wide_mask: u32,
     needed_wide: u32,
     operations: usize,
+    record_type_start: usize,
+    record_type_size: usize,
+    record_fields: usize,
+    record_start: usize,
+    record_size: usize,
+    record_live: bool,
+    record_mutable: bool,
 }
 
 // Windows staging prefix: 96 x 4-byte rel32 fixups at [0,384), sixteen
 // local name spans at [384,512), twenty helper names at [512,752), and
-// up to twenty-five packed function ranges at [752,852). Code starts at 888.
+// up to twenty-five packed function ranges at [752,852), and four
+// record field entries of 8 bytes at [852,884). Code starts at 888.
 fn pe_stack_operand(build: &mut Build, code: &mut [u8], reg: u8, displacement: usize) {
     if displacement < 128 {
         emit(build, code, 0x44 | (reg << 3)); emit(build, code, 0x24);
@@ -102,6 +110,13 @@ fn pe_term(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PePr
         return;
     }
     if !word(source, build) { build.bad = true; return; }
+    if pe_record_local(source, build, program) {
+        expect(source, build, 46);
+        let field: usize = pe_record_field(source, build, code, program);
+        if build.bad || field < 256 { build.bad = true; return; } // usize is not i32
+        pe_slot(build, code, 0x8b, field & 255);
+        return;
+    }
     if word_is(source, build, "if") {
         pe_value_if(source, build, code, program);
         return;
@@ -191,11 +206,26 @@ fn pe_expression(source: &[u8], build: &mut Build, code: &mut [u8], program: &mu
 fn pe_local(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram,
             changeable: bool, entry: bool) {
     if build.parameters + build.locals == 16 { build.bad = true; return; }
-    if !local_declaration_name(source, build, code, 384) { return; }
+    if !local_declaration_name(source, build, code, 384)
+        || pe_record_local(source, build, program) {
+        build.bad = true; return;
+    }
     let name: usize = build.word_start;
     let size: usize = build.word_size;
     expect(source, build, 58);
-    keyword(source, build, "i32");
+    if !word(source, build) { build.bad = true; return; }
+    if program.record_fields != 0 && build.word_size == program.record_type_size
+        && same(source, build.word_start, source, program.record_type_start, build.word_size) {
+        if program.record_live { build.bad = true; return; }
+        pe_record_init(source, build, code, program);
+        if build.bad { return; }
+        program.record_start = name;
+        program.record_size = size;
+        program.record_mutable = changeable;
+        program.record_live = true;
+        return;
+    }
+    if !word_is(source, build, "i32") { build.bad = true; return; }
     expect(source, build, 61);
     if pe_std_prefix(source, build, "read_stdin_byte") {
         // The synchronous read borrows the first slot for its fifth arg.
@@ -220,13 +250,17 @@ fn pe_local(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeP
 // Read one signed decimal i64 and return its exact 64 instruction bits.
 // Stage0's trusted bootstrap supports 64-bit unsigned arithmetic. The
 // split bound below avoids ever forming an overflowing signed value.
-fn pe_i64_bits(source: &[u8], build: &mut Build) usize {
+fn pe_integer_bits(source: &[u8], build: &mut Build, width: u8) usize {
     let negative: bool = take(source, build, 45);
     space(source, build);
-    if !digit(peek(source, build)) { build.bad = true; return 0; }
-    let limit: usize = 922337203685477580;
+    if !digit(peek(source, build)) || (negative && width == 2) {
+        build.bad = true; return 0;
+    }
+    var limit: usize = 922337203685477580;
     var last: usize = 7;
     if negative { last = 8; }
+    if width == 1 { limit = 214748364; }
+    if width == 2 { limit = 1844674407370955161; last = 5; }
     var value: usize = 0;
     while digit(peek(source, build)) {
         let next: usize = (peek(source, build) - 48) as usize;
@@ -243,17 +277,159 @@ fn pe_i64_bits(source: &[u8], build: &mut Build) usize {
     return value;
 }
 
+fn pe_record_local(source: &[u8], build: &Build, program: &PeProgram) bool {
+    return program.record_live && build.word_size == program.record_size
+        && same(source, build.word_start, source, program.record_start, build.word_size);
+}
+
+// Look up the current word in the fixed 4-entry metadata table.
+fn pe_record_index(source: &[u8], build: &Build, code: &[u8], program: &PeProgram) usize {
+    var i: usize = 0;
+    while i < program.record_fields {
+        let item: usize = get32(code, 852 + i * 8) as usize;
+        if build.word_size == item >> 16
+            && same(source, build.word_start, source, item & 65535, build.word_size) {
+            return i + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn pe_read_record(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
+    if !word(source, build) || reserved(source, build)
+        || word_is(source, build, "usize") || word_is(source, build, "i64")
+        || word_is(source, build, "bool") || word_is(source, build, "u8") {
+        build.bad = true; return;
+    }
+    program.record_type_start = build.word_start;
+    program.record_type_size = build.word_size;
+    expect(source, build, 123);
+    var size: usize = 0;
+    while !build.bad && !take(source, build, 125) {
+        if program.record_fields == 4 || !word(source, build) || reserved(source, build)
+            || pe_record_index(source, build, code, program) != 0 {
+            build.bad = true; return;
+        }
+        let name: usize = build.word_start | (build.word_size << 16);
+        expect(source, build, 58);
+        if !word(source, build) { build.bad = true; return; }
+        var width: usize = 8;
+        if word_is(source, build, "i32") { width = 4; }
+        else { if !word_is(source, build, "usize") { build.bad = true; return; } }
+        size = ((size + width - 1) / width) * width;
+        if size + width > 32 { build.bad = true; return; }
+        let item: usize = 852 + program.record_fields * 8;
+        put32(code, item, name as u32);
+        put32(code, item + 4, (192 + size) as u32);
+        if width == 4 { put32(code, item + 4, (448 + size) as u32); }
+        size = size + width;
+        program.record_fields = program.record_fields + 1;
+        if !take(source, build, 44) {
+            expect(source, build, 125); break;
+        }
+    }
+    if program.record_fields == 0 { build.bad = true; }
+}
+
+// Field tag >=256 means i32; otherwise usize. Low byte is always
+// a compiler-chosen frame displacement in the bounded record lane.
+fn pe_record_field(source: &[u8], build: &mut Build, code: &[u8], program: &PeProgram) usize {
+    if !word(source, build) { build.bad = true; return 0; }
+    let i: usize = pe_record_index(source, build, code, program);
+    if i == 0 { build.bad = true; return 0; }
+    return get32(code, 848 + i * 8) as usize;
+}
+
+fn pe_record_usize(source: &[u8], build: &mut Build, code: &mut [u8], program: &PeProgram) {
+    space(source, build);
+    if digit(peek(source, build)) {
+        let bits: usize = pe_integer_bits(source, build, 2);
+        emit(build, code, 0x48); emit(build, code, 0xb8);
+        immediate(build, code, (bits & (0xffffffff as usize)) as u32);
+        immediate(build, code, (bits >> 32) as u32);
+        return;
+    }
+    if !word(source, build) || !pe_record_local(source, build, program) {
+        build.bad = true; return;
+    }
+    expect(source, build, 46);
+    let field: usize = pe_record_field(source, build, code, program);
+    if build.bad || field >= 256 { build.bad = true; return; }
+    emit(build, code, 0x48); pe_slot(build, code, 0x8b, field);
+}
+
+fn pe_record_init(source: &[u8], build: &mut Build, code: &mut [u8], program: &PeProgram) {
+    expect(source, build, 61);
+    if !word(source, build) || build.word_size != program.record_type_size
+        || !same(source, build.word_start, source, program.record_type_start, build.word_size) {
+        build.bad = true; return;
+    }
+    expect(source, build, 123);
+    var seen: u32 = 0;
+    while !build.bad && !take(source, build, 125) {
+        if !word(source, build) { build.bad = true; return; }
+        let i: usize = pe_record_index(source, build, code, program);
+        if i == 0 { build.bad = true; return; }
+        let flag: u32 = local_flag(i);
+        if (seen & flag) != 0 { build.bad = true; return; }
+        seen = seen | flag;
+        let field: usize = get32(code, 848 + i * 8) as usize;
+        expect(source, build, 58);
+        var width: u8 = 2;
+        if field >= 256 { width = 1; }
+        let payload: usize = pe_integer_bits(source, build, width);
+        if build.bad { return; }
+        if width == 2 { emit(build, code, 0x48); }
+        emit(build, code, 0xb8);
+        immediate(build, code, (payload & (0xffffffff as usize)) as u32);
+        if width == 2 {
+            immediate(build, code, (payload >> 32) as u32);
+            emit(build, code, 0x48);
+        }
+        pe_slot(build, code, 0x89, field & 255);
+        if !take(source, build, 44) {
+            expect(source, build, 125); break;
+        }
+    }
+    if seen != local_flag(program.record_fields + 1) - 1 { build.bad = true; }
+    expect(source, build, 59);
+}
+
 fn pe_compare(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) usize {
     // A declared () -> i64 helper may be compared with a signed i64
     // decimal literal. This path neither folds the helper nor narrows RAX.
     let original: usize = build.cursor;
     if word(source, build) {
+        if pe_record_local(source, build, program) {
+            expect(source, build, 46);
+            let field: usize = pe_record_field(source, build, code, program);
+            if build.bad { return 0; }
+            if field < 256 {
+                let inverse: u8 = false_branch(source, build);
+                emit(build, code, 0x4c); emit(build, code, 0x8b);
+                pe_stack_operand(build, code, 2, field); // mov r10,[rsp+field]
+                pe_record_usize(source, build, code, program);
+                if build.bad { return 0; }
+                emit(build, code, 0x49); emit(build, code, 0x39);
+                emit(build, code, 0xc2); // cmp r10,rax
+                var jump: u8 = inverse;
+                if inverse == 0x8f { jump = 0x87; }
+                if inverse == 0x8d { jump = 0x83; }
+                if inverse == 0x8c { jump = 0x82; }
+                if inverse == 0x8e { jump = 0x86; }
+                return near_jump(build, code, jump);
+            }
+            build.cursor = original;
+            if !word(source, build) { build.bad = true; return 0; }
+        }
         let helper: usize = lookup_at(source, build, code, 512);
         if helper >> 16 == 3 && parameter_index(source, build) == 0
-            && local_index_at(source, build, code, 384) == 0 {
+            && local_index_at(source, build, code, 384) == 0
+            && !pe_record_local(source, build, program) {
             expect(source, build, 40); expect(source, build, 41);
             let condition: u8 = false_branch(source, build);
-            let bits: usize = pe_i64_bits(source, build);
+            let bits: usize = pe_integer_bits(source, build, 0);
             if build.bad { return 0; }
             emit(build, code, 0xe8);
             pe_record_fixup(build, code, program, 0x8000 + (helper & 65535));
@@ -297,6 +473,38 @@ fn pe_value_if(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut 
 }
 
 fn pe_assign(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
+    if pe_record_local(source, build, program) {
+        if !program.record_mutable { build.bad = true; return; }
+        expect(source, build, 46);
+        let field: usize = pe_record_field(source, build, code, program);
+        expect(source, build, 61);
+        if build.bad { return; }
+        if field < 256 {
+            pe_record_usize(source, build, code, program);
+            space(source, build);
+            let op: u8 = peek(source, build);
+            if op == 43 || op == 45 {
+                build.cursor = build.cursor + 1;
+                let offset: usize = pe_integer_bits(source, build, 2);
+                if build.bad { return; }
+                emit(build, code, 0x49); emit(build, code, 0xba);
+                immediate(build, code, (offset & (0xffffffff as usize)) as u32);
+                immediate(build, code, (offset >> 32) as u32);
+                emit(build, code, 0x4c);
+                if op == 43 { emit(build, code, 0x01); }
+                else { emit(build, code, 0x29); }
+                emit(build, code, 0xd0); // add/sub rax,r10
+                pe_trap_jump(build, code, program, 0x82); // unsigned carry/borrow
+            }
+        } else {
+            pe_expression(source, build, code, program);
+        }
+        expect(source, build, 59);
+        if build.bad { return; }
+        if field < 256 { emit(build, code, 0x48); }
+        pe_slot(build, code, 0x89, field & 255);
+        return;
+    }
     // The caller has merely read a name. Parameters do not occupy this
     // mutable-local table and can never be assigned.
     let index: usize = local_index_at(source, build, code, 384);
@@ -508,7 +716,9 @@ fn pe_try_call(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut 
     if !take(source, build, 40) || !pe_complete_call(source, build) {
         build.cursor = initial; return false;
     }
-    if helper == 0 || local != 0 { build.bad = true; return true; }
+    if helper == 0 || local != 0 || pe_record_local(source, build, program) {
+        build.bad = true; return true;
+    }
     pe_emit_call_arguments(source, build, code, program, helper, false);
     return true;
 }
@@ -616,6 +826,13 @@ fn pe_std_prefix(source: &[u8], build: &mut Build, name: &[u8]) bool {
 }
 
 fn pe_frame_need(program: &PeProgram, slots: usize) usize {
+    if program.record_live {
+        // Depth 4 touches at most [rsp+183]. The aligned record occupies
+        // [rsp+192,rsp+224). The existing long frame and unwind path stays
+        // within its 248-byte cap and preserves all Win64 home space.
+        if program.max_depth > 4 { return 0; }
+        return 232;
+    }
     if program.max_depth != 0 { return 120 + program.max_depth * 16; }
     return pe_frame_size(slots);
 }
@@ -677,7 +894,7 @@ fn pe_emit_helper(source: &[u8], build: &mut Build, code: &mut [u8], program: &m
         && word_is(source, build, "i64") {
         expect(source, build, 123);
         keyword(source, build, "return");
-        let bits: usize = pe_i64_bits(source, build);
+        let bits: usize = pe_integer_bits(source, build, 0);
         expect(source, build, 59); expect(source, build, 125);
         if build.bad { return; }
         let begin: usize = build.next;
@@ -726,6 +943,8 @@ fn pe_emit_helper(source: &[u8], build: &mut Build, code: &mut [u8], program: &m
     pe_record_frame(build, code, program, start, frame);
     if build.bad { return; }
     record_function_at(build, code, 512, name, len, start);
+    program.record_live = false;
+    program.record_mutable = false;
     build.locals = 0;
     build.mutable_locals = 0;
     program.trap_head = 0;
@@ -768,7 +987,14 @@ fn pe_compile_program(source: &[u8], code: &mut [u8], out: &mut [u8], wide_mask:
         stream_read: 0, stream_flush: 0, stream_write: 0,
         stderr: false, stderr_write: 0, stderr_len: 0, fixups: 0, frames: 0, max_depth: 0, argument_depth: 0, control_depth: 0, wide_mask: wide_mask,
         needed_wide: 0, operations: 0,
+        record_type_start: 0, record_type_size: 0, record_fields: 0,
+        record_start: 0, record_size: 0, record_live: false, record_mutable: false,
     };
+    let cursor: usize = build.cursor;
+    if word(source, &mut build) && word_is(source, &build, "struct") {
+        pe_read_record(source, &mut build, code, &mut program);
+        if build.bad { return -1; }
+    } else { build.cursor = cursor; }
     if !word(source, &mut build) { return -1; }
     if word_is(source, &build, "pub") {
         keyword(source, &mut build, "fn");
@@ -811,7 +1037,9 @@ fn pe_compile_program(source: &[u8], code: &mut [u8], out: &mut [u8], wide_mask:
     expect(source, &mut build, 59);
     expect(source, &mut build, 125);
     space(source, &mut build);
-    if build.bad || build.cursor != source.len || (!stdout && program.operations == 0 && build.locals == 0 && build.functions == 0) {
+    if build.bad || build.cursor != source.len
+        || (!stdout && program.operations == 0 && build.locals == 0
+            && build.functions == 0 && !program.record_live) {
         return -1;
     }
 

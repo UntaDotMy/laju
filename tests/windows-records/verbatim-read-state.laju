@@ -1,0 +1,2 @@
+struct ReadState { cursor: usize, end: usize, depth: usize, error: i32, }
+fn main() i32 { var s: ReadState = ReadState { error: -2, end: 4294967299, cursor: 4294967296, depth: 7, }; s.cursor = s.cursor + 1; s.error = s.error + 3; return if s.cursor == 4294967297 { if s.end > s.cursor { s.error + 41 } else { 2 } } else { 3 }; }

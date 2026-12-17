@@ -1,0 +1,2 @@
+struct ReadState { cursor: usize, end: usize, depth: usize, error: i32, }
+fn main() i32 { var s: ReadState = ReadState { error: -2, end: 4294967299, cursor: 4294967296, }; return 42; }
