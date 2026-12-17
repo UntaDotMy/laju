@@ -1046,7 +1046,20 @@ fn update_statement(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     if word_is(source, build, "while") {
         emit_while(source, build, scratch);
     } else {
-        assign_local(source, build, scratch);
+        if word_is(source, build, "if") {
+            emit_if_statement(source, build, scratch);
+        } else {
+            assign_local(source, build, scratch);
+        }
+    }
+}
+
+// Statement blocks contain only updates, not declarations or returns.
+fn update_block(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    expect(source, build, 123);
+    while !build.bad && !take(source, build, 125) {
+        if !word(source, build) { build.bad = true; }
+        if !build.bad { update_statement(source, build, scratch); }
     }
 }
 
@@ -1057,11 +1070,7 @@ fn emit_while(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     let stack: usize = build.stack;
     var test: Comparison = Comparison { known: false, value: false, jump: 0 };
     compare_and_branch(source, build, scratch, &mut test);
-    expect(source, build, 123);
-    while !build.bad && !take(source, build, 125) {
-        if !word(source, build) { build.bad = true; }
-        if !build.bad { update_statement(source, build, scratch); }
-    }
+    update_block(source, build, scratch);
     build.depth = build.depth - 1;
     if build.bad || build.stack != stack { build.bad = true; return; }
     emit(build, scratch, 0xE9); // jmp back to evaluate the condition again
@@ -1070,6 +1079,29 @@ fn emit_while(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     patch_branch(build, scratch, back, start);
     let done: usize = build.next;
     patch_branch(build, scratch, test.jump, done);
+}
+
+fn emit_if_statement(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    if build.depth == 32 { build.bad = true; return; }
+    build.depth = build.depth + 1;
+    let stack: usize = build.stack;
+    var test: Comparison = Comparison { known: false, value: false, jump: 0 };
+    compare_and_branch(source, build, scratch, &mut test);
+    update_block(source, build, scratch);
+    if !build.bad && build.stack == stack {
+        let lookahead: usize = build.cursor;
+        if word(source, build) && word_is(source, build, "else") {
+            let join: usize = near_jump(build, scratch, 0xE9);
+            patch_here(build, scratch, test.jump);
+            update_block(source, build, scratch);
+            patch_here(build, scratch, join);
+        } else {
+            build.cursor = lookahead;
+            patch_here(build, scratch, test.jump);
+        }
+    }
+    build.depth = build.depth - 1;
+    if build.stack != stack { build.bad = true; }
 }
 
 fn read_until_return(source: &[u8], build: &mut Build, scratch: &mut [u8]) {

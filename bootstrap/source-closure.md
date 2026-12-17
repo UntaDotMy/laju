@@ -55,6 +55,14 @@ For example, piping `sum_2 = (40 + 2);` into the emitted component
 produces records `id:sum_2`, `sym:=`, `sym:(`, `int:40`, `sym:+`,
 `int:2`, `sym:)` and `sym:;` on separate lines.
 
+## Second-generation follow-on
+
+The later [expression successor](expression-successor.md) uses a bounded
+postfix arena and its own x86-64/ELF writer. The host compiler adds typed
+conditional update blocks so that the parser can update state naturally.
+This follows the first item below for constant-expression programs;
+it does not accept the full production source or prove a Stage1 build.
+
 ## Next implementable sequence
 
 1. Define a pinned one-module Stage1 pilot for arbitrary well-typed

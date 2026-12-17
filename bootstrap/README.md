@@ -17,7 +17,7 @@ explicitly typed `i32` parameters. The zero-argument `fn main() i32` is
 last. Each body starts with zero or more initialized `let name: i32 = expression;`
 or `var name: i32 = expression;` declarations (plus the fixed array described
 below), then zero or more assignments
-or `while` statements, then one terminal `return expression;`.
+or `while` and `if` statements, then one terminal `return expression;`.
 Expressions can contain
 decimal literals, local and parameter reads, calls to previously declared helpers,
 parentheses, and left-associative addition, subtraction, multiplication and
@@ -34,7 +34,7 @@ without a trailing semicolon, not a statement block. Both arms and the
 `else` are required. Conditionals may nest and may appear in arithmetic,
 local initializers, or call arguments. Standalone comparison values, bare
 integer conditions, boolean literals/bindings, chained comparisons, logical
-operators, and `if` statements are not part of this prototype yet. Group
+operators, and returning from inside a conditional block are not supported. Group
 arithmetic operands if needed; parentheses around an entire comparison
 are not supported.
 
@@ -74,11 +74,18 @@ ordinary locals.
 
 A `while left < right { ... }` statement uses the same signed `i32`
 comparison grammar as `if` and tests the condition before each iteration.
-A loop body can contain assignments and nested loops, or be empty. It
+A loop body can contain assignments, nested loops and conditional
+update statements, or be empty. It
 does not introduce a new declaration scope and cannot contain a
 `return`, `break`, or `continue`. Even a never-entered body is checked.
 Executed expressions keep the usual checked arithmetic traps. This
 prototype does not limit the number of runtime iterations.
+
+The statement form `if left < right { ... }` takes the same typed
+comparison as `while`. Its optional `else { ... }` is another update
+block. Both blocks are checked and only the chosen block runs. Update
+blocks may nest but do not support early return, a new binding,
+`else if` shorthand, `break`, or `continue`.
 
 The standalone Linux prototype recognizes three direct experimental
 `std::` calls:
@@ -145,8 +152,8 @@ buffered output must be visible before a literal or a diagnostic.
 No general string/slice I/O or portable API is implied.
 
 ASCII whitespace and line comments are recognized. Input and scratch are
-each bounded at 64 KiB. Parentheses, argument-bearing calls, conditionals,
-array index expressions, and loops share the depth limit of 32. The first 768 scratch bytes are the helper symbol table;
+each bounded at 64 KiB. Parentheses, argument-bearing calls, array indices, conditional
+expressions and statements, and loops share the depth limit of 32. The first 768 scratch bytes are the helper symbol table;
 the staged ELF grows above it. While emitting a body with locals, the last
 128 scratch bytes hold its name spans; that tail is reclaimed after each
 helper.
@@ -228,6 +235,12 @@ match the 132-byte literal layout.
 - [Streaming lexer component](components/tokenize-expr.laju): stages lexical
   bytes in a 32-element array and emits identifier, integer and
   punctuation records. This is not the full compiler lexer.
+- `if-statement-assign.laju`: tests nested typed updates and an untaken trap.
+- `if-statement-unselected-reject.laju`: rejects an undeclared assignment
+  even on the untaken path.
+- `expression-successor-computed.laju`: a computed fixture for the independent
+  [expression compiler](components/compile-expr.laju), which emits a fresh
+  executable rather than a status printed by a calculator.
 
 The preceding main-expression milestone used an external test-only
 source-translation harness that checked 364 deterministic
@@ -445,6 +458,15 @@ failure-sentinel checks passed on 58 native buffer probes. The
 representative disassembly walk verified alignment at three calls and
 both helper returns. This is one added component, not the complete
 Stage0-to-Stage1 transition. See [source closure](source-closure.md).
+
+### Independent native expression successor
+
+[The expression compiler](components/compile-expr.laju) is Laju source
+accepted by this experimental Stage0. It turns a complete input program
+on stdin into a Linux ELF on stdout using its own parser and instruction
+emitter, with no external compiler invoked. See [input contract and
+native replay results](expression-successor.md). It proves a useful
+second-generation subset, not the full Stage0-to-Stage1 gate.
 
 The next executable milestone must implement host argv/read/write/exit and
 pin a source-shaped bootstrap input plus an independently auditable Seed A

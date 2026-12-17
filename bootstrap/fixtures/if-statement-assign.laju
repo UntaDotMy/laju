@@ -1,0 +1,13 @@
+fn same(value: i32) i32 {
+    return value;
+}
+
+fn main() i32 {
+    var result: i32 = 0;
+    if same(41) < same(42) {
+        if result == 0 { result = 42; }
+    } else {
+        result = 1 / 0;
+    }
+    return result;
+}
