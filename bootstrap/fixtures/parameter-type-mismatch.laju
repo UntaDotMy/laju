@@ -1,0 +1,7 @@
+fn accept(value: bool) i32 {
+    return 42;
+}
+
+fn main() i32 {
+    return accept(1);
+}

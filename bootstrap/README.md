@@ -12,16 +12,24 @@ buffer. The scratch buffer may change. No I/O, hidden allocation, system
 assembler, linker, libc, or external compiler is part of the implementation.
 
 The experimental grammar is deliberately narrower than frozen Laju v1:
-up to 64 named zero-argument `i32` helper functions, each with a single return
-expression, followed by `fn main() i32 { return expression; }`. Expressions can
-contain decimal literals, calls to previously declared helpers, parentheses,
-and left-associative addition, subtraction, multiplication and checked signed
-division. Division truncates toward zero and shares multiplication's precedence;
-remainder is not supported. Forward calls, recursive calls, and trailing
-items are rejected.
-ASCII whitespace and line comments are recognized. Input and scratch are each
-bounded at 64 KiB and nested parentheses at depth 32. The first 768 scratch
-bytes are the symbol table; the remaining space holds the staged ELF.
+up to 64 named helpers returning `i32`, each with a single return expression
+and zero, one, or two explicitly typed `i32` parameters. The zero-argument
+`fn main() i32 { return expression; }` is last. Expressions can contain
+decimal literals, parameter reads, calls to previously declared helpers,
+parentheses, and left-associative addition, subtraction, multiplication and
+checked signed division. Division truncates toward zero and shares
+multiplication's precedence; remainder is not supported.
+
+Calls require exactly the declared number of `i32` arguments, evaluated
+left to right. Parameters cannot be assigned or called as functions;
+duplicate or reserved names, other parameter types, forward or recursive
+calls, and trailing items are rejected. Parameter storage uses the Linux
+x86-64 System V integer argument registers and frame slots.
+
+ASCII whitespace and line comments are recognized. Input and scratch are
+each bounded at 64 KiB. Parentheses and argument-bearing calls share the
+depth limit of 32. The first 768 scratch bytes are the symbol table;
+the remaining space holds the staged ELF.
 
 A main return expression made only of decimal literals, parentheses and the
 supported arithmetic rejects a known, non-overflowing result outside 0–255
@@ -55,6 +63,10 @@ match the 132-byte literal layout.
   exit 101, including when a later multiplication would erase the result.
 - `division-exit-out-of-range.laju`: rejects a known quotient of 256 before
   writing output.
+- `parameter-nested-calls.laju`: exits 42 with nested argument calls, signed
+  division and parameter reads after calls and division.
+- `parameter-arity-mismatch.laju`, `parameter-type-mismatch.laju`, and
+  `parameter-value-not-callable.laju`: reject before writing output.
 
 The preceding main-expression milestone used an external test-only
 source-translation harness that checked 364 deterministic
@@ -93,6 +105,25 @@ rejecting out-of-range division and malformed syntax left its output
 buffer unchanged. The canonical exit42 bytes and return41 canary were
 unchanged. This is native prototype verification, not a qualified seed,
 self-hosted compiler, or release CLI.
+
+### Typed helper native replay
+
+The same hash-checked scratch seed was rebuilt on one Linux x86-64 worker
+and compiled the typed-helper revision twice to identical native Stage0.
+Source SHA-256:
+`0f3718af0c60f7a3a1f272a9b301c3798947d93d6fb3022883cf3482b87a4508`.
+Native Stage0 ELF SHA-256:
+`0402827f30d1ebb5fa91825f0bfb150c40a5ddbaf227c252226262597ff9a4e8`.
+
+The resulting Stage0 compiled and ran 266 unchanged regression cases and
+158 new helper-argument cases, with deterministic bytes, including a helper
+whose code offset was above 62,000. Twenty-five rejections produced no
+stdout. An independently compiled Laju caller verified an untouched output
+buffer on arity and type errors, and an unchanged output suffix on
+success. Disassembly of the nested fixture confirmed 16-byte stack alignment
+at all five calls and a balanced frame at each of the three helper returns.
+The canonical exit42 and return41 binaries were unchanged. This is an
+unqualified native prototype replay, not a calculator CLI or release.
 
 The next executable milestone must implement host argv/read/write/exit and
 pin a source-shaped bootstrap input plus an independently auditable Seed A

@@ -1,0 +1,15 @@
+fn mix(left: i32, right: i32) i32 {
+    return left / right + right;
+}
+
+fn inc(value: i32) i32 {
+    return value + 1;
+}
+
+fn total(value: i32) i32 {
+    return mix(value, inc(1)) + value;
+}
+
+fn main() i32 {
+    return total(26) + mix(0 - 7, inc(2));
+}

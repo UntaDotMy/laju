@@ -11,6 +11,11 @@ struct Build {
     bad: bool,
     known_i32: bool,
     known_value: i32,
+    parameters: usize,
+    first_parameter_start: usize,
+    first_parameter_size: usize,
+    second_parameter_start: usize,
+    second_parameter_size: usize,
 }
 
 fn peek(source: &[u8], build: &Build) u8 {
@@ -83,6 +88,9 @@ fn keyword(source: &[u8], build: &mut Build, wanted: &[u8]) {
     }
 }
 
+// Nonzero result: low 16 bits are the scratch code offset, high 16 bits
+// are the arity. Scratch is at most 64 KiB and table entries are committed
+// only after emitting a nonempty helper, so its starting offset fits.
 fn lookup(source: &[u8], build: &Build, scratch: &[u8]) usize {
     var index: usize = 0;
     while index < build.functions {
@@ -164,6 +172,38 @@ fn decimal(source: &[u8], build: &mut Build) i32 {
     return number;
 }
 
+fn parameter_index(source: &[u8], build: &Build) usize {
+    if build.parameters > 0 && build.first_parameter_size == build.word_size
+        && same(source, build.word_start, source, build.first_parameter_start, build.word_size) {
+        return 1;
+    }
+    if build.parameters == 2 && build.second_parameter_size == build.word_size
+        && same(source, build.word_start, source, build.second_parameter_start, build.word_size) {
+        return 2;
+    }
+    return 0;
+}
+
+fn emit_arguments(source: &[u8], build: &mut Build, scratch: &mut [u8], arity: usize) {
+    expression(source, build, scratch);
+    if build.bad { return; }
+    if arity == 1 {
+        expect(source, build, 41);
+        if build.bad { return; }
+        emit(build, scratch, 0x89); emit(build, scratch, 0xC7); // mov edi, eax
+        return;
+    }
+    expect(source, build, 44);
+    if build.bad { return; }
+    save_left(build, scratch);
+    expression(source, build, scratch);
+    expect(source, build, 41);
+    if build.bad { return; }
+    emit(build, scratch, 0x89); emit(build, scratch, 0xC6); // mov esi, eax
+    emit(build, scratch, 0x5F);                           // pop rdi
+    build.stack = build.stack - 1;
+}
+
 fn atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     build.known_i32 = false;
     if build.bad { return; }
@@ -189,13 +229,33 @@ fn atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     if !word(source, build) {
         build.bad = true; return;
     }
-    let target: usize = lookup(source, build, scratch);
-    if target == 0 {
+    let parameter: usize = parameter_index(source, build);
+    if !take(source, build, 40) {
+        if parameter == 0 { build.bad = true; return; }
+        emit(build, scratch, 0x8B); emit(build, scratch, 0x45); // mov eax, [rbp-disp]
+        if parameter == 1 {
+            emit(build, scratch, 0xFC);
+        } else {
+            emit(build, scratch, 0xF8);
+        }
+        return;
+    }
+    let helper: usize = lookup(source, build, scratch);
+    if parameter != 0 || helper == 0 {
         build.bad = true; return;
     }
-    expect(source, build, 40);
-    expect(source, build, 41);
-    emit_call(build, scratch, target);
+    let arity: usize = helper >> 16;
+    if arity == 0 {
+        expect(source, build, 41);
+    } else {
+        if build.depth == 32 { build.bad = true; return; }
+        build.depth = build.depth + 1;
+        emit_arguments(source, build, scratch, arity);
+        build.depth = build.depth - 1;
+    }
+    if build.bad { return; }
+    emit_call(build, scratch, helper & 65535);
+    build.known_i32 = false;
 }
 
 fn save_left(build: &mut Build, scratch: &mut [u8]) {
@@ -338,6 +398,22 @@ fn reserved(source: &[u8], build: &Build) bool {
         || word_is(source, build, "main");
 }
 
+fn read_parameter(source: &[u8], build: &mut Build) {
+    if !word(source, build) || reserved(source, build) || parameter_index(source, build) != 0 {
+        build.bad = true; return;
+    }
+    if build.parameters == 0 {
+        build.first_parameter_start = build.word_start;
+        build.first_parameter_size = build.word_size;
+    } else {
+        build.second_parameter_start = build.word_start;
+        build.second_parameter_size = build.word_size;
+    }
+    build.parameters = build.parameters + 1;
+    expect(source, build, 58);
+    keyword(source, build, "i32");
+}
+
 fn emit_function(source: &[u8], build: &mut Build, scratch: &mut [u8]) usize {
     keyword(source, build, "fn");
     if !word(source, build) || build.functions == 64 || lookup(source, build, scratch) != 0
@@ -346,24 +422,50 @@ fn emit_function(source: &[u8], build: &mut Build, scratch: &mut [u8]) usize {
     }
     let name: usize = build.word_start;
     let size: usize = build.word_size;
+    build.parameters = 0;
     expect(source, build, 40);
-    expect(source, build, 41);
+    if !take(source, build, 41) {
+        read_parameter(source, build);
+        if !build.bad && take(source, build, 44) {
+            read_parameter(source, build);
+        }
+        expect(source, build, 41);
+    }
     keyword(source, build, "i32");
     expect(source, build, 123);
     keyword(source, build, "return");
     let position: usize = build.next;
     emit(build, scratch, 0x55); emit(build, scratch, 0x48);
     emit(build, scratch, 0x89); emit(build, scratch, 0xE5);
+    // Spill i32 parameters into a 16-byte frame. This keeps the call
+    // alignment unchanged and preserves values across nested helper calls
+    // and division, which may clobber the incoming argument registers.
+    if build.parameters != 0 {
+        emit(build, scratch, 0x48); emit(build, scratch, 0x83);
+        emit(build, scratch, 0xEC); emit(build, scratch, 16);   // sub rsp, 16
+        emit(build, scratch, 0x89); emit(build, scratch, 0x7D);
+        emit(build, scratch, 0xFC);                          // mov [rbp-4], edi
+        if build.parameters == 2 {
+            emit(build, scratch, 0x89); emit(build, scratch, 0x75);
+            emit(build, scratch, 0xF8);                      // mov [rbp-8], esi
+        }
+    }
     expression(source, build, scratch);
     expect(source, build, 59);
     expect(source, build, 125);
-    emit(build, scratch, 0x5D); emit(build, scratch, 0xC3);
+    if build.parameters == 0 {
+        emit(build, scratch, 0x5D); // pop rbp
+    } else {
+        emit(build, scratch, 0xC9); // leave
+    }
+    emit(build, scratch, 0xC3);
     if build.bad { return 0; }
     let slot: usize = build.functions * 12;
     put32(scratch, slot, name as u32);
     put32(scratch, slot + 4, size as u32);
-    put32(scratch, slot + 8, position as u32);
+    put32(scratch, slot + 8, (position as u32) | ((build.parameters as u32) << 16));
     build.functions = build.functions + 1;
+    build.parameters = 0;
     return position;
 }
 
@@ -401,6 +503,9 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], output: &mut [u8]) 
         cursor: 0, word_start: 0, word_size: 0, next: 888,
         functions: 0, stack: 0, depth: 0, bad: false,
         known_i32: false, known_value: 0,
+        parameters: 0,
+        first_parameter_start: 0, first_parameter_size: 0,
+        second_parameter_start: 0, second_parameter_size: 0,
     };
     space(source, &mut build);
     var is_main: bool = false;
