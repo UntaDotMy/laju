@@ -1,0 +1,6 @@
+fn main() i32 {
+    let wrote: i32 = std::write_stdout_byte_buffered(65);
+    let flushed: i32 = std::flush_stdout();
+    let diagnostic: i32 = std::write_stderr_byte(33);
+    return if wrote + flushed + diagnostic == 0 { 2 } else { 3 };
+}

@@ -1,0 +1,10 @@
+fn main() i32 {
+    var byte: i32 = std::read_stdin_byte_buffered();
+    var status: i32 = 0;
+    while byte >= 0 {
+        status = std::write_stdout_byte_buffered(byte);
+        byte = if status == 0 { std::read_stdin_byte_buffered() } else { 0 - 2 };
+    }
+    status = std::flush_stdout();
+    return if byte == (0 - 1) { if status == 0 { 0 } else { 3 } } else { 3 };
+}

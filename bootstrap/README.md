@@ -61,7 +61,7 @@ does not introduce a new declaration scope and cannot contain a
 Executed expressions keep the usual checked arithmetic traps. This
 prototype does not limit the number of runtime iterations.
 
-The standalone Linux prototype recognizes exactly three experimental
+The standalone Linux prototype recognizes three direct experimental
 `std::` calls:
 
 | Call | Result |
@@ -79,6 +79,31 @@ A broken stdout or stderr pipe keeps normal Linux `SIGPIPE` behavior. This is a
 byte-level, unbuffered experiment, not the frozen public std API; it does
 not support importing modules or any other `std::` call. The compiler's own
 buffer API still performs no I/O.
+
+Three additional calls opt in to buffered I/O:
+
+| Call | Result |
+| --- | --- |
+| `std::read_stdin_byte_buffered()` | Same results as the direct read, using a 4 KiB read-ahead buffer. Do not mix the two read APIs: the direct call bypasses prefetched bytes. |
+| `std::write_stdout_byte_buffered(value)` | Queues one byte and returns 0. A full 8 KiB buffer is flushed first. If that fails, returns -2 without queuing the new byte. Invalid values trap with status 101 before touching the buffer. |
+| `std::flush_stdout()` | Attempts to drain buffered stdout, returning 0 when empty or -2 on a returned write error. An already-empty flush does not write. |
+
+A short write advances only the sent prefix. If a flush then fails, the
+unsent suffix stays queued for the next flush; retrying does not repeat
+bytes already delivered. The buffer is not flushed automatically on
+return or trap. Flush before successful exit and before emitting a
+fail-fast diagnostic on stderr, and handle any flush failure as an I/O
+error. Direct stdout writes bypass the queue; flush before mixing them
+if order matters. Stderr stays direct. Calls can block; would-block
+returns -2, EINTR is retried, and broken pipes still have normal Linux
+SIGPIPE behavior. No signal dispositions or inherited descriptor flags
+are changed; initially closed descriptors are not replaced.
+
+An emitted ELF has a separate zero-filled 16 KiB readable/writable,
+non-executable mapping for buffer state and storage only when compiled
+code calls the opt-in API. Other programs keep their exact existing ELF
+layout and bytes. This is a Linux x86-64 standalone experiment, not a
+portable standard interface or a compiler I/O change.
 
 ASCII whitespace and line comments are recognized. Input and scratch are
 each bounded at 64 KiB. Parentheses, argument-bearing calls, conditionals,
@@ -147,6 +172,11 @@ match the 132-byte literal layout.
 - `stdio-separate-stderr.laju`: writes the input byte to stdout and `!`
   to stderr as separate streams.
 - `stdio-stderr-invalid-byte.laju`: traps without writing an invalid byte.
+- `stdio-buffered-copy.laju`: copies exact byte streams across read and
+  write boundaries and flushes the final output.
+- `stdio-buffered-flush-before-error.laju`: flushes stdout before emitting
+  a diagnostic on stderr.
+- `stdio-buffered-invalid-byte.laju`: traps before queuing an invalid byte.
 
 The preceding main-expression milestone used an external test-only
 source-translation harness that checked 364 deterministic
@@ -306,6 +336,26 @@ buffer-API probes. Separate streams, all byte values, closed and
 nonblocking stderr, output bounds, and the fixed fd 2 instruction path
 were checked. This enables calculator diagnostics but is not a calculator
 parity or release result.
+
+### Opt-in buffered native replay
+
+The checksum-verified scratch seed rebuilt the exact previous compiler
+and built the buffered compiler twice into identical ELF bytes on one
+Linux x86-64 worker. Source SHA-256:
+`508560d6102434d1931a8a2525c2c6a3a6f8054d1947662cd1a6b6cf5c02e776`.
+Native Stage0 ELF SHA-256:
+`ff844ad36bbd2115669eb893a96bf4f9f05e98ff0494a83e2a6b0b04d5804c20`.
+
+All 1,412 prior accepted programs stayed byte-identical and ran, and
+394 prior negative cases still rejected. The new suite made 70 native
+runs, tried 10 invalid calls and passed 119 native buffer probes.
+It verified read-ahead, exact repeated binary streams up to 1 MB,
+flush-before-diagnostic order when stdout/stderr are merged, and the
+actual RX and RW/non-executable process mappings. Ten nonblocking
+pipe runs forced real partial writes, then errors and successful retries
+without duplicating any prefix; both explicit and full-buffer flush paths
+were checked. Linux default SIGPIPE is unchanged. This verification did
+not measure calculator speed, qualify the seed, or test Windows.
 
 The next executable milestone must implement host argv/read/write/exit and
 pin a source-shaped bootstrap input plus an independently auditable Seed A
