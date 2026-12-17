@@ -1,0 +1,26 @@
+fn identity(value:i32) i32 {
+    return value;
+}
+fn add(left:i32, right:i32) i32 {
+    return left + right;
+}
+fn triangle(limit:i32) i32 {
+    let one:i32 = 1;
+    var row:i32 = 0;
+    var column:i32 = 0;
+    var total:i32 = 0;
+    while row <= limit {
+        column = 0;
+        while column != row {
+            total = total + one;
+            column = column + one;
+        }
+        row = row + one;
+    }
+    return add(total, identity(one));
+}
+fn main() i32 {
+    let input:i32 = std::read_stdin_byte();
+    let result:i32 = triangle(input);
+    return std::write_stdout_byte(result);
+}

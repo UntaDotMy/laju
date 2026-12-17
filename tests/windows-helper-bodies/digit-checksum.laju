@@ -1,0 +1,29 @@
+fn divide_ten(value:i32) i32 {
+    return value / 10;
+}
+fn digit(value:i32) i32 {
+    return value - divide_ten(value) * 10;
+}
+fn identity(value:i32) i32 {
+    return value;
+}
+fn add(left:i32, right:i32) i32 {
+    return left + right;
+}
+fn checksum(value:i32, pad:i32) i32 {
+    let one:i32 = 1;
+    var current:i32 = value;
+    var sum:i32 = 0;
+    var count:i32 = 0;
+    while current > 0 {
+        sum = sum + digit(current);
+        current = divide_ten(current);
+        count = count + one;
+    }
+    return add(sum, identity(count + pad));
+}
+fn main() i32 {
+    let input:i32 = std::read_stdin_byte();
+    let result:i32 = checksum(input, 0);
+    return std::write_stdout_byte(result);
+}

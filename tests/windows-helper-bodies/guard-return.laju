@@ -1,0 +1,19 @@
+fn bump(value:i32) i32 {
+    return value + 7;
+}
+fn guarded(value:i32) i32 {
+    let limit:i32 = 3;
+    var step:i32 = 0;
+    while step < limit {
+        if value == 0 {
+            return 0 - 7;
+        }
+        step = step + 1;
+    }
+    return bump(value);
+}
+fn main() i32 {
+    let input:i32 = std::read_stdin_byte();
+    let result:i32 = guarded(input);
+    return std::write_stdout_byte(result + 7);
+}

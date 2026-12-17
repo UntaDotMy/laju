@@ -382,7 +382,8 @@ The Win64 ABI replay matched native Linux on 272 cases, including the
 20-helper and nested argument boundaries. Six shared invalid sources
 and two experimental capacity overflows were rejected, with three
 native failure/suffix buffer probes. Earlier Linux and Windows canary
-outputs were byte-identical, including the first helper milestone.
+outputs were byte-identical, including the first helper milestone. Both
+nested-call images [ran on Windows Server 2022 x64](https://github.com/UntaDotMy/laju/actions/runs/50081524823/job/154403290626).
 
 The external verifier SHA-256 is
 `89d3c608d4e16cc909c1f74dbd1d902e60880d554faea4aa08587da8692c71cd`.
@@ -391,3 +392,48 @@ The 191-line calculator's 18 declared helpers fit the current count,
 but helper locals and statements, parentheses, nested loops/`if`
 expressions, remaining comparisons, buffered repeated I/O, stderr
 and flush still require separate integration and verification.
+
+## Shared helper and main bodies
+
+Helpers now use the same staged declaration and statement lowering as
+`main`. One function may use a total of sixteen slots for typed
+`i32` parameters and locals. Parameters are immutable, copied into their
+own slots on entry and cannot be shadowed by locals. Local names are
+visible after initialization; scopes end with their function.
+Declarations precede statements. Statements are assignments to mutable
+locals, up to eight statically nested `while` blocks, and guarded
+`if lhs cmp rhs { return expr; }` statements. Functions still require a
+final return. All six signed comparisons use the existing shared Linux
+Stage0 parser. This does not add grouped expressions, `if` expressions,
+ordinary `else` blocks, or freestanding declarations in loop bodies.
+
+Helper returns carry any valid signed `i32` in EAX through their own
+epilogue. Only the process-entry return is checked against the exit
+status range. Overflow traps remain local to the function frame. Fixed
+slots for arguments/locals/spills do not alias one another. The
+historical direct stdin shortcut remains restricted to the first
+initializer in `main`; general buffered I/O is a separate milestone.
+Invalid source may change compiler scratch, but the output is not
+changed until full parsing, branch validation, layout and frame checks
+succeed.
+
+The two native Linux builds matched
+`7f91807cf24facca1856aefbdb54e0d450cdd53067ed01d2f2960f2fa2de7dca`
+from source and adapter hash
+`301a343d2d19c686000eab71fdf9b9867dc9372e3520bb0919358279f0728594`.
+Native Linux and the Win64 ABI replay matched 283 inputs, including all
+256 input bytes for a digit checksum. Four more ABI runs checked
+negative and nonnegative guarded returns on the PE-only path. Seven
+shared invalid sources and both explicit PE slot/loop bounds reject;
+three caller-owned buffer probes verify no partial output and untouched
+suffixes. All previous Linux and Windows reference outputs were exact.
+
+The external verification script SHA-256 is
+`0e0c861300595dc5d376214a0c03334c12d2f423fc267d9f0d43092050afff1f`:
+
+```sh
+LAJU_CHECKOUT=/path/to/body/laju python3 /path/to/external/verify_stage0_pe64_helper_bodies.py /path/to/seed-prototype --export /path/to/empty/export
+```
+
+See [the source fixtures](../tests/windows-helper-bodies/README.md).
+This is not the full calculator or a release compiler.
