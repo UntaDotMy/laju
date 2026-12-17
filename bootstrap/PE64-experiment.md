@@ -148,7 +148,7 @@ The Linux-hosted verification built the compiler twice identically
 The source unit including the test adapter hashed to
 `b0923b1112f9bf6df107a91eb19345f7050e357eee3bb24d9be8e8af87fed89b`.
 Four compiled fixtures passed raw-byte/status comparisons with local Win64
-import stand-ins. Five injected handle/write-error cases trapped with
+import stand-ins and [on Windows Server 2022 x64](https://github.com/UntaDotMy/laju/actions/runs/50074376530/job/154378011499). Five injected handle/write-error cases trapped with
 no output. Seven malformed inputs were rejected on both builds; three
 native callers checked output-buffer preservation. Both Linux ELF canaries,
 the 256 literal PE statuses, and the previous computed PE canaries remained
@@ -164,3 +164,51 @@ LAJU_CHECKOUT=/path/to/stdout/laju python3 /path/to/external/verify_stage0_pe64_
 The verifier SHA-256 is
 `e381bf640ace40b93c06deeceabea64e7479a6fd7f54ae6706a99fa4eed70ae6`.
 See [fixture expectations](../tests/windows-stdout/README.md).
+
+## One-byte stdin and pipe echo (experimental)
+
+The mutable local initializer now accepts `std::read_stdin_byte()`. A
+bounded number of early guards `if lhs < rhs { return expr; }` can follow
+the optional local and loop. They share the checked arithmetic, signed
+comparison and exit path. The echo fixture uses these guards to return
+0 without output for EOF, 74 without output for a read error, and to
+write the exact byte otherwise. A failed output write still exits 101.
+
+The one-byte read uses inherited stdin only. `GetStdHandle`, `GetFileType`,
+`ReadFile` and `GetLastError` distinguish byte values 0–255, EOF (-1) and
+errors (-2). Passing a valid pipe handle to `ReadFile` can report
+`ERROR_BROKEN_PIPE` after its writer closes; this is input EOF, not a write
+failure. A successful read with zero bytes on a pipe retries; for other
+handles a successful zero-byte read denotes EOF. Explicit
+`ERROR_HANDLE_EOF` denotes EOF. Missing handles, other system errors
+(including would-block/no-data), or any unexpected count are read errors.
+No handles are opened or closed by this small program.
+See [ReadFile](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-readfile)
+and [GetFileType](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfiletype).
+
+PE images using stdin share the same Win64 frame and unwind information.
+The shared synchronous byte-call lowering supplies a null fifth
+argument. The Windows image has 440 bytes of text for the echo fixture.
+The full image SHA-256 is `b4231dd83dfed066377129987113dfbd09c8465ec37a0eb8bf32934e10569b72`.
+Two Linux-hosted compiler builds matched
+`3794d6f8e5a52e8926a62f76fb7bf8402bbff7c43109bfd80f47070bcc3f52aa`;
+the tested source unit with adapter matched
+`bbf70fad2c6d5377f2f8ddbac7f8793ce78173dec27af4581ccda4fc83f79687`.
+The Linux ABI replay covered 17 selected Win64 import cases, all 256
+byte values, six invalid sources on both builds, and three output buffer
+sentinels. All previous ELF, literal PE, computed PE and stdout PE
+reference results were unchanged.
+
+The separately preserved stdin verifier has SHA-256
+`94a87802f1b6309b36b15731ca93f8e972591257dc68e8a387c877bd4b7887ae`:
+
+```sh
+LAJU_CHECKOUT=/path/to/stdin/laju python3 /path/to/external/verify_stage0_pe64_stdin.py /path/to/seed-prototype --export /path/to/empty/export
+```
+
+This is an echo of **one byte**, not an implementation of streaming
+standard I/O or a calculator. The calculator needs repeated reads and
+writes within functions/loops, additional locals, helper calls, broader
+control flow, signed division for parsing and formatting, distinct
+stderr output, and suitable buffering/flush behavior. The compiler
+still runs on Linux only.

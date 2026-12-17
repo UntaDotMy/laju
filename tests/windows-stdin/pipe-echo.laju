@@ -1,0 +1,6 @@
+fn main() i32 {
+    var byte:i32 = std::read_stdin_byte();
+    if byte < 0 - 1 { return 74; }
+    if byte < 0 { return 0; }
+    return std::write_stdout_byte(byte);
+}
