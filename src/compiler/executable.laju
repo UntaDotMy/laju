@@ -1,7 +1,7 @@
 use codegen_x64::emit_linux_exit;
 use diagnostics::EmitError;
 use lir::{LirFunction, LirInstructionKind, LirTerminator, LirType};
-use object::{write_elf64_header_checked, write_elf64_load_header};
+use object::{push_u32_le, push_u64_le, write_elf64_header_checked, write_elf64_load_header};
 
 // First native vertical slice: a complete Linux x86-64 ELF64 executable
 // written directly by Laju code. Layout is fixed and byte-exact:
@@ -57,6 +57,21 @@ pub fn write_elf64_executable(text: &[u8], out: &mut Vec<u8>) Result<usize, Emit
     return Ok(out.len);
 }
 
+// The pinned first-slice program header uses physical address 0x4000.
+// Linux userspace loads this PT_LOAD at the unchanged virtual address.
+// Keep this historical field local to the fixed 132-byte exit layout;
+// write_elf64_load_header remains the normal general writer.
+fn write_elf64_literal_load_header(file_size: u64, out: &mut Vec<u8>) {
+    push_u32_le(1, out);                    // PT_LOAD
+    push_u32_le(5, out);                    // PF_R | PF_X
+    push_u64_le(0, out);                    // file offset
+    push_u64_le(elf64_load_address(), out); // virtual address
+    push_u64_le(0x4000, out);               // pinned historical physical address
+    push_u64_le(file_size, out);
+    push_u64_le(file_size, out);
+    push_u64_le(0x1000, out);
+}
+
 // Smallest complete program: exit with a constant status code. This is
 // the executable form of `fn main() i32 { return <code>; }` for the
 // first slice. The status is restricted to 0..=255 because the
@@ -72,11 +87,14 @@ pub fn write_elf64_exit_executable(code: i32, out: &mut Vec<u8>) Result<usize, E
     // mov eax, 60 (exit); mov edi, code; syscall: twelve bytes.
     let total: usize = elf64_text_offset() + 12;
     let entry: u64 = elf64_load_address() + elf64_text_offset() as u64;
+    // The standard checked header already emits e_shentsize=64 and
+    // zero section-table offset, count, and name index.
     let header: Result<usize, EmitError> =
         write_elf64_header_checked(entry, 64, 1, out);
     match header {
         Ok(written) => {
             if written != 64 {
+                out.len = 0;
                 return Err(EmitError::ProgramTableOverlapsHeader);
             }
         }
@@ -84,9 +102,10 @@ pub fn write_elf64_exit_executable(code: i32, out: &mut Vec<u8>) Result<usize, E
             return Err(error);
         }
     }
-    write_elf64_load_header(total as u64, elf64_load_address(), out);
+    write_elf64_literal_load_header(total as u64, out);
     emit_linux_exit(code, out);
     if out.len != total {
+        out.len = 0;
         return Err(EmitError::ProgramTableOverlapsHeader);
     }
     return Ok(out.len);
