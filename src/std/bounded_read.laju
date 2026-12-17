@@ -1,0 +1,30 @@
+// Internal read classification only; no handles, paths, buffer access, or I/O.
+// A valid zero count must be classified by source and event, not assumed EOF.
+fn bounded_read_count(requested: i32, count: i32) i32 {
+    let bad_request: i32 = if requested < 1 { 1 } else { if requested > 4096 { 1 } else { 0 } };
+    let bad_count: i32 = if count < 0 { 1 } else { if count > requested { 1 } else { 0 } };
+    return if bad_request == 1 { 0 - 3 } else {
+        if bad_count == 1 { 0 - 4 } else { count }
+    };
+}
+
+fn bounded_read_linux_end(event: i32) i32 {
+    return if event == 0 { 0 } else {
+        if event == 1 { 0 - 5 } else { if event == 2 { 0 - 6 } else { 0 - 2 } }
+    };
+}
+
+fn bounded_read_end(kind: i32, event: i32) i32 {
+    let invalid: i32 = if event < 0 { 1 } else { if event > 5 { 1 } else { 0 } };
+    return if invalid == 1 { 0 - 4 } else {
+        if kind == 0 { bounded_read_linux_end(event) } else {
+            if kind == 1 {
+                if event == 0 { 0 } else { if event == 3 { 0 } else { 0 - 2 } }
+            } else {
+                if kind == 2 {
+                    if event == 0 { 0 - 1 } else { if event == 4 { 0 } else { 0 - 2 } }
+                } else { 0 - 4 }
+            }
+        }
+    };
+}

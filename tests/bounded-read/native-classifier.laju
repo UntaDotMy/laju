@@ -1,0 +1,42 @@
+// Native development fixture. Exactly seven bytes: mode and three big-endian
+// signed 16-bit integers (two arguments and expected result). Mode 0 checks
+// a returned count; mode 1 classifies a source kind and end event.
+// Exit 42 means exact match, 1 mismatch, 6 malformed frame, 7 an input error.
+fn read_fixture_word(high: i32, low: i32) i32 {
+    let signed_high: i32 = if high > 127 { high - 256 } else { high };
+    return signed_high * 256 + low;
+}
+fn read_fixture_io(byte: i32) i32 {
+    return if byte == (0 - 2) { 1 } else { 0 };
+}
+fn read_fixture_missing(byte: i32) i32 {
+    return if byte < 0 { 1 } else { 0 };
+}
+fn main() i32 {
+    let mode: i32 = std::read_stdin_byte();
+    let a: i32 = std::read_stdin_byte();
+    let b: i32 = std::read_stdin_byte();
+    let c: i32 = std::read_stdin_byte();
+    let d: i32 = std::read_stdin_byte();
+    let e: i32 = std::read_stdin_byte();
+    let f: i32 = std::read_stdin_byte();
+    let tail: i32 = std::read_stdin_byte();
+    let io: i32 = read_fixture_io(mode) + read_fixture_io(a) +
+        read_fixture_io(b) + read_fixture_io(c) + read_fixture_io(d) +
+        read_fixture_io(e) + read_fixture_io(f) + read_fixture_io(tail);
+    let missing: i32 = read_fixture_missing(mode) + read_fixture_missing(a) +
+        read_fixture_missing(b) + read_fixture_missing(c) + read_fixture_missing(d) +
+        read_fixture_missing(e) + read_fixture_missing(f);
+    let first: i32 = read_fixture_word(a, b);
+    let second: i32 = read_fixture_word(c, d);
+    let expected: i32 = read_fixture_word(e, f);
+    let got: i32 = if mode == 0 { bounded_read_count(first, second) }
+        else { bounded_read_end(first, second) };
+    let bad_mode: i32 = if mode > 1 { 1 } else { 0 };
+    let trailing: i32 = if tail == (0 - 1) { 0 } else { 1 };
+    return if io != 0 { 7 } else {
+        if missing + bad_mode + trailing != 0 { 6 } else {
+            if got == expected { 42 } else { 1 }
+        }
+    };
+}
