@@ -1,0 +1,8 @@
+fn huge(value:i32) i32 {
+    return value * 20000000;
+}
+fn main() i32 {
+    let value:i32 = std::read_stdin_byte();
+    let result:i32 = huge(value);
+    return 0;
+}

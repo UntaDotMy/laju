@@ -1,0 +1,8 @@
+fn transform(value:i32, factor:i32) i32 {
+    return value * factor + 1;
+}
+fn main() i32 {
+    let value:i32 = std::read_stdin_byte();
+    let result:i32 = transform(value, 2);
+    return std::write_stdout_byte(result);
+}

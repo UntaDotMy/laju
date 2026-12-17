@@ -71,7 +71,7 @@ fn pe_import_thunk(out: &mut [u8], layout: &PeLayout, index: usize, name: usize,
     pe_put32(out, layout.idata_file + pe_iat_offset(index, io), name_rva);
 }
 
-fn pe_image_layout(out: &mut [u8], layout: &PeLayout, unwind_slot: u32, io: u8) {
+fn pe_image_layout(out: &mut [u8], layout: &PeLayout, entry: usize, frames: usize, io: u8) {
     var i: usize = 0;
     while i < layout.file_size {
         out[i] = 0;
@@ -96,7 +96,7 @@ fn pe_image_layout(out: &mut [u8], layout: &PeLayout, unwind_slot: u32, io: u8) 
     pe_put32(out, 0x80, 0x4550); // PE signature
     pe_put32(out, 0x9c, layout.text_raw as u32); // SizeOfCode
     pe_put32(out, 0xa0, 0x600); // SizeOfInitializedData
-    pe_put32(out, 0xa8, 0x1000); // AddressOfEntryPoint
+    pe_put32(out, 0xa8, entry as u32); // AddressOfEntryPoint
     pe_put32(out, 0xac, 0x1000); // BaseOfCode
     pe_put32(out, 0xb8, 0x1000); // SectionAlignment
     pe_put32(out, 0xbc, 0x200); // FileAlignment
@@ -106,7 +106,7 @@ fn pe_image_layout(out: &mut [u8], layout: &PeLayout, unwind_slot: u32, io: u8) 
     pe_put32(out, 0x110, idata as u32); // Import directory RVA
     pe_put32(out, 0x114, 0x28); // Import descriptor and terminating null descriptor
     pe_put32(out, 0x120, (idata + 0x1000) as u32); // Exception directory RVA
-    pe_put32(out, 0x124, 0xc); // One RUNTIME_FUNCTION
+    pe_put32(out, 0x124, (frames * 12) as u32); // sorted RUNTIME_FUNCTIONs
     pe_put32(out, 0x168, (idata + pe_iat_offset(0, io)) as u32); // IAT directory RVA
     var idata_size: u32 = 0x64;
     if io == 2 {
@@ -127,8 +127,8 @@ fn pe_image_layout(out: &mut [u8], layout: &PeLayout, unwind_slot: u32, io: u8) 
 
     pe_section(out, 0x188, ".text", layout.text_size, 0x1000, layout.text_raw, 0x400, 0x60000020);
     pe_section(out, 0x1b0, ".idata", idata_size as usize, idata, 0x200, raw, 0xc0000040);
-    pe_section(out, 0x1d8, ".pdata", 0x0c, idata + 0x1000, 0x200, raw + 0x200, 0x40000040);
-    pe_section(out, 0x200, ".xdata", 0x08, idata + 0x2000, 0x200, raw + 0x400, 0x40000040);
+    pe_section(out, 0x1d8, ".pdata", frames * 12, idata + 0x1000, 0x200, raw + 0x200, 0x40000040);
+    pe_section(out, 0x200, ".xdata", frames * 8, idata + 0x2000, 0x200, raw + 0x400, 0x40000040);
 
     // Import descriptors, lookup table and loader-filled address table.
     pe_put32(out, raw, (idata + 0x28) as u32);
@@ -164,12 +164,19 @@ fn pe_image_layout(out: &mut [u8], layout: &PeLayout, unwind_slot: u32, io: u8) 
         pe_put_bytes(out, raw + 0x58, "ExitProcess");
     } }
 
-    // Runtime function and matching version-1 fixed-frame unwind record.
-    pe_put32(out, raw + 0x200, 0x1000);
-    pe_put32(out, raw + 0x204, (0x1000 + layout.text_size) as u32);
-    pe_put32(out, raw + 0x208, (idata + 0x2000) as u32);
-    pe_put32(out, raw + 0x400, 0x00010401);
-    pe_put16(out, raw + 0x404, unwind_slot);
+}
+
+// The caller validates ordered non-overlapping code ranges and writes a
+// separate unwind entry for each function before publishing the image.
+fn pe_write_frame(out: &mut [u8], layout: &PeLayout, index: usize,
+                  start: usize, end: usize, unwind: u32) {
+    let function: usize = layout.idata_file + 0x200 + index * 12;
+    let info: usize = index * 8;
+    pe_put32(out, function, start as u32);
+    pe_put32(out, function + 4, end as u32);
+    pe_put32(out, function + 8, (layout.idata_rva + 0x2000 + info) as u32);
+    pe_put32(out, layout.idata_file + 0x400 + info, 0x00010401);
+    pe_put16(out, layout.idata_file + 0x404 + info, unwind);
 }
 
 // Error (-1) leaves the entire buffer untouched. Success writes exactly 3072 bytes.
@@ -179,7 +186,8 @@ fn write_pe64_exit_executable(code: i32, out: &mut [u8]) i32 {
     };
     if code < 0 || code > 255 || !pe_plan_layout(0x10, &mut layout)
         || out.len < layout.file_size { return -1; }
-    pe_image_layout(out, &layout, 0x4204, 0);
+    pe_image_layout(out, &layout, 0x1000, 1, 0);
+    pe_write_frame(out, &layout, 0, 0x1000, 0x1010, 0x4204);
     // sub rsp, 40; mov ecx, code; call [rip + 0x1029]; int3
     // A non-leaf Win64 entry reserves 32 bytes of shadow space and
     // accounts for the return address to align the stack before a call.

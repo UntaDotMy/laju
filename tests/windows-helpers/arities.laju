@@ -1,0 +1,15 @@
+fn base() i32 {
+    return 6;
+}
+fn double(value:i32) i32 {
+    return value + value;
+}
+fn scaled(left:i32, right:i32) i32 {
+    return left * right - 2;
+}
+fn main() i32 {
+    let start:i32 = base();
+    let doubled:i32 = double(start + 4);
+    let result:i32 = scaled(doubled, 2);
+    return result + 4;
+}

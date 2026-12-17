@@ -304,3 +304,50 @@ The image writer needs a sorted runtime-function table and matching
 unwind entries for all frames before enabling helpers; deterministic
 call fixups can be resolved after function offsets are final. This
 milestone does not claim calculator or release support.
+
+## Direct helper calls with Win64 frames
+
+The computed target accepts up to eight helpers before `main`, taking
+zero, one, or two explicitly typed `i32` parameters and returning one
+checked arithmetic expression. In `main`, an entire initializer or
+final return may be a direct call. Calls evaluate arguments left to
+right, put the first two in ECX and EDX, and return through EAX. A fixed
+slot above the 32-byte home space saves the first argument while the
+second is evaluated. The callee copies its parameters to its own
+slots, and returns through a fixed `add rsp, size; ret` epilogue.
+Helpers are not callable from other helpers or as arguments until the
+pilot supports nested calls. No function addresses or recursion.
+
+The two targets share the typed signature parser and name/arity
+lookup, plus the existing local and expression helpers. Each Win64
+function owns an aligned stack frame and trap path. A helper overflow
+uses the helper's own home area to call `ExitProcess(101)`, without
+reusing the main frame. An exact-size, sorted runtime-function table
+covers every emitted function with its own unwind slot. The PE
+entrypoint points to the trailing `main`, not the earlier helpers.
+The 64 bounded fixups now cover both IAT references and direct call
+rel32 displacements. Old single-function images remain exact.
+
+Two Linux-hosted compiler builds agreed on
+`69843dc7f8dfadbcfed7fd58abcbd6d8959d7cb4d65cb69a1857caefa76e7d59`;
+the tested source/adapter hash was
+`3a179cf5dbd49700c2d425f8d8f289eb3585eed2a408dd8cfc6658a94c40e92f`.
+Native Linux and a Win64-ABI CPU replay agreed on 140 executions,
+including 128 byte inputs to one compiled executable and overflow
+inside a helper. Both compilers rejected nine malformed programs. Four
+additional inputs tested Windows-only restrictions, and three native
+buffer probes checked exact writes and failure preservation.
+The external verifier SHA-256 is
+`b19de168c0e0d7fb42b189a8e6614d1d481223f57bd77b7efb408ceb21b6eb38`.
+
+```sh
+LAJU_CHECKOUT=/path/to/helper/laju python3 /path/to/external/verify_stage0_pe64_helpers.py /path/to/seed-prototype --export /path/to/empty/export
+```
+
+The 191-line calculator uses 18 helpers, not eight. It needs calls
+inside expressions, comparisons, assignments and other helper
+bodies; parenthesized arithmetic; nested typed `if` expressions;
+nested loops and the remaining comparison operators; repeated
+buffered stdin/stdout, flushing, and byte and string stderr output.
+Those items and a Windows-hosted calculator parity run are separate
+gates. See [fixture expectations](../tests/windows-helpers/README.md).

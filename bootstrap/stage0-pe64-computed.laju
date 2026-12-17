@@ -4,7 +4,8 @@ struct PeProgram {
     trap_head: usize,
     finish_head: usize,
     stdin: bool,
-    imports: usize,
+    fixups: usize,
+    frames: usize,
     operations: usize,
 }
 
@@ -56,9 +57,14 @@ fn pe_term(source: &[u8], build: &mut Build, code: &mut [u8]) {
     if !word(source, build) { build.bad = true; return; }
     // 512..639 is the bounded table of sixteen name spans, separate from
     // imports (0..511) and the staging code (888 onward).
-    let index: usize = local_index_at(source, build, code, 512);
-    if index == 0 { build.bad = true; return; }
-    pe_slot(build, code, 0x8b, pe_local_slot(index));
+    let local: usize = local_index_at(source, build, code, 512);
+    if local != 0 {
+        pe_slot(build, code, 0x8b, pe_local_slot(local));
+        return;
+    }
+    let parameter: usize = parameter_index(source, build);
+    if parameter == 0 { build.bad = true; return; }
+    pe_slot(build, code, 0x8b, pe_local_slot(parameter));
 }
 
 // The signed division instruction would fault for either checked case.
@@ -135,7 +141,9 @@ fn pe_local(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeP
         program.stdin = true;
         pe_stdin_byte(build, code, program);
     } else {
-        pe_expression(source, build, code, program);
+        if !pe_try_call(source, build, code, program) {
+            pe_expression(source, build, code, program);
+        }
     }
     expect(source, build, 59);
     if build.bad { return; }
@@ -191,39 +199,82 @@ fn pe_if_return(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut
     patch_branch(build, code, skip, build.next);
 }
 
-// Leave a rel32 placeholder and record the import and code offset in the
-// scratch prefix. It is resolved only after .text is sized and .idata placed.
-fn pe_call_import(build: &mut Build, code: &mut [u8], program: &mut PeProgram, import: usize) {
-    if program.imports == 64 { build.bad = true; return; }
-    emit(build, code, 0xff); emit(build, code, 0x15);
+// Slot [0,512) stages up to 64 rel32 fixups. Small values name an
+// IAT slot; 0x10000+offset names a previously emitted local helper.
+fn pe_record_fixup(build: &mut Build, code: &mut [u8], program: &mut PeProgram, target: usize) {
+    if program.fixups == 64 { build.bad = true; return; }
     let at: usize = build.next;
     immediate(build, code, 0);
     if build.bad { return; }
-    let slot: usize = program.imports * 8;
-    put32(code, slot, at as u32);
-    put32(code, slot + 4, import as u32);
-    program.imports = program.imports + 1;
+    let record: usize = program.fixups * 8;
+    put32(code, record, at as u32);
+    put32(code, record + 4, target as u32);
+    program.fixups = program.fixups + 1;
 }
 
-fn pe_patch_imports(build: &mut Build, code: &mut [u8], program: &PeProgram, layout: &PeLayout, io: u8) {
+fn pe_call_import(build: &mut Build, code: &mut [u8], program: &mut PeProgram, import: usize) {
+    emit(build, code, 0xff); emit(build, code, 0x15);
+    pe_record_fixup(build, code, program, import);
+}
+
+fn pe_patch_calls(build: &mut Build, code: &mut [u8], program: &PeProgram, layout: &PeLayout, io: u8) {
     var maximum: usize = 0;
     if io == 2 { maximum = 5; } else { if io == 1 { maximum = 2; } }
     var i: usize = 0;
-    while i < program.imports {
+    while i < program.fixups {
         let at: usize = get32(code, i * 8) as usize;
-        let import: usize = get32(code, i * 8 + 4) as usize;
-        if at < 890 || at > build.next - 4 || import > maximum
-            || code[at - 2] != 0xff || code[at - 1] != 0x15 {
-            build.bad = true; return;
+        let item: usize = get32(code, i * 8 + 4) as usize;
+        if at < 890 || at > build.next - 4 { build.bad = true; return; }
+        if item >= 0x10000 {
+            let target: usize = item - 0x10000;
+            if code[at - 1] != 0xe8 || target < 888 || target >= at - 1 {
+                build.bad = true; return;
+            }
+            patch_branch(build, code, at, target);
+        } else {
+            if item > maximum || code[at - 2] != 0xff || code[at - 1] != 0x15 {
+                build.bad = true; return;
+            }
+            let next_rva: usize = 0x1000 + at - 888 + 4;
+            let target: usize = layout.idata_rva + pe_iat_offset(item, io);
+            if target < next_rva || target - next_rva > 2147483647 {
+                build.bad = true; return;
+            }
+            put32(code, at, (target - next_rva) as u32);
         }
-        let next_rva: usize = 0x1000 + at - 888 + 4;
-        let target: usize = layout.idata_rva + pe_iat_offset(import, io);
-        if target < next_rva || target - next_rva > 2147483647 {
-            build.bad = true; return;
-        }
-        put32(code, at, (target - next_rva) as u32);
         i = i + 1;
     }
+}
+
+// A complete helper call is allowed as a main initializer or final return.
+// As argument expressions cannot call helpers, a fixed scratch slot keeps
+// the first argument while the second is evaluated left to right.
+fn pe_try_call(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) bool {
+    let initial: usize = build.cursor;
+    if !word(source, build) { build.cursor = initial; return false; }
+    let helper: usize = lookup_at(source, build, code, 640);
+    let local: usize = local_index_at(source, build, code, 512);
+    if !take(source, build, 40) { build.cursor = initial; return false; }
+    if helper == 0 || local != 0 { build.bad = true; return true; }
+    let arity: usize = helper >> 16;
+    if arity != 0 {
+        pe_expression(source, build, code, program);
+        if arity == 2 {
+            pe_slot(build, code, 0x89, 48); // preserve first argument above home space
+            expect(source, build, 44);
+            pe_expression(source, build, code, program);
+            emit(build, code, 0x89); emit(build, code, 0xc2); // edx = arg2
+            immediate(build, code, 0x30244c8b); // ecx = [rsp+48]
+        } else {
+            emit(build, code, 0x89); emit(build, code, 0xc1); // ecx = arg1
+        }
+    }
+    expect(source, build, 41);
+    if build.bad { return true; }
+    emit(build, code, 0xe8);
+    pe_record_fixup(build, code, program, 0x10000 + (helper & 65535));
+    program.operations = program.operations + 1;
+    return true;
 }
 
 fn pe_io_args(build: &mut Build, code: &mut [u8]) {
@@ -325,6 +376,67 @@ fn pe_std_prefix(source: &[u8], build: &mut Build, name: &[u8]) bool {
     return true;
 }
 
+// The function entries are appended in ascending order as code is emitted.
+// 736..843 holds up to nine enclosing ranges and their fixed unwind slots.
+fn pe_record_frame(build: &mut Build, code: &mut [u8], program: &mut PeProgram,
+                   start: usize, frame: usize) {
+    if build.bad { return; }
+    if start < 888 || build.next < start + 4 || program.frames == 9
+        || frame < 56 || frame > 120 || frame % 16 != 8 {
+        build.bad = true; return;
+    }
+    let at: usize = 736 + program.frames * 12;
+    if program.frames != 0 && get32(code, at - 8) as usize != start {
+        build.bad = true; return;
+    }
+    code[start + 3] = frame as u8;
+    let unwind: u32 = ((((frame - 8) / 8) as u32) << 12) | 0x0204;
+    put32(code, at, start as u32);
+    put32(code, at + 4, build.next as u32);
+    put32(code, at + 8, unwind);
+    program.frames = program.frames + 1;
+}
+
+fn pe_emit_helper(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
+    if build.functions == 8 || reserved(source, build) || lookup_at(source, build, code, 640) != 0 {
+        build.bad = true; return;
+    }
+    let name: usize = build.word_start;
+    let len: usize = build.word_size;
+    read_function_signature(source, build);
+    expect(source, build, 123);
+    keyword(source, build, "return");
+    if build.bad { return; }
+
+    let start: usize = build.next;
+    let frame: usize = pe_frame_size(build.parameters);
+    immediate(build, code, 0x38ec8348); // fixed sub rsp,imm8, patched after emission
+    if build.parameters >= 1 {
+        immediate(build, code, 0x20244c89); // mov [rsp+32],ecx
+    }
+    if build.parameters == 2 {
+        immediate(build, code, 0x38245489); // mov [rsp+56],edx
+    }
+    pe_expression(source, build, code, program);
+    expect(source, build, 59);
+    expect(source, build, 125);
+    if build.bad { return; }
+    emit(build, code, 0x48); emit(build, code, 0x83); emit(build, code, 0xc4);
+    emit(build, code, frame as u8); emit(build, code, 0xc3); // add rsp,frame; ret
+
+    if program.trap_head != 0 {
+        pe_patch_jumps(build, code, program.trap_head, build.next);
+        emit(build, code, 0xb9); immediate(build, code, 101); // trap in this helper's frame
+        pe_call_import(build, code, program, 0);
+        emit(build, code, 0xcc);
+    }
+    pe_record_frame(build, code, program, start, frame);
+    if build.bad { return; }
+    record_function_at(build, code, 640, name, len, start);
+    program.trap_head = 0;
+    program.operations = 0;
+}
+
 // On success write a fixed-base PE image; on failure leave output untouched.
 // source, code scratch and output must be non-aliasing.
 pub fn compile_standalone_pe64_computed(source: &[u8], code: &mut [u8], out: &mut [u8]) i32 {
@@ -345,10 +457,15 @@ pub fn compile_standalone_pe64_computed(source: &[u8], code: &mut [u8], out: &mu
         second_parameter_start: 0, second_parameter_size: 0,
     };
     var program: PeProgram = PeProgram {
-        trap_head: 0, finish_head: 0, stdin: false, imports: 0, operations: 0,
+        trap_head: 0, finish_head: 0, stdin: false, fixups: 0, frames: 0, operations: 0,
     };
     keyword(source, &mut build, "fn");
-    keyword(source, &mut build, "main");
+    if build.bad || !word(source, &mut build) { return -1; }
+    while !word_is(source, &build, "main") {
+        pe_emit_helper(source, &mut build, code, &mut program);
+        keyword(source, &mut build, "fn");
+        if build.bad || !word(source, &mut build) { return -1; }
+    }
     expect(source, &mut build, 40);
     expect(source, &mut build, 41);
     keyword(source, &mut build, "i32");
@@ -358,6 +475,7 @@ pub fn compile_standalone_pe64_computed(source: &[u8], code: &mut [u8], out: &mu
     // Fixed Win64 frame with no transient pushes or nonvolatile registers.
     // Patch the allocation when the local count is known; all allowed frame
     // sizes are 8 mod 16, leaving RSP aligned at every call.
+    let main: usize = build.next;
     immediate(&mut build, code, 0x38ec8348); // sub rsp,imm8
     while word_is(source, &build, "var") || word_is(source, &build, "let") {
         let changeable: bool = word_is(source, &build, "var");
@@ -374,12 +492,18 @@ pub fn compile_standalone_pe64_computed(source: &[u8], code: &mut [u8], out: &mu
     }
     if !word_is(source, &build, "return") { return -1; }
     let stdout: bool = pe_std_prefix(source, &mut build, "write_stdout_byte");
-    pe_expression(source, &mut build, code, &mut program);
-    if stdout { expect(source, &mut build, 41); }
+    if stdout {
+        pe_expression(source, &mut build, code, &mut program);
+        expect(source, &mut build, 41);
+    } else {
+        if !pe_try_call(source, &mut build, code, &mut program) {
+            pe_expression(source, &mut build, code, &mut program);
+        }
+    }
     expect(source, &mut build, 59);
     expect(source, &mut build, 125);
     space(source, &mut build);
-    if build.bad || build.cursor != source.len || (!stdout && program.operations == 0 && build.locals == 0) {
+    if build.bad || build.cursor != source.len || (!stdout && program.operations == 0 && build.locals == 0 && build.functions == 0) {
         return -1;
     }
 
@@ -405,12 +529,18 @@ pub fn compile_standalone_pe64_computed(source: &[u8], code: &mut [u8], out: &mu
         text_size: 0, text_raw: 0, idata_rva: 0, idata_file: 0, file_size: 0, image_size: 0,
     };
     if !pe_plan_layout(length, &mut layout) || out.len < layout.file_size { return -1; }
-    pe_patch_imports(&mut build, code, &program, &layout, io);
+    pe_patch_calls(&mut build, code, &program, &layout, io);
+    pe_record_frame(&mut build, code, &mut program, main, pe_frame_size(build.locals));
     if build.bad { return -1; }
-    let frame: usize = pe_frame_size(build.locals);
-    code[891] = frame as u8; // .text offset 3, immediate in sub rsp,imm8
-    let unwind: u32 = ((((frame - 8) / 8) as u32) << 12) | 0x0204;
-    pe_image_layout(out, &layout, unwind, io); // matching UWOP_ALLOC_SMALL
+    pe_image_layout(out, &layout, 0x1000 + main - 888, program.frames, io);
+    var frame_index: usize = 0;
+    while frame_index < program.frames {
+        let at: usize = 736 + frame_index * 12;
+        let start: usize = (get32(code, at) as usize) - 888 + 0x1000;
+        let end: usize = (get32(code, at + 4) as usize) - 888 + 0x1000;
+        pe_write_frame(out, &layout, frame_index, start, end, get32(code, at + 8));
+        frame_index = frame_index + 1;
+    }
     var index: usize = 0;
     while index < length {
         out[0x400 + index] = code[888 + index];
