@@ -6,7 +6,7 @@ The compiler, runtime, core library, standard library, tests, and benchmarks in 
 
 ## Design goals
 
-- Cross-platform native executables for Linux, Windows, and macOS.
+- Native executables for Linux x86-64 and Windows x64 are the initial release targets. macOS is deferred.
 - Fast clean and incremental compilation with a small toolchain.
 - Predictable runtime performance without garbage collection or hidden allocation.
 - Explicit ownership, borrowing, allocation, alignment, and unsafe boundaries.
@@ -50,18 +50,9 @@ fn main() i32 {
 
 ## Documentation
 
-- [Language](docs/language.md)
-- [Architecture](docs/architecture.md)
-- [Bootstrap](docs/bootstrap.md)
-- [Stage 0 seed](docs/stage0.md)
-- [First vertical slice](docs/vertical-slice.md)
-- [Library plan](docs/library.md)
-- [Research](docs/research.md)
-- [Benchmarks](docs/benchmarks.md)
-- [Roadmap](docs/roadmap.md)
-- [RFCs](rfcs/README.md)
-- [Contributing](CONTRIBUTING.md)
-- [Changelog](CHANGELOG.md)
+Start with the [documentation index](docs/README.md), [first source tutorial](docs/start-here.md), or [A–Z coverage and status matrix](docs/documentation-coverage.md). The [platform table](docs/platform-support.md) separates native experiments, cross-target evidence, and public support.
+
+See [Contributing](CONTRIBUTING.md), [development and release gates](docs/release-gates.md), [RFCs](rfcs/README.md), and the [changelog](CHANGELOG.md) for changes and evidence.
 
 ## License
 

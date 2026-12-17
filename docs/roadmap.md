@@ -34,12 +34,10 @@
 
 ## 5. Targets
 
-- Linux x86-64
-- Linux AArch64
-- Windows x86-64
-- macOS AArch64
+- First release: Linux x86-64 and Windows x64.
+- Later target work: Linux AArch64. macOS AArch64 is deferred and out of first release scope.
 
-Each target requires native code generation, object writing, linking, runtime support, library tests, and benchmark results before support is claimed.
+Each supported target requires native code generation, object writing, linking, runtime support, library tests, and benchmark results before support is claimed.
 
 ## 6. Benchmark qualification
 

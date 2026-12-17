@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Added a documentation index, A–Z coverage and platform evidence maps, and an executable documentation check with release gates. No new compiler, platform support, or installer is claimed.
+
 - Added an offline, hash-checked source assembly recipe for the experimental Linux and Windows calculator compiler profiles. It does not build or distribute a compiler.
 
 - Executable compiler slice in Laju source: structured diagnostics with
