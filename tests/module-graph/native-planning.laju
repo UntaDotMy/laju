@@ -1,0 +1,55 @@
+// Native test adapter only. Exactly six bytes: opcode, a big-endian
+// signed 32-bit packed graph (or prior error), and a signed 8-bit operand.
+// Opcode 0 declares a module, 1 adds an edge, 2 orders (operand must be 0).
+// Success emits one big-endian nonnegative i32. Domain errors exit 1..5
+// with empty stdout, malformed framing exits 6, and I/O errors exit 7.
+fn graph_test_io(byte: i32) i32 {
+    return if byte == (0 - 2) { 1 } else { 0 };
+}
+fn graph_test_missing(byte: i32) i32 {
+    return if byte < 0 { 1 } else { 0 };
+}
+fn graph_test_signed(byte: i32) i32 {
+    return if byte > 127 { byte - 256 } else { byte };
+}
+fn graph_test_send(value: i32) i32 {
+    let a: i32 = value / 16777216;
+    let after_a: i32 = value - a * 16777216;
+    let b: i32 = after_a / 65536;
+    let after_b: i32 = after_a - b * 65536;
+    let c: i32 = after_b / 256;
+    let d: i32 = after_b - c * 256;
+    let s1: i32 = std::write_stdout_byte(a);
+    let s2: i32 = if s1 == 0 { std::write_stdout_byte(b) } else { s1 };
+    let s3: i32 = if s2 == 0 { std::write_stdout_byte(c) } else { s2 };
+    let s4: i32 = if s3 == 0 { std::write_stdout_byte(d) } else { s3 };
+    return if s4 == 0 { 0 } else { 7 };
+}
+fn main() i32 {
+    let op: i32 = std::read_stdin_byte();
+    let a: i32 = std::read_stdin_byte();
+    let b: i32 = std::read_stdin_byte();
+    let c: i32 = std::read_stdin_byte();
+    let d: i32 = std::read_stdin_byte();
+    let arg: i32 = std::read_stdin_byte();
+    let end: i32 = std::read_stdin_byte();
+    let io: i32 = graph_test_io(op) + graph_test_io(a) + graph_test_io(b) +
+        graph_test_io(c) + graph_test_io(d) + graph_test_io(arg) + graph_test_io(end);
+    let absent: i32 = graph_test_missing(op) + graph_test_missing(a) + graph_test_missing(b) +
+        graph_test_missing(c) + graph_test_missing(d) + graph_test_missing(arg);
+    let wrong_op: i32 = if op > 2 { 1 } else { 0 };
+    let wrong_arg: i32 = if op == 2 { if arg != 0 { 1 } else { 0 } } else { 0 };
+    let trailing: i32 = if end == (0 - 1) { 0 } else { 1 };
+    let frame: i32 = absent + wrong_op + wrong_arg + trailing;
+    let state: i32 = if frame == 0 {
+        graph_test_signed(a) * 16777216 + b * 65536 + c * 256 + d
+    } else { 0 };
+    let answer: i32 = if io != 0 { 0 - 7 } else {
+        if frame != 0 { 0 - 6 } else {
+            if op == 0 { module_graph_declare(state, graph_test_signed(arg)) } else {
+                if op == 1 { module_graph_add_edge(state, graph_test_signed(arg)) } else { module_graph_order(state) }
+            }
+        }
+    };
+    return if answer < 0 { 0 - answer } else { graph_test_send(answer) };
+}

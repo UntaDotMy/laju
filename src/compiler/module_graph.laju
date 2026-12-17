@@ -1,0 +1,126 @@
+// Compiler-driver dependency planning for a bounded project.
+// IDs 0..4 come from canonical sorted module keys. The low five bits
+// declare those IDs; the next 25 bits store importer->dependency edges.
+// Install every declaration before an edge. The packed form is internal.
+fn mg_factor(index: i32) i32 {
+    var bit: i32 = 1;
+    var count: i32 = 0;
+    while count < index { bit = bit * 2; count = count + 1; }
+    return bit;
+}
+
+fn mg_bit(state: i32, index: i32) i32 {
+    let shifted: i32 = state / mg_factor(index);
+    return shifted - (shifted / 2) * 2;
+}
+
+fn mg_state_error(state: i32) i32 {
+    let range: i32 = if state > 1073741823 { 0 - 5 } else { 0 };
+    let previous: i32 = if state < 0 { state } else { range };
+    return if state < (0 - 5) { 0 - 5 } else { previous };
+}
+
+fn mg_declare(state: i32, id: i32) i32 {
+    return if mg_bit(state, id) == 0 { state + mg_factor(id) } else { 0 - 2 };
+}
+
+// -1 unknown ID, -2 duplicate module, -3 duplicate edge, -4 cycle,
+// -5 invalid representation. A failed construction stays failed.
+pub fn module_graph_declare(state: i32, id: i32) i32 {
+    let previous: i32 = mg_state_error(state);
+    let negative: i32 = if id < 0 { 1 } else { 0 };
+    let too_large: i32 = if id > 4 { 1 } else { 0 };
+    return if previous != 0 { previous } else {
+        if negative + too_large != 0 { 0 - 1 } else {
+            if state > 31 { 0 - 5 } else { mg_declare(state, id) }
+        }
+    };
+}
+
+fn mg_add_edge(state: i32, edge: i32) i32 {
+    let importer: i32 = edge / 5;
+    let dependency: i32 = edge - importer * 5;
+    let known: i32 = mg_bit(state, importer) + mg_bit(state, dependency);
+    return if known != 2 { 0 - 1 } else {
+        if mg_bit(state, edge + 5) != 0 { 0 - 3 } else { state + mg_factor(edge + 5) }
+    };
+}
+
+fn mg_missing(state: i32) i32 {
+    var edge: i32 = 0;
+    var missing: i32 = 0;
+    var importer: i32 = 0;
+    var dependency: i32 = 0;
+    while edge < 25 {
+        importer = edge / 5;
+        dependency = edge - importer * 5;
+        missing = missing + mg_bit(state, edge + 5) *
+            (2 - mg_bit(state, importer) - mg_bit(state, dependency));
+        edge = edge + 1;
+    }
+    return missing;
+}
+
+// A packed edge is importer_id * 5 + dependency_id (0..24).
+// A self-import is allowed into the graph so it reports as a cycle.
+pub fn module_graph_add_edge(state: i32, edge: i32) i32 {
+    let previous: i32 = mg_state_error(state);
+    let negative: i32 = if edge < 0 { 1 } else { 0 };
+    let too_large: i32 = if edge > 24 { 1 } else { 0 };
+    return if previous != 0 { previous } else {
+        if negative + too_large != 0 { 0 - 1 } else {
+            if mg_missing(state) != 0 { 0 - 1 } else { mg_add_edge(state, edge) }
+        }
+    };
+}
+
+fn mg_ready(state: i32, node_and_done: i32) i32 {
+    let importer: i32 = node_and_done / 32;
+    let done: i32 = node_and_done - importer * 32;
+    var dep: i32 = 0;
+    var blocked: i32 = 0;
+    while dep < 5 {
+        blocked = blocked + mg_bit(state, 5 + importer * 5 + dep) * (1 - mg_bit(done, dep));
+        dep = dep + 1;
+    }
+    return if blocked == 0 { 1 } else { 0 };
+}
+
+fn mg_next(state: i32, done: i32) i32 {
+    var id: i32 = 0;
+    var chosen: i32 = 0;
+    var present: i32 = 0;
+    var unfinished: i32 = 0;
+    while id < 5 {
+        present = mg_bit(state, id);
+        unfinished = 1 - mg_bit(done, id);
+        chosen = if chosen != 0 { chosen } else {
+            if present * unfinished != 0 { mg_ready(state, id * 32 + done) * (id + 1) } else { 0 }
+        };
+        id = id + 1;
+    }
+    return chosen;
+}
+
+fn mg_order(state: i32) i32 {
+    let nodes: i32 = state - (state / 32) * 32;
+    var done: i32 = 0;
+    var order: i32 = 0;
+    var chosen: i32 = 0;
+    while done < nodes {
+        chosen = mg_next(state, done);
+        order = if chosen == 0 { 0 - 4 } else { order * 6 + chosen };
+        done = if chosen == 0 { nodes } else { done + mg_factor(chosen - 1) };
+    }
+    return order;
+}
+
+// Output order packs id + 1 digits in base six, read most significant first.
+// Zero is the empty graph. Neither a cycle nor a malformed graph reports a
+// partial result. Dependencies precede importers, then canonical IDs break ties.
+pub fn module_graph_order(state: i32) i32 {
+    let previous: i32 = mg_state_error(state);
+    return if previous != 0 { previous } else {
+        if mg_missing(state) != 0 { 0 - 1 } else { mg_order(state) }
+    };
+}
