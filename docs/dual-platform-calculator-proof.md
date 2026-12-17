@@ -93,6 +93,9 @@ profile above.
 
 ## Smallest reproduction available today
 
+To reproduce and verify both public compiler source inputs without a seed, see
+[the offline source recipe](calculator-profile-inputs.md).
+
 With the pinned app commit already available in a checkout, extract the
 unaltered source and compare its SHA-256 to the input table. For example,
 from a POSIX shell:
