@@ -32,6 +32,7 @@ struct PeProgram {
     byte_live: bool,
     byte_start: usize,
     byte_size: usize,
+    logic_types: u8, // two base-three parameter type slots
 }
 
 // Windows staging prefix: 96 x 4-byte rel32 fixups at [0,384), sixteen
@@ -423,6 +424,11 @@ fn pe_record_init(source: &[u8], build: &mut Build, code: &mut [u8], program: &P
 }
 
 fn pe_compare(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) usize {
+    if !program.borrow_active && pe_logic_condition(source, build, code, program) {
+        if pe_logic_value(source, build, code, program, 1) != 1 { build.bad = true; return 0; }
+        emit(build, code, 0x85); emit(build, code, 0xc0); // test eax,eax
+        return near_jump(build, code, 0x84); // jz
+    }
     // A declared () -> i64 helper may be compared with a signed i64
     // decimal literal. This path neither folds the helper nor narrows RAX.
     let original: usize = build.cursor;
@@ -1209,6 +1215,238 @@ fn pe_emit_borrow_helper(source: &[u8], build: &mut Build, code: &mut [u8], prog
     program.operations = 0;
 }
 
+// Plain predicate signatures encode two base-three parameter slots after
+// tag 6: 0 absent, 1 bool, 2 u8. Only predicates return a canonical bool.
+// Legacy scalar/storage paths cannot consume these tags as i32 helpers.
+fn pe_logic_type(source: &[u8], build: &Build) u8 {
+    if word_is(source, build, "bool") { return 1; }
+    if word_is(source, build, "u8") { return 2; }
+    return 0;
+}
+
+fn pe_logic_call(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram,
+                 helper: usize) {
+    let signature: usize = (helper >> 16) - 6;
+    let first: u8 = (signature % 3) as u8;
+    let second: u8 = (signature / 3) as u8;
+    if first == 0 && second != 0 { build.bad = true; return; }
+    expect(source, build, 40);
+    if first != 0 {
+        let home: usize = pe_eval_slot(build.depth, 1);
+        if !pe_enter_value(build, program) { return; }
+        let actual: u8 = pe_logic_value(source, build, code, program, 1);
+        if actual != first && !(actual == 3 && first == 2) { build.bad = true; }
+        build.depth = build.depth - 1;
+        if build.bad { return; }
+        if second != 0 {
+            expect(source, build, 44);
+            pe_slot(build, code, 0x89, home);
+            if !pe_enter_value(build, program) { return; }
+            let second_actual: u8 = pe_logic_value(source, build, code, program, 1);
+            if second_actual != second && !(second_actual == 3 && second == 2) { build.bad = true; }
+            build.depth = build.depth - 1;
+            if build.bad { return; }
+            emit(build, code, 0x89); emit(build, code, 0xc2); // mov edx,eax
+            emit(build, code, 0x8b); pe_stack_operand(build, code, 1, home);
+        } else {
+            emit(build, code, 0x89); emit(build, code, 0xc1); // mov ecx,eax
+        }
+    }
+    expect(source, build, 41);
+    if build.bad { return; }
+    emit(build, code, 0xe8);
+    pe_record_fixup(build, code, program, 0x8000 + (helper & 65535));
+}
+
+// Expression kinds: 1 bool, 2 u8, 3 literal needing a u8 context.
+fn pe_logic_atom(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) u8 {
+    if build.bad { return 0; }
+    if take(source, build, 40) {
+        if !pe_enter_value(build, program) { return 0; }
+        let kind: u8 = pe_logic_value(source, build, code, program, 1);
+        expect(source, build, 41);
+        build.depth = build.depth - 1;
+        return kind;
+    }
+    if take(source, build, 33) {
+        if !pe_enter_value(build, program) { return 0; }
+        let kind: u8 = pe_logic_atom(source, build, code, program);
+        build.depth = build.depth - 1;
+        if kind != 1 || build.bad { build.bad = true; return 0; }
+        emit(build, code, 0x83); emit(build, code, 0xf0); emit(build, code, 1); // xor eax,1
+        return 1;
+    }
+    space(source, build);
+    if digit(peek(source, build)) {
+        let byte: i32 = pe_u8_literal(source, build);
+        emit(build, code, 0xb8); immediate(build, code, byte as u32);
+        return 3;
+    }
+    if !word(source, build) { build.bad = true; return 0; }
+    if word_is(source, build, "true") || word_is(source, build, "false") {
+        let value: bool = word_is(source, build, "true");
+        emit(build, code, 0xb8);
+        if value { immediate(build, code, 1); } else { immediate(build, code, 0); }
+        return 1;
+    }
+    let slot: usize = parameter_index(source, build);
+    if slot != 0 {
+        var kind: u8 = program.logic_types % 3;
+        if slot == 2 { kind = program.logic_types / 3; }
+        if kind == 0 { build.bad = true; return 0; }
+        pe_slot(build, code, 0x8b, pe_local_slot(slot));
+        return kind;
+    }
+    if local_index_at(source, build, code, 384) != 0 || pe_record_local(source, build, program) {
+        build.bad = true; return 0;
+    }
+    let helper: usize = lookup_at(source, build, code, 512);
+    let tag: usize = helper >> 16;
+    if tag == 5 && !program.borrow_active {
+        pe_borrow_call(source, build, code, program, helper);
+        return 2;
+    }
+    if tag < 6 || tag > 14 { build.bad = true; return 0; }
+    pe_logic_call(source, build, code, program, helper);
+    return 1;
+}
+
+// Ordering binds before equality, then &&, then || as in the source parser.
+// Return a packed precedence and inverse condition, without taking an
+// incomplete or whitespace-separated operator.
+fn pe_logic_operator(source: &[u8], build: &mut Build) usize {
+    space(source, build);
+    let start: usize = build.cursor;
+    let first: u8 = peek(source, build);
+    if first == 38 || first == 124 {
+        if start + 1 >= source.len || source[start + 1] != first { return 0; }
+        build.cursor = start + 2;
+        if first == 38 { return 0x0284; } // && : jz leaves false in EAX
+        return 0x0185;                    // || : jnz leaves true in EAX
+    }
+    if first == 60 || first == 62 {
+        return 0x0400 + (false_branch(source, build) as usize);
+    }
+    if first == 61 || first == 33 {
+        return 0x0300 + (false_branch(source, build) as usize);
+    }
+    return 0;
+}
+
+fn pe_logic_value(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram,
+                  minimum: usize) u8 {
+    var kind: u8 = pe_logic_atom(source, build, code, program);
+    while !build.bad {
+        let start: usize = build.cursor;
+        let op: usize = pe_logic_operator(source, build);
+        let precedence: usize = op >> 8;
+        if precedence < minimum { build.cursor = start; return kind; }
+        let inverse: u8 = (op & 255) as u8;
+        let left: usize = pe_eval_slot(build.depth, 2);
+        var short: usize = 0;
+        if precedence >= 3 {
+            // Bool permits only equality. A left literal has no u8
+            // context here; the native predicate profile has no i32 lane.
+            if kind == 3 || (kind == 1 && precedence == 4) {
+                build.bad = true; return 0;
+            }
+            pe_slot(build, code, 0x89, left);
+        } else {
+            if kind != 1 { build.bad = true; return 0; }
+            emit(build, code, 0x85); emit(build, code, 0xc0); // test eax,eax
+            short = near_jump(build, code, inverse);
+        }
+        if !pe_enter_value(build, program) { return 0; }
+        let right: u8 = pe_logic_value(source, build, code, program, precedence + 1);
+        build.depth = build.depth - 1;
+        if build.bad || (right != kind && !(right == 3 && kind == 2)) {
+            build.bad = true; return 0;
+        }
+        if precedence >= 3 {
+            // Both u8 operand values are canonical 0..255, so signed and
+            // unsigned comparison agree. bools are exactly 0 or 1.
+            pe_slot(build, code, 0x39, left);
+            emit(build, code, 0x0f); emit(build, code, (inverse ^ 1) + 16);
+            emit(build, code, 0xc0); // set condition,al
+            emit(build, code, 0x0f); emit(build, code, 0xb6); emit(build, code, 0xc0);
+        } else {
+            patch_branch(build, code, short, build.next);
+        }
+        kind = 1;
+    }
+    return 0;
+}
+
+// Distinguish a typed bool condition without changing the established i32
+// comparison byte path. Only unambiguous starts choose the new grammar.
+fn pe_logic_condition(source: &[u8], build: &mut Build, code: &[u8], program: &PeProgram) bool {
+    let start: usize = build.cursor;
+    while take(source, build, 40) {}
+    var typed: bool = peek(source, build) == 33;
+    if !typed && word(source, build) {
+        typed = word_is(source, build, "true") || word_is(source, build, "false");
+        if !typed && parameter_index(source, build) == 0
+            && local_index_at(source, build, code, 384) == 0 && !pe_record_local(source, build, program) {
+            let tag: usize = lookup_at(source, build, code, 512) >> 16;
+            typed = tag >= 6 && tag <= 14;
+        }
+    }
+    build.cursor = start;
+    return typed;
+}
+
+fn pe_logic_parameter(source: &[u8], build: &mut Build) u8 {
+    if !word(source, build) || reserved(source, build) || parameter_index(source, build) != 0 {
+        build.bad = true; return 0;
+    }
+    if build.parameters == 0 {
+        build.first_parameter_start = build.word_start;
+        build.first_parameter_size = build.word_size;
+    } else {
+        build.second_parameter_start = build.word_start;
+        build.second_parameter_size = build.word_size;
+    }
+    build.parameters = build.parameters + 1;
+    expect(source, build, 58);
+    if !word(source, build) { build.bad = true; return 0; }
+    let kind: u8 = pe_logic_type(source, build);
+    if kind == 0 { build.bad = true; }
+    return kind;
+}
+
+fn pe_emit_logic_helper(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram,
+                        name: usize, len: usize) {
+    build.parameters = 0;
+    expect(source, build, 40);
+    if !take(source, build, 41) {
+        program.logic_types = pe_logic_parameter(source, build);
+        if !build.bad && take(source, build, 44) {
+            let second: u8 = pe_logic_parameter(source, build);
+            program.logic_types = program.logic_types + 3 * second;
+        }
+        expect(source, build, 41);
+    }
+    keyword(source, build, "bool");
+    expect(source, build, 123);
+    keyword(source, build, "return");
+    if build.bad { return; }
+    let start: usize = build.next;
+    pe_begin_frame(build, code, program);
+    if build.parameters >= 1 { immediate(build, code, 0x20244c89); } // mov [rsp+32],ecx
+    if build.parameters == 2 { immediate(build, code, 0x38245489); } // mov [rsp+56],edx
+    if pe_logic_value(source, build, code, program, 1) != 1 { build.bad = true; }
+    expect(source, build, 59);
+    expect(source, build, 125);
+    if build.bad { return; }
+    let frame: usize = pe_frame_need(program, build.parameters);
+    pe_end_frame(build, code, program, frame);
+    pe_record_frame(build, code, program, start, frame);
+    if build.bad { return; }
+    build.parameters = 6 + (program.logic_types as usize);
+    record_function_at(build, code, 512, name, len, start);
+    program.logic_types = 0;
+}
+
 fn pe_emit_helper(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
     if build.functions == 20 || reserved(source, build) || lookup_at(source, build, code, 512) != 0 {
         build.bad = true; return;
@@ -1244,6 +1482,20 @@ fn pe_emit_helper(source: &[u8], build: &mut Build, code: &mut [u8], program: &m
         return;
     }
     build.cursor = signature;
+    var predicate: bool = false;
+    if take(source, build, 40) {
+        if take(source, build, 41) {
+            predicate = word(source, build) && word_is(source, build, "bool");
+        } else {
+            predicate = word(source, build) && take(source, build, 58)
+                && word(source, build) && pe_logic_type(source, build) != 0;
+        }
+    }
+    build.cursor = signature;
+    if predicate {
+        pe_emit_logic_helper(source, build, code, program, name, len);
+        return;
+    }
     read_function_signature(source, build);
     expect(source, build, 123);
     if build.bad { return; }
@@ -1322,7 +1574,7 @@ fn pe_compile_program(source: &[u8], code: &mut [u8], out: &mut [u8], wide_mask:
         record_type_start: 0, record_type_size: 0, record_fields: 0,
         record_start: 0, record_size: 0, record_live: false, record_mutable: false,
         borrow_active: false, slice_start: 0, slice_size: 0,
-        byte_live: false, byte_start: 0, byte_size: 0,
+        byte_live: false, byte_start: 0, byte_size: 0, logic_types: 0,
     };
     let cursor: usize = build.cursor;
     if word(source, &mut build) && word_is(source, &build, "struct") {

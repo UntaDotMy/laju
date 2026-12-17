@@ -1,0 +1,20 @@
+// A fixed sample device packet: classify its one-byte status code.
+// The reader verifies the actual byte array, not only the logical end.
+struct PacketCursor { offset: usize, end: usize, }
+fn read_status(packet: &[u8], cursor: &PacketCursor) u8 {
+    if cursor.offset == cursor.end { return 0; }
+    return packet[cursor.offset];
+}
+fn valid_status(code: u8, trusted: bool) bool {
+    return (code >= 65 && code <= 70 && trusted) || code == 45;
+}
+fn packet_is_trusted(header: u8) bool {
+    return header == 33;
+}
+fn main() i32 {
+    var cursor: PacketCursor = PacketCursor { offset: 0, end: 2 };
+    if !packet_is_trusted(read_status("!B", &cursor)) { return 2; }
+    cursor.offset = 1;
+    if valid_status(read_status("!B", &cursor), true) { return 42; }
+    return 2;
+}

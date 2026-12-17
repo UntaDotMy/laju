@@ -1,0 +1,9 @@
+fn enabled() bool { return true; }
+pub fn equals(a: bool, b: bool) bool { return a == b; }
+fn within(low: u8, high: u8) bool { return high > low && high <= 255; }
+fn reaches(start: bool, limit: u8) bool {
+    return !(start != enabled()) && within(201, limit) == true;
+}
+fn main() i32 {
+    return if (equals(false, !enabled()) && reaches(enabled(), 250)) || false { 42 } else { 1 };
+}

@@ -1,0 +1,2 @@
+fn numeric(c: u8) bool { return c >= 48 && c <= 57; }
+fn main() i32 { return if numeric(57) && !numeric(58) { 42 } else { 1 }; }

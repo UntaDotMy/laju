@@ -1,0 +1,10 @@
+struct Cursor { offset: usize, end: usize, }
+fn load(data: &[u8], cursor: &Cursor) u8 {
+    if cursor.offset == cursor.end { return 0; }
+    return data[cursor.offset];
+}
+fn digit(c: u8) bool { return c >= 48 && c <= 57; }
+fn main() i32 {
+    let cursor: Cursor = Cursor { offset: 2, end: 4 };
+    return if false && digit(load("1", &cursor)) { 1 } else { 42 };
+}

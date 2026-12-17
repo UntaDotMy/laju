@@ -1,0 +1,2 @@
+fn enabled(flag: bool) bool { return flag; }
+fn main() i32 { return if false && enabled(1) { 1 } else { 42 }; }
