@@ -475,8 +475,9 @@ fn near_jump(build: &mut Build, scratch: &mut [u8], opcode: u8) usize {
 }
 
 // Standalone-only standard I/O pilot: always exactly one byte on fd 0
-// (read) or fd 1 (write). No source-provided pointers, lengths or fds.
-fn emit_byte_io(build: &mut Build, scratch: &mut [u8], reading: bool) {
+// (read), fd 1 (write stdout), or fd 2 (write stderr). No source-provided
+// pointers, lengths or descriptors.
+fn emit_byte_io(build: &mut Build, scratch: &mut [u8], reading: bool, to_stderr: bool) {
     if !reading {
         emit(build, scratch, 0x3D); immediate(build, scratch, 255); // cmp eax, 255
         emit(build, scratch, 0x76); emit(build, scratch, 12);     // jbe in_range
@@ -491,9 +492,11 @@ fn emit_byte_io(build: &mut Build, scratch: &mut [u8], reading: bool) {
     }
     var mode: u32 = 0;
     if !reading { mode = 1; }
+    var fd: u32 = mode;
+    if to_stderr { fd = 2; }
     let retry: usize = build.next;
     emit(build, scratch, 0xB8); immediate(build, scratch, mode); // Linux SYS_read/SYS_write
-    emit(build, scratch, 0xBF); immediate(build, scratch, mode); // fd stdin/stdout
+    emit(build, scratch, 0xBF); immediate(build, scratch, fd);   // fd stdin/stdout/stderr
     emit(build, scratch, 0x48); emit(build, scratch, 0x89);
     emit(build, scratch, 0xE6);                                 // mov rsi, rsp
     emit(build, scratch, 0xBA); immediate(build, scratch, 1);   // one byte
@@ -535,7 +538,8 @@ fn emit_byte_io(build: &mut Build, scratch: &mut [u8], reading: bool) {
 fn stdio_atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     if !word(source, build) { build.bad = true; return; }
     let reading: bool = word_is(source, build, "read_stdin_byte");
-    if !reading && !word_is(source, build, "write_stdout_byte") {
+    let to_stderr: bool = word_is(source, build, "write_stderr_byte");
+    if !reading && !to_stderr && !word_is(source, build, "write_stdout_byte") {
         build.bad = true; return;
     }
     expect(source, build, 40);
@@ -548,7 +552,7 @@ fn stdio_atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     }
     expect(source, build, 41);
     if build.bad { return; }
-    emit_byte_io(build, scratch, reading);
+    emit_byte_io(build, scratch, reading, to_stderr);
     build.known_i32 = false;
 }
 

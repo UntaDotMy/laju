@@ -61,20 +61,21 @@ does not introduce a new declaration scope and cannot contain a
 Executed expressions keep the usual checked arithmetic traps. This
 prototype does not limit the number of runtime iterations.
 
-The standalone Linux prototype recognizes exactly two experimental
+The standalone Linux prototype recognizes exactly three experimental
 `std::` calls:
 
 | Call | Result |
 | --- | --- |
 | `std::read_stdin_byte()` | The next byte as an `i32` in 0–255; -1 at EOF; -2 on a returned I/O error. |
 | `std::write_stdout_byte(value)` | 0 after writing exactly one byte; -2 on a returned I/O error. An `i32` outside 0–255 traps with status 101 before writing. |
+| `std::write_stderr_byte(value)` | The same write contract, on stderr instead. |
 
 The generated program reads only its inherited stdin and writes only its
-inherited stdout. These calls do not open files, access the environment,
+inherited stdout or stderr. These calls do not open files, access the environment,
 choose a descriptor, or expose syscall numbers, addresses, or lengths.
 Each call uses one byte of private stack storage and retries an interrupted
 system call (`EINTR`); a would-block result is an error, not a retry.
-A broken output pipe keeps normal Linux `SIGPIPE` behavior. This is a
+A broken stdout or stderr pipe keeps normal Linux `SIGPIPE` behavior. This is a
 byte-level, unbuffered experiment, not the frozen public std API; it does
 not support importing modules or any other `std::` call. The compiler's own
 buffer API still performs no I/O.
@@ -143,6 +144,9 @@ match the 132-byte literal layout.
   distinguishes EOF from I/O failure.
 - `stdio-byte-out-of-range.laju`: traps before writing an invalid byte.
 - `stdio-unsupported-call.laju`: rejects an unknown `std::` call.
+- `stdio-separate-stderr.laju`: writes the input byte to stdout and `!`
+  to stderr as separate streams.
+- `stdio-stderr-invalid-byte.laju`: traps without writing an invalid byte.
 
 The preceding main-expression milestone used an external test-only
 source-translation harness that checked 364 deterministic
@@ -285,6 +289,23 @@ This permits a future streamed parser and formatter. A complete calculator
 still needs those parts, an agreed input protocol, and the same behavior
 as the comparison implementation. No Windows, speed, or portable std API
 claim follows from this experiment.
+
+### Separate stderr native replay
+
+The same rebuilt scratch seed reproduced the pinned stdin/stdout compiler
+and produced the same stderr-enabled Stage0 twice on one Linux x86-64
+worker. Source SHA-256:
+`2d785c06a11b870938af0c2e8573d1ea2b2cc224096946cf1d87597b0ce58b30`.
+Native Stage0 ELF SHA-256:
+`57a7b6548df298860a616c64669b10100b12cf0e9d17063b11c4a91327b48bca`.
+
+All 1,398 earlier accepted programs, including the stdin/stdout cases,
+remained byte-identical, and 384 earlier rejection cases still rejected.
+There were 277 new native runs, 10 rejected cases, and 120 native
+buffer-API probes. Separate streams, all byte values, closed and
+nonblocking stderr, output bounds, and the fixed fd 2 instruction path
+were checked. This enables calculator diagnostics but is not a calculator
+parity or release result.
 
 The next executable milestone must implement host argv/read/write/exit and
 pin a source-shaped bootstrap input plus an independently auditable Seed A

@@ -1,0 +1,6 @@
+fn main() i32 {
+    let byte: i32 = std::read_stdin_byte();
+    let output: i32 = std::write_stdout_byte(byte);
+    let diagnostic: i32 = std::write_stderr_byte(33);
+    return if output + diagnostic == 0 { 2 } else { 3 };
+}
