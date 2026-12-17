@@ -1,0 +1,191 @@
+// Native Stage 0 experiment. No host runtime; stdin records are: lhs op rhs.
+fn min_i32() i32 { return 0 - 2147483647 - 1; }
+
+fn space(c: i32) i32 {
+    return if c == 32 { 1 } else { if c == 9 { 1 } else {
+        if c == 12 { 1 } else { if c == 13 { 1 } else { 0 } }
+    } };
+}
+fn skip_space(first: i32) i32 {
+    var c: i32 = first;
+    while space(c) == 1 { c = std::read_stdin_byte_buffered(); }
+    return c;
+}
+fn in_token(c: i32) i32 {
+    return if c < 0 { 0 } else { if c == 10 { 0 } else { 1 - space(c) } };
+}
+fn digit(c: i32) i32 {
+    return if c < 48 { 0 } else { if c > 57 { 0 } else { 1 } };
+}
+fn sign(c: i32) i32 { return if c == 43 { 1 } else { if c == 45 { 1 } else { 0 } }; }
+
+// Accumulate negative magnitude. MIN is representable but -MIN is not.
+fn fits_digit(n: i32, c: i32) i32 {
+    return if n < (0 - 214748364) { 0 } else { if n == (0 - 214748364) {
+        if c > 56 { 0 } else { 1 }
+    } else { 1 } };
+}
+
+fn add_overflow(a: i32, b: i32) i32 {
+    return if b > 0 { if a > (2147483647 - b) { 1 } else { 0 } }
+        else { if a < (min_i32() - b) { 1 } else { 0 } };
+}
+fn sub_overflow(a: i32, b: i32) i32 {
+    return if b > 0 { if a < (min_i32() + b) { 1 } else { 0 } }
+        else { if a > (2147483647 + b) { 1 } else { 0 } };
+}
+fn mul_overflow(a: i32, b: i32) i32 {
+    return if a > 0 {
+        if b > 0 { if a > (2147483647 / b) { 1 } else { 0 } }
+        else { if b < (min_i32() / a) { 1 } else { 0 } }
+    } else {
+        if b > 0 { if a < (min_i32() / b) { 1 } else { 0 } }
+        else { if b == 0 { 0 } else { if a < (2147483647 / b) { 1 } else { 0 } } }
+    };
+}
+fn div_error(a: i32, b: i32) i32 {
+    return if b == 0 { 4 } else { if b == (0 - 1) {
+        if a == min_i32() { 5 } else { 0 }
+    } else { 0 } };
+}
+
+// Output mode: 0 = stdout, 1 = stderr, 2 = stderr with nine digits for a line-count limb.
+fn put(mode: i32, c: i32) i32 {
+    return if mode == 0 { std::write_stdout_byte_buffered(c) } else { std::write_stderr_byte(c) };
+}
+fn write_decimal(value: i32, mode: i32) i32 {
+    var n: i32 = if value > 0 { 0 - value } else { value };
+    var scale: i32 = if mode == 2 { 100000000 } else { 1 };
+    var status: i32 = if value < 0 { put(mode, 45) } else { 0 };
+    var d: i32 = 0;
+    while scale <= (0 - (n / 10)) { scale = scale * 10; }
+    while scale > 0 {
+        d = n / scale;
+        status = if status == 0 { put(mode, 48 - d) } else { status };
+        n = n - d * scale;
+        scale = scale / 10;
+    }
+    return status;
+}
+fn write_value(n: i32) i32 {
+    return if write_decimal(n, 0) == 0 { std::write_stdout_byte_buffered(10) } else { 0 - 2 };
+}
+
+// Consume an entire line before choosing shape, numeric, operator, then arithmetic errors.
+fn process_line(first: i32) i32 {
+    var c: i32 = skip_space(first);
+    var fields: i32 = 0;
+    var lhs: i32 = 0;
+    var rhs: i32 = 0;
+    var op: i32 = 0;
+    var bad_integer: i32 = 0;
+    var n: i32 = 0;
+    var negative: i32 = 0;
+    var width: i32 = 0;
+    var has_digit: i32 = 0;
+    var invalid: i32 = 0;
+    var first_byte: i32 = 0;
+    var error: i32 = 0;
+    var value: i32 = 0;
+
+    while in_token(c) == 1 {
+        fields = if fields < 4 { fields + 1 } else { 4 };
+        first_byte = c;
+        negative = if c == 45 { 1 } else { 0 };
+        n = 0;
+        width = 0;
+        has_digit = 0;
+        invalid = 0;
+        while in_token(c) == 1 {
+            invalid = if invalid == 1 { 1 } else { if digit(c) == 1 {
+                1 - fits_digit(n, c)
+            } else { if width == 0 { 1 - sign(c) } else { 1 } } };
+            n = if invalid == 0 { if digit(c) == 1 { n * 10 - (c - 48) } else { n } } else { n };
+            has_digit = if digit(c) == 1 { 1 } else { has_digit };
+            width = if width < 2 { width + 1 } else { 2 };
+            c = std::read_stdin_byte_buffered();
+        }
+        invalid = if has_digit == 0 { 1 } else { if negative == 0 {
+            if n == min_i32() { 1 } else { invalid }
+        } else { invalid } };
+        n = if invalid == 0 { if negative == 0 { 0 - n } else { n } } else { 0 };
+        lhs = if fields == 1 { n } else { lhs };
+        rhs = if fields == 3 { n } else { rhs };
+        op = if fields == 2 { if width == 1 { first_byte } else { 0 } } else { op };
+        bad_integer = if fields == 2 { bad_integer } else {
+            if invalid == 1 { 1 } else { bad_integer }
+        };
+        c = skip_space(c);
+    }
+
+    error = if c == (0 - 2) { 6 } else { if fields != 3 { 1 } else {
+        if bad_integer == 1 { 2 } else {
+            if op == 43 { 5 * add_overflow(lhs, rhs) } else {
+            if op == 45 { 5 * sub_overflow(lhs, rhs) } else {
+            if op == 42 { 5 * mul_overflow(lhs, rhs) } else {
+            if op == 47 { div_error(lhs, rhs) } else { 3 } } } }
+        }
+    } };
+    value = if error != 0 { 0 } else { if op == 43 { lhs + rhs } else {
+        if op == 45 { lhs - rhs } else { if op == 42 { lhs * rhs } else { lhs / rhs } }
+    } };
+    return if error != 0 { error } else { if write_value(value) == 0 { 0 } else { 6 } };
+}
+
+fn reason(error: i32) i32 {
+    return if error == 1 { std::write_stderr("bad-expression\n") } else {
+        if error == 2 { std::write_stderr("bad-integer\n") } else {
+            if error == 3 { std::write_stderr("bad-operator\n") } else {
+                if error == 4 { std::write_stderr("division-by-zero\n") }
+                else { std::write_stderr("overflow\n") }
+            }
+        }
+    };
+}
+
+// A line counter represented in base 10^9, so diagnostics aren't limited to an i32 line number.
+fn final_width(hi: i32, mid: i32) i32 {
+    return if hi != 0 { 2 } else { if mid != 0 { 2 } else { 1 } };
+}
+fn write_high(hi: i32, mid: i32) i32 {
+    var status: i32 = if hi != 0 { write_decimal(hi, 1) } else { 0 };
+    status = if status != 0 { status } else { if hi != 0 { write_decimal(mid, 2) } else {
+        if mid != 0 { write_decimal(mid, 1) } else { 0 }
+    } };
+    return status;
+}
+fn main() i32 {
+    var c: i32 = std::read_stdin_byte_buffered();
+    var error: i32 = 0;
+    var lo: i32 = 0;
+    var mid: i32 = 0;
+    var hi: i32 = 0;
+    var status: i32 = 0;
+    var emit_error: i32 = 0;
+    var flush_status: i32 = 0;
+    while c >= 0 {
+        lo = lo + 1;
+        mid = if lo == 1000000000 { mid + 1 } else { mid };
+        hi = if mid == 1000000000 { hi + 1 } else { hi };
+        lo = if lo == 1000000000 { 0 } else { lo };
+        mid = if mid == 1000000000 { 0 } else { mid };
+        error = process_line(c);
+        c = if error == 0 { std::read_stdin_byte_buffered() } else { 0 - 1 };
+    }
+    error = if c == (0 - 2) { 6 } else { error };
+    // Flush successful rows before reporting a syntax/arithmetic failure or exiting.
+    flush_status = std::flush_stdout();
+    error = if flush_status == 0 { error } else { 6 };
+    emit_error = if error > 0 { if error < 6 { 1 } else { 0 } } else { 0 };
+    while emit_error == 1 {
+        status = std::write_stderr("line ");
+        status = if status == 0 { write_high(hi, mid) } else { status };
+        status = if status == 0 { write_decimal(lo, final_width(hi, mid)) } else { status };
+        status = if status == 0 { std::write_stderr(": ") } else { status };
+        status = if status == 0 { reason(error) } else { status };
+        emit_error = 0;
+    }
+    error = if status != 0 { 6 } else { error };
+    status = if error == 6 { std::write_stderr("io-error\n") } else { status };
+    return if error == 6 { 3 } else { if error == 0 { 0 } else { 2 } };
+}
