@@ -1,0 +1,50 @@
+struct Build {
+    cursor: usize,
+    word_start: usize,
+    word_size: usize,
+    next: usize,
+    limit: usize,
+    functions: usize,
+    stack: usize,
+    depth: usize,
+    bad: bool,
+    known_i32: bool,
+    known_value: i32,
+    parameters: usize,
+    first_parameter_start: usize,
+    first_parameter_size: usize,
+    second_parameter_start: usize,
+    second_parameter_size: usize,
+    locals: usize,
+    mutable_locals: u32,
+    buffered_stdio: bool,
+}
+fn emit(build: &mut Build, scratch: &mut [u8], ch: u8) {
+    if build.next >= build.limit {
+        build.bad = true;
+        return;
+    }
+    scratch[build.next] = ch;
+    build.next = build.next + 1;
+}
+fn immediate(build: &mut Build, scratch: &mut [u8], value: u32) {
+    emit(build, scratch, (value & 255) as u8);
+    emit(build, scratch, ((value >> 8) & 255) as u8);
+    emit(build, scratch, ((value >> 16) & 255) as u8);
+    emit(build, scratch, ((value >> 24) & 255) as u8);
+}
+fn emit_call(build: &mut Build, scratch: &mut [u8], target: usize) {
+    let padded: bool = build.stack % 2 != 0;
+    if padded {
+        emit(build, scratch, 0x48); emit(build, scratch, 0x83);
+        emit(build, scratch, 0xEC); emit(build, scratch, 8);
+    }
+    let after: i32 = (build.next + 5) as i32;
+    emit(build, scratch, 0xE8);
+    immediate(build, scratch, ((target as i32) - after) as u32);
+    if padded {
+        emit(build, scratch, 0x48); emit(build, scratch, 0x83);
+        emit(build, scratch, 0xC4); emit(build, scratch, 8);
+    }
+}
+fn main() i32 { var build:Build=Build {cursor:0,word_start:0,word_size:0,next:8,limit:24,functions:0,stack:1,depth:0,bad:false,known_i32:false,known_value:0,parameters:0,first_parameter_start:0,first_parameter_size:0,second_parameter_start:0,second_parameter_size:0,locals:0,mutable_locals:0,buffered_stdio:false}; var out:[u8;24]=[165,165,165,165,165,165,165,165,165,165,165,165,165,165,165,165,165,165,165,165,165,165,165,165]; emit_call(&mut build,&mut out,0);return out[8] as i32; }

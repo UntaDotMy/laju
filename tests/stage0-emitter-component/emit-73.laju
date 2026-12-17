@@ -1,0 +1,30 @@
+struct Build {
+    cursor: usize,
+    word_start: usize,
+    word_size: usize,
+    next: usize,
+    limit: usize,
+    functions: usize,
+    stack: usize,
+    depth: usize,
+    bad: bool,
+    known_i32: bool,
+    known_value: i32,
+    parameters: usize,
+    first_parameter_start: usize,
+    first_parameter_size: usize,
+    second_parameter_start: usize,
+    second_parameter_size: usize,
+    locals: usize,
+    mutable_locals: u32,
+    buffered_stdio: bool,
+}
+fn emit(build: &mut Build, scratch: &mut [u8], ch: u8) {
+    if build.next >= build.limit {
+        build.bad = true;
+        return;
+    }
+    scratch[build.next] = ch;
+    build.next = build.next + 1;
+}
+fn main() i32 { var b:Build=Build {buffered_stdio:false,mutable_locals:0,locals:0,second_parameter_size:0,second_parameter_start:0,first_parameter_size:0,first_parameter_start:0,parameters:0,known_value:0,known_i32:false,bad:false,depth:0,stack:0,functions:0,limit:3,next:1,word_size:0,word_start:0,cursor:0}; var x:[u8;3]=[165,165,165];emit(&mut b,&mut x,73);emit(&mut b,&mut x,11);emit(&mut b,&mut x,99); return x[1] as i32; }
