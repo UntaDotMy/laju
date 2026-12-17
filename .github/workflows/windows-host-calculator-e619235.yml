@@ -150,6 +150,64 @@ jobs:
               Write-Host "PASS CASE $($case.name) exit=$($case.exit)"
             }
             Write-Host 'PASS: 32 shared calculator cases on the freshly compiled Windows PE.'
+
+            # Same generator and raw byte pins as Windows cross-app proof b21e836472c92d2160954a98eabe7895dae99fcc.
+            $codec = [Text.Encoding]::UTF8
+            $sb = [Text.StringBuilder]::new(1000000)
+            $invariant = [Globalization.CultureInfo]::InvariantCulture
+            $ops = '+-*/'
+            for ($i=0; $i -lt 100000; $i++) {
+              $x = [int](($i*37)%2001-1000)
+              $y = [int](($i*17)%201-100)
+              $op = $ops[$i%4]
+              if ($op -eq '/' -and $y -eq 0) { $y = 3 }
+              [void]$sb.Append($x.ToString($invariant)).Append(' ').Append($op).Append(' ').Append($y.ToString($invariant)).Append([char]10)
+            }
+            [byte[]]$batch = $codec.GetBytes($sb.ToString())
+            $batchHash = Get-Sha $batch
+            if ($batch.Length -ne 980477 -or $batchHash -cne '9487da25cf0bd714688b1c6f5be02066ec4d58c17a314a2e5e56a66dfe44551c') {
+              throw 'Batch differs from pinned input.'
+            }
+            $si = [Diagnostics.ProcessStartInfo]::new($dst)
+            $si.UseShellExecute = $false
+            $si.CreateNoWindow = $true
+            $si.RedirectStandardInput = $true
+            $si.RedirectStandardOutput = $true
+            $si.RedirectStandardError = $true
+            $si.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
+            $si.WorkingDirectory = $work
+            $si.Environment.Clear()
+            $si.Environment['SystemRoot'] = $env:SystemRoot
+            # Fixed backing arrays bound capture; one surplus byte is enough to disprove either pin.
+            $out = [IO.MemoryStream]::new([byte[]]::new(448713),0,448713,$true,$true)
+            $err = [IO.MemoryStream]::new([byte[]]::new(1),0,1,$true,$true)
+            $out.SetLength(0)
+            $err.SetLength(0)
+            $child = [Diagnostics.Process]::Start($si)
+            try {
+              $readOut = $child.StandardOutput.BaseStream.CopyToAsync($out,8192)
+              $readErr = $child.StandardError.BaseStream.CopyToAsync($err,256)
+              $pipe = $child.StandardInput.BaseStream
+              $sent = $pipe.WriteAsync($batch,0,$batch.Length)
+              if (-not $sent.Wait(25000)) { throw 'Batch stdin write deadline exceeded.' }
+              $child.StandardInput.Close()
+              if (-not $child.WaitForExit(25000)) { throw 'Batch child exit deadline exceeded.' }
+              if (-not $readOut.Wait(5000) -or -not $readErr.Wait(5000)) { throw 'Batch output drain deadline exceeded.' }
+              $outHash = Get-Sha ($out.ToArray())
+              if ($child.ExitCode -ne 0 -or $err.Length -ne 0 -or $out.Length -ne 448712 -or
+                  $outHash -cne '084a56d49c732e2617d298a5f5d7604abd31bfcf499ee74c6a7c60129e0bbd4e') {
+                throw "Batch oracle mismatch: exit=$($child.ExitCode), stdout=$($out.Length) SHA-256=$outHash, stderr=$($err.Length)."
+              }
+              Write-Host "PASS BATCH 100000: fresh Windows-compiled calculator PE $appHash; stdin=$($batch.Length) SHA-256=$batchHash; stdout=$($out.Length) SHA-256=$outHash; stderr=$($err.Length); exit=$($child.ExitCode)."
+            } finally {
+              if (-not $child.HasExited) {
+                $child.Kill()
+                [void]$child.WaitForExit(5000)
+              }
+              $child.Dispose()
+              $out.Dispose()
+              $err.Dispose()
+            }
           } finally {
             Remove-Item -LiteralPath $work -Recurse -Force
           }
