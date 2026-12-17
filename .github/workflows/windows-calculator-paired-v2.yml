@@ -44,9 +44,9 @@ jobs:
                   [IO.File]::WriteAllBytes((Join-Path $sealed ($name + '.exe')),$bytes)
               } finally { $stream.Dispose(); $zip.Dispose() }
           }
-          PutFixture 'laju' 35328 'ce504f96b9a611a2b6528c814d42e555fb5c7a6e91ac0a278732fcdf8cf835b7' @'
+          PutFixture 'laju' 35328 '08d9cc953f203de207e50ecfe5b751dcca384724c7a2a37241b8fba6fea96802' @'
           H4sIAAAAAAACA+09C3hUxdV384Dw0F0gkQABAgQMIJCEZ3honriBAOEd0EpCHhCNSf6wCPhTTYhRU4yNYAr2QWO1rfWzP6m6
-          uEGpC9gSBDWi/kbRv0Et/02xbbBKeOn+89p7587Mnb0L2Pp/X5cvnL13Zs6cc+bMmTNnHrtgtXLFnyrl6j85mYpS+GAPw7su
+          uEGpC9gSBDWi/kbRv0Et/02xbbBKeOn+89p7587Mnb0L2Pr9X5cvnL13Zs6cc+bMmTNnHrtgtXLFnyrl6j85mYpS+GAPw7su
           ZZTSJwR82Qz+rleU2DAAHeRPUVJsCvkO8vhLahg6wF8Y/gqSbf5CfsA/G74qSgOgiX5uVpS8a8Cn8piiPCNJnugq2uwCcOcm
           QtBmnQ//JxaQMrGkMN+VT9IaCNxqzJeiKN6JlSQfFEwTgVVcvpSJFThfHuEVCk15UJBvM86HUHhJvocF+dZu2IBohXS1meqN
           V/n35zvxcdZ8vt555OBlH/hE9axWlMSjvqi/gxZy1nrtD4SB/uOsO+isj3r3h4qSmejNrr/uOviuPvzwqzApIy7WF9Xuz/6e
@@ -143,18 +143,18 @@ jobs:
           L2a//xUqmZWJBG8+bVG/fNV4QIj+QaRDO/HeGeacrskeDFuo6YoATxVdpeVJu+o8aSSWCiWqZw+RjT4WarRuwzJU+rjRfWLO
           e4YE2R6SKOOtf6IrXCOuEP4CRVAVSi606/qMrtDk4tvRwVYomW1c+htdocnhzheVICuUbApe1k1dXG0sJbnDfvdByQAapXAW
           AfsQ9j6ZmysqizZsKCkvi3WVl8eWlpetW3RPUWVxafmm9PyysnJXbGHJPSWFRbFrt8TeW1RZnlV2T35pSWFskVZOgMHaqyDr
-          +af+/m9KA/WwA/9OdS71zgHeRYN3bdS7WPCu4TH8PWEHhjfvMOJdQp4rCWwgcA+BzxG4n8A3CfyEwHME9tiJYTSB4wicTeC8
-          ncZ6V5Pnip3W+P//Tv/VfuZnLlmYmT05aWJhKYzuKsuXZi7RnxTl1ows+hH+LuvmEldOZXlBEfqh71uLXAvKCzeWFjnzywpL
-          i1bCHEuL/BkyKkpSN+VXFpWB7+nlZeQ3ztMri/JdRRkl+aXl67LKCksqiwpcOfmV+Xfj0uvLN60sKSss36QQ/KBw/jqEGjzN
-          L9qy1AWKw1+K3YBxUBmUZZX5ZRtKQTp5Cd9llGyoyHcVrKfzZRRtcFWWb9Eqyinf4Fq8scSlFwNcZJSuy3IV3b0MkE1qBwzN
-          La/USt2q5cF8lxXSdWA+5wK+/VyuRDWXFrmKFq29Ezz/63//2xvRino2XnN8U/kCwXQlXylVCpSN4P98xaWUK5XgbV9lqVKk
-          rANPRUqsslzJIrMqBaVFKG7FrqxWfL5tSqayWakAZYqUDeBfCSjht2rbImw58Lfj+yoDlX1KJMjh81Xr5BBcCQjXbQjXEoQF
-          UuLicKQAHMOUYoTDv7XTRnCUKONBHUdBWpWSbkibSdJeR2m/M6StJ2nHUNpoQ9qPSNpxlNbN1FeD0t5AadOZ+nDamyhtBlMf
-          TnsLpSUz9eG0NpT2PlPfz1Da2yhtClMfTjuB0qYy9eG0d1DaNKY+nPYuSoM/vE3X9xJKew+lJTL14bT/RmlJTH047X2UNpmp
-          D6e1o7TxDH9vo7QPcNooY3047UOUlsDUh9NOojTsEtu0+nDaRygNezjp942eNH1G8rgpU6dNSEyaPH5NwsQ5on6CPD5jSjqf
-          K11JAEgALoBSlo8af7T848YrEyb679pR7rv6rj2Hxne1H6v8ow/oNuOUfzn/4/8Z9lNoEanPUWBljgGL0QZ6VTvQvO/cxwEa
-          CJ7B8GJ4Fvw5vBjG9Qe+nhfDmAGgrbwYro8EfqMXw7/DVXYvhiOA+53nxXAj+KvwKv/+fMc/tjCbEnaIeU6jnnuEKj3SQvJs
-          FeQZTKp72nYZ8/+Cyo/S+5njY57//fnXfv4PJO6SVgCKAAA=
+          +af+/m9OA/WwA/9O9XrqnQO8iwbvOqh3seBdw2NifAk7MLx5h/H9EvJcSWADgXsIfI7A/QS+SeAnBJ4jsMdODKMJHEfgbALn
+          7TTWu5o8V+z8/0Hvtf7Mz1yyMDN7ctLEwlIY3VWWL81coj8pyq0ZWfQj/F3WzSWunMrygiL0Q9+3FrkWlBduLC1y5pcVlhat
+          hDmWFvkzZFSUpG7KrywqA9/Ty8vIb5ynVxblu4oySvJLy9dllRWWVBYVuHLyK/PvxqXXl29aWVJWWL5JIfhB4fx1CDV4ml+0
+          ZakLFIe/FLsB46AyKMsq88s2lIJ08hK+yyjZUJHvKlhP58so2uCqLN+iVZRTvsG1eGOJSy8GuMgoXZflKrp7GSCb1A4Ymlte
+          qZW6VcuD+S4rpOvAfM4FfPu5XIlqLi1yFS1aeyd4/tf//rc3ohX1bLzm+KbyBYLpSr5SqhQoG8H/+YpLKVcqwdu+ylKlSFkH
+          noqUWGW5kkVMiILSIhS3YldWKz7fNiVT2axUgDJFygbwrwSU8Fu1bRG2HPjb8X2Vgco+JRLk8PmqKXOEcSUgXLchXEsQFkiJ
+          i8ORAnAMU4oRDv/WThvBUaKMB3UcBWlVSrohbSZJex2l/c6Qtp6kHUNpow1pPyJpx1FaN1NfDUp7A6VNZ+rDaW+itBlMfTjt
+          LZSWzNSH09pQ2vtMfT9DaW+jtClMfTjtBEqbytSH095BadOY+nDauygN/vA2Xd9LKO09lJbI1IfT/hulJTH14bT3Udpkpj6c
+          1o7SxjP8vY3SPsBpo4z14bQPUVoCUx9OO4nSsEts0+rDaR+hNOzhpN83etL0GcnjpkydNiExafL4NQkT54j6CfL4jCnpfK50
+          JQEgAbgASlk+avzR8o8br0yY6L9rR7nv6rv2HBrf1X6s8o8+oNuMU/7l/I//Z9hPoUWkPkeBlTkGLEYb6FXtQPO+cx8HaCB4
+          BsOL4Vnw5/BiGNcf+HpeDGMGgLbyYrg+UlFSvBj+Ha6yezEcAdzvPC+GG8FfhVf59+c7/rGF2ZSwQ8xzGvXcI1TpkRaSZ6sg
+          z2BS3dO2y5j/F1R+lN7PHB/z/O/Pv/bzf6mf7AwAigAA
           '@
           PutFixture 'rust' 19968 '6de2df68d7654b19383c985bad0a3413d0de3ebfc9e3e6435e049b2196063995' @'
           H4sIAAAAAAACA+18C3gT15XwjCTbsjGMDXYgAYogItiAjeSnRCFhQCJ3YJQ4ARJInMQO2MEbwK4tAWkTaiMZPFUEbJs/Tfpa
@@ -416,7 +416,7 @@ jobs:
           
           KEYS='C~%/789*456-123+_0.='
           LABELS=('C','±','%','÷','7','8','9','×','4','5','6','−','1','2','3','+','⌫','0','.','=')
-          EXPECTED={'laju':(35328,'ce504f96b9a611a2b6528c814d42e555fb5c7a6e91ac0a278732fcdf8cf835b7'),
+          EXPECTED={'laju':(35328,'08d9cc953f203de207e50ecfe5b751dcca384724c7a2a37241b8fba6fea96802'),
                     'rust':(19968,'6de2df68d7654b19383c985bad0a3413d0de3ebfc9e3e6435e049b2196063995')}
           SCENES=(('clear','','','0'),
                   ('equation','2+3*4=','2 + 3 × 4 =','14'),
@@ -500,6 +500,24 @@ jobs:
               return handles
           def press(handles,trace):
               for key in trace:send(handles[key],0xF5)
+          def display_crops(raw,width,height):
+              # Shared 206x242 dialog-unit layout. Sample only the interiors
+              # of the two Edit controls, not the borders or surrounding labels.
+              crops={}
+              for name,(x0,y0,x1,y1) in (
+                  ('expression_interior',(13,24,193,42)),
+                  ('result_interior',(13,65,193,93)),
+              ):
+                  x0,x1=round(width*x0/206),round(width*x1/206)
+                  y0,y1=round(height*y0/242),round(height*y1/242)
+                  content=b''.join(raw[(y*width+x0)*4:(y*width+x1)*4] for y in range(y0,y1))
+                  crops[name]=hashlib.sha256(content).hexdigest()
+              return crops
+          
+          def scene_diversity(shots):
+              return {key:len({shot[key] for shot in shots.values()}) for key in
+                      ('sha256','expression_interior','result_interior')}
+          
           def screenshot(h,path):
               # PRINTWINDOW captures only our app's Win32 client, never desktop/session contents.
               rc=w.RECT()
@@ -519,7 +537,8 @@ jobs:
                   if len(set(raw))<=5:raise RuntimeError('Blank frame')
                   raw[3::4]=b'\xff'*(size//4)
                   path.write_bytes(struct.pack('<2sIHHI',b'BM',54+size,0,0,54)+header+raw)
-                  return {'w':width,'h':height,'sha256':hashlib.sha256(raw).hexdigest()}
+                  return {'w':width,'h':height,'sha256':hashlib.sha256(raw).hexdigest(),
+                          **display_crops(raw,width,height)}
               finally:
                   select(image_dc,old);delete(image);delete_dc(image_dc);release(h,hwnd_dc)
           
@@ -604,9 +623,14 @@ jobs:
                   for scene,*_ in SCENES:
                       sheet(out/'laju'/(scene+'.bmp'),out/'rust'/(scene+'.bmp'),out/(scene+'-LEFT-Laju-RIGHT-Rust.png'))
                   differences=[s[0] for s in SCENES if proofs['laju']['screens'][s[0]]!=proofs['rust']['screens'][s[0]]]
-                  write(out,'parity',{'pixel_match':not differences,'different_scenes':differences,'apps':proofs})
-                  if differences or proofs['laju']['windows_dpi']!=proofs['rust']['windows_dpi']:
-                      raise RuntimeError(f'Pixel/DPI parity failed: {differences}; no comparative metrics emitted.')
+                  scene_counts={n:scene_diversity(proof['screens']) for n,proof in proofs.items()}
+                  stale=[n for n,counts in scene_counts.items() if any(v!=len(SCENES) for v in counts.values())]
+                  dpi=[proof['windows_dpi'] for proof in proofs.values()]
+                  same_dpi=all(dpi) and len(set(dpi))==1
+                  write(out,'parity',{'pixel_match':not differences,'different_scenes':differences,'apps':proofs,
+                                      'same_dpi':same_dpi,'scene_counts':scene_counts,'inactive_visual_arms':stale})
+                  if differences or not same_dpi or stale:
+                      raise RuntimeError(f'Visual parity failed: different scenes={differences}, DPI={dpi}, stale arms={stale}; no metrics.')
                   order=['laju','rust']*12;random.Random(42).shuffle(order);raw=[];controls_same_arm=[]
                   for n in ('laju','rust','rust','laju'):run(apps[n]) # bare process warmup, excluded
                   for first in order:
