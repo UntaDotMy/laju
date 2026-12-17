@@ -1,0 +1,155 @@
+name: Windows GUI prerequisite smoke
+on:
+  push:
+    branches: [verify/windows-gui-prerequisite]
+
+permissions: {}
+
+jobs:
+  native-win64:
+    runs-on: windows-2025
+    timeout-minutes: 7
+    steps:
+      - name: Check application PE and native dialog callback
+        shell: pwsh
+        # Only the generated 4 KiB application probe is packed below.
+        # No compiler, seed, host adapter, secrets, or checkout are involved.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class GuiProbe {
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; }
+            public delegate bool EnumProc(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder b, int n);
+            [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h,int id);
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out RECT r);
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern bool PostMessageW(IntPtr h,uint m,IntPtr w,IntPtr l);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageTimeoutW")]
+            static extern IntPtr TextMsg(IntPtr h,uint m,IntPtr w,StringBuilder l,uint f,uint ms,out UIntPtr result);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageTimeoutW")]
+            public static extern IntPtr Call(IntPtr h,uint m,IntPtr w,IntPtr l,uint f,uint ms,out UIntPtr result);
+            public static string Class(IntPtr h) {
+              var b = new StringBuilder(100);
+              return GetClassNameW(h,b,b.Capacity) == 0 ? "" : b.ToString();
+            }
+            public static IntPtr Find(uint id) {
+              IntPtr found=IntPtr.Zero;
+              EnumWindows((h,l) => {
+                uint pid;
+                GetWindowThreadProcessId(h,out pid);
+                if (pid == id && IsWindowVisible(h) && Class(h) == "#32770") {
+                  found=h; return false;
+                }
+                return true;
+              },IntPtr.Zero);
+              return found;
+            }
+            public static string Text(IntPtr h) {
+              var b = new StringBuilder(128);
+              UIntPtr result;
+              if (TextMsg(h,13,(IntPtr)b.Capacity,b,2,1500,out result)==IntPtr.Zero)
+                throw new Exception("WM_GETTEXT timed out");
+              return b.ToString();
+            }
+          }
+          '@
+          if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
+            throw 'Expected Windows x64'
+          }
+          $payload = @'
+          H4sIAAAAAAACA+1WzWsTURCfLWlR+7HbQ6AHwS2K9hSatIiCh1izmNRUQmqp6CVrdimrm0SSrUTwkJhE8FDwIvgXePAqiPUgKwrqTfwL9O6hR81l/b23b5u0URG1SEkGXubrN/Pm7ezbydIV+mOq0d9TRiMy7g3vsG3RURodgsDWIWFUxCKKS4EO/4hwB5xyWCFfhFsKggLWq+8QiVSiM916nGjqH5yzhrynfuGPOGbVAfe6zhaco6u0XMQydEcXflXwkZ04lOxGygLHcswKfqAHF4/c9HFTwsDzjf0AV/VxPEVG4CZ6cTSgfUXJxpeZ6HsvfAfvXLLlys3TzHj/VXIj/PkIkRZ10xvjMWZ7mzimRhfxhoZzAtsah32TZfHC87DJo5uLXDnBFZa63lZwBeXmYdjr7Ukus+vVaCtyswAh6iYbb2Zep+rfWG65NQfbCwM/6Y3h3DRL1paJsNlDV37mY882vkpycxIYSENy83gnTRD5mEe6uyOjH73wUxifS/zksPR9/+NqR3ZV/zt1ucv2AfIj9efxn4RvaxdGmfb5rOCZ6b2Jv6BlL2rpuVjEsG2mryxr2Y7GSKtaTqZcypuVCtfPm85SyVi3zaReNGxzdXfGhKXbpbWFUjVVNKyymXcyelkvdGDLppOw11KOWbiET3ZPOGlFw0+xL/rv0rsHtD1qXlKa8zTpdJ3WMWBWyaIinaR5yBUqUIlukAnEQVoGX4NuwrNCKf5/oM4mA0b2GD3BcDDJ8+pdo973qfCNkQHfXeGQSBK+GAbIBHTPq9E51GBTHlXYkBy+K0dzbBbYGLBDAmujkso2ZkC/S1k8Mx3duI2+3EKvdfA8f/I2XQPPo997SaxzFt/FRBX/p4a+Jozqq4p/Oxn3lOCmDqgfSApJFFoYPId+pe+QKpn5ABAAAA==
+          '@
+          $zip = [System.IO.MemoryStream]::new([Convert]::FromBase64String($payload))
+          $str = [System.IO.Compression.GZipStream]::new($zip, [System.IO.Compression.CompressionMode]::Decompress)
+          $bytes = [byte[]]::new(4096)
+          $offset = 0
+          while ($offset -lt 4096) {
+            $received = $str.Read($bytes,$offset,4096-$offset)
+            if ($received -le 0) { throw 'Truncated fixture' }
+            $offset += $received
+          }
+          if ($str.ReadByte() -ne -1) { throw 'Oversized fixture' }
+          $str.Dispose()
+          $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+          if ($hash -ne '114cd3c5858ae9cadf56344215b28f6d185870d82f0ba486604bca14d366f022') {
+            throw ('Wrong fixture SHA-256: ' + $hash)
+          }
+          $work = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid())
+          $null = New-Item -ItemType Directory -Path $work
+          $exe = Join-Path $work 'probe.exe'
+          [IO.File]::WriteAllBytes($exe,$bytes)
+          $start = [Diagnostics.ProcessStartInfo]::new($exe)
+          $start.UseShellExecute = $false
+          $start.WorkingDirectory = $work
+          $start.Environment.Clear()
+          $start.Environment['SystemRoot'] = $env:SystemRoot
+          $p = [Diagnostics.Process]::Start($start)
+          try {
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            $window = [IntPtr]::Zero
+            do {
+              if ($p.HasExited) { throw ('Program exited before opening a dialog: ' + $p.ExitCode) }
+              $window = [GuiProbe]::Find([uint32]$p.Id)
+              if ($window -ne [IntPtr]::Zero) { break }
+              Start-Sleep -Milliseconds 75
+            } while ($timer.ElapsedMilliseconds -lt 12000)
+            if ($window -eq [IntPtr]::Zero) { throw 'No visible native dialog on this runner desktop' }
+            $status = [GuiProbe]::GetDlgItem($window,100)
+            $edit = [GuiProbe]::GetDlgItem($window,101)
+            $calculate = [GuiProbe]::GetDlgItem($window,1)
+            $close = [GuiProbe]::GetDlgItem($window,2)
+            if ([GuiProbe]::Class($status) -ne 'Static' -or [GuiProbe]::Class($edit) -ne 'Edit' -or
+                [GuiProbe]::Class($calculate) -ne 'Button' -or [GuiProbe]::Class($close) -ne 'Button') {
+              throw 'Expected native dialog controls missing'
+            }
+            if ([GuiProbe]::Text($window) -ne 'Laju Win64 smoke' -or
+                [GuiProbe]::Text($calculate) -ne 'Calculate' -or [GuiProbe]::Text($close) -ne 'Close' -or
+                [GuiProbe]::Text($status) -ne 'Ready via callback') {
+              throw 'Wrong label or startup slot/callback failed'
+            }
+            $messageResult = [UIntPtr]::Zero
+            if ([GuiProbe]::Call($calculate,0xf5,[IntPtr]::Zero,[IntPtr]::Zero,2,1500,[ref]$messageResult) -eq [IntPtr]::Zero) {
+              throw 'Native button BM_CLICK timed out'
+            }
+            if ([GuiProbe]::Text($status) -ne 'Clicked via callback') {
+              throw 'Native Calculate button did not run WM_COMMAND callback'
+            }
+            try {
+              Add-Type -AssemblyName System.Drawing
+              $rect = [GuiProbe+RECT]::new()
+              if (-not [GuiProbe]::GetWindowRect($window,[ref]$rect)) { throw 'Cannot measure dialog' }
+              $bitmap = [Drawing.Bitmap]::new($rect.R-$rect.L,$rect.B-$rect.T)
+              $g = [Drawing.Graphics]::FromImage($bitmap)
+              $dc = $g.GetHdc()
+              try { $painted = [GuiProbe]::PrintWindow($window,$dc,2) }
+              finally { $g.ReleaseHdc($dc); $g.Dispose() }
+              if (-not $painted) { throw 'PrintWindow could not capture this runner desktop' }
+              $png = Join-Path $env:RUNNER_TEMP 'laju-win64-probe.png'
+              $bitmap.Save($png,[Drawing.Imaging.ImageFormat]::Png)
+              $bitmap.Dispose()
+              Write-Host ('Window-only render SHA-256: ' + (Get-FileHash $png).Hash)
+            } catch {
+              Write-Warning ('Runner screenshot not available: ' + $_.Exception.Message)
+            }
+            if (-not [GuiProbe]::PostMessageW($window,0x10,[IntPtr]::Zero,[IntPtr]::Zero)) { throw 'Post WM_CLOSE failed' }
+            if (-not $p.WaitForExit(6000) -or $p.ExitCode -ne 0) { throw 'WM_CLOSE did not close cleanly' }
+            Write-Host ('Native Windows x64 GUI pass: visible dialog, 4 controls, startup ABI, BM_CLICK => WM_COMMAND, WM_CLOSE => success; ' + $hash)
+          } finally {
+            if (-not $p.HasExited) { $p.Kill(); $null = $p.WaitForExit(3000) }
+            $p.Dispose()
+          }
+      - name: Keep the probe window image
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: laju-win64-probe
+          path: ${{ runner.temp }}/laju-win64-probe.png
+          if-no-files-found: warn
+          retention-days: 7

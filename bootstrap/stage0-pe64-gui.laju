@@ -1,0 +1,250 @@
+// Win64 GUI smoke target. A restricted opt-in intrinsic, not general FFI.
+fn gui_text(source: &[u8], b: &mut Build) usize {
+    expect(source, b, 34);
+    let start: usize = b.cursor;
+    while !b.bad && peek(source, b) != 34 {
+        let c: u8 = peek(source, b);
+        if c < 32 || c > 126 || c == 92 || b.cursor - start == 48 {
+            b.bad = true; return start;
+        }
+        b.cursor = b.cursor + 1;
+    }
+    if b.cursor == start { b.bad = true; return start; }
+    b.cursor = b.cursor + 1;
+    return start;
+}
+
+fn gui_wide(out: &mut [u8], at: usize, text: &[u8]) usize {
+    var i: usize = 0;
+    while i < text.len {
+        pe_put16(out, at + 2 * i, text[i] as u32);
+        i = i + 1;
+    }
+    return at + (i + 1) * 2;
+}
+
+fn gui_source_wide(out: &mut [u8], at: usize, source: &[u8], start: usize) usize {
+    var i: usize = 0;
+    while source[start + i] != 34 {
+        pe_put16(out, at + 2 * i, source[start + i] as u32);
+        i = i + 1;
+    }
+    return at + (i + 1) * 2;
+}
+
+fn gui_control(out: &mut [u8], at: usize, style: u32, xy: u32, size: u32,
+               id: u32, class: u32, text: &[u8]) usize {
+    let aligned: usize = ((at + 3) / 4) * 4;
+    pe_put32(out, aligned, style);
+    pe_put32(out, aligned + 8, xy); // x and y as two words
+    pe_put32(out, aligned + 12, size); // cx and cy as two words
+    pe_put16(out, aligned + 16, id);
+    pe_put16(out, aligned + 18, 0xffff);
+    pe_put16(out, aligned + 20, class);
+    let extra: usize = gui_wide(out, aligned + 22, text);
+    return extra + 2; // no creation data
+}
+
+fn gui_dialog(out: &mut [u8], source: &[u8], title: usize, initial: usize, clicked: usize) {
+    pe_put32(out, 0x800, 0x90c800c0); // popup, visible, caption, sysmenu, modal frame, font
+    pe_put16(out, 0x808, 4); // EDIT, STATIC, two BUTTONs
+    pe_put16(out, 0x80e, 190);
+    pe_put16(out, 0x810, 76);
+    let font: usize = gui_source_wide(out, 0x816, source, title);
+    pe_put16(out, font, 9);
+    let edit: usize = gui_wide(out, font + 2, "Segoe UI");
+    let status: usize = gui_control(out, edit, 0x50810080, 0x000c000a, 0x000e00aa, 101, 0x81, "");
+    let calculate: usize = gui_control(out, status, 0x50000000, 0x0020000a, 0x000c00aa, 100, 0x82, "");
+    let close: usize = gui_control(out, calculate, 0x50010001, 0x0032000a, 0x000e0040, 1, 0x80, "Calculate");
+    let end: usize = gui_control(out, close, 0x50010000, 0x00320052, 0x000e0032, 2, 0x80, "Close");
+    let initial_end: usize = gui_source_wide(out, 0xa00, source, initial);
+    let clicked_end: usize = gui_source_wide(out, 0xa80, source, clicked);
+}
+
+fn gui_import(out: &mut [u8], ilt: usize, iat: usize, name: usize, spelling: &[u8]) {
+    pe_put32(out, 0x600 + ilt, (0x2000 + name) as u32);
+    pe_put32(out, 0x600 + iat, (0x2000 + name) as u32);
+    pe_put_bytes(out, 0x602 + name, spelling);
+}
+
+fn gui_header(out: &mut [u8], length: usize, callback: usize) {
+    pe_put16(out, 0, 0x5a4d);
+    pe_put32(out, 0x3c, 0x80);
+    pe_put32(out, 0x80, 0x4550);
+    pe_put16(out, 0x84, 0x8664);
+    pe_put16(out, 0x86, 5);
+    pe_put16(out, 0x94, 0xf0);
+    pe_put16(out, 0x96, 0x23); // deterministic fixed-base experiment
+    pe_put16(out, 0x98, 0x20b);
+    pe_put32(out, 0x9c, 0x200);
+    pe_put32(out, 0xa0, 0xa00);
+    pe_put32(out, 0xa8, 0x1000);
+    pe_put32(out, 0xac, 0x1000);
+    pe_put32(out, 0xb0, 0x40000000);
+    pe_put32(out, 0xb4, 1);
+    pe_put32(out, 0xb8, 0x1000);
+    pe_put32(out, 0xbc, 0x200);
+    pe_put16(out, 0xc0, 6);
+    pe_put16(out, 0xc8, 6);
+    pe_put32(out, 0xd0, 0x6000);
+    pe_put32(out, 0xd4, 0x400);
+    pe_put16(out, 0xdc, 2); // Windows GUI, deliberately not CUI
+    pe_put16(out, 0xde, 0x100); // NX_COMPAT
+    pe_put32(out, 0xe0, 0x100000);
+    pe_put32(out, 0xe8, 0x1000);
+    pe_put32(out, 0xf0, 0x100000);
+    pe_put32(out, 0xf8, 0x1000);
+    pe_put32(out, 0x104, 16);
+    pe_put32(out, 0x110, 0x2000);
+    pe_put32(out, 0x114, 60);
+    pe_put32(out, 0x120, 0x4000);
+    pe_put32(out, 0x124, 24);
+    pe_put32(out, 0x168, 0x2080);
+    pe_put32(out, 0x16c, 56);
+    pe_section(out, 0x188, ".text", length, 0x1000, 0x200, 0x400, 0x60000020);
+    pe_section(out, 0x1b0, ".idata", 0x200, 0x2000, 0x200, 0x600, 0xc0000040);
+    pe_section(out, 0x1d8, ".rdata", 0x400, 0x3000, 0x400, 0x800, 0x40000040);
+    pe_section(out, 0x200, ".pdata", 24, 0x4000, 0x200, 0xc00, 0x40000040);
+    pe_section(out, 0x228, ".xdata", 8, 0x5000, 0x200, 0xe00, 0x40000040);
+
+    pe_put32(out, 0x600, 0x2040); pe_put32(out, 0x60c, 0x20c0); pe_put32(out, 0x610, 0x2080);
+    pe_put32(out, 0x614, 0x2058); pe_put32(out, 0x620, 0x20d0); pe_put32(out, 0x624, 0x2098);
+    pe_put_bytes(out, 0x6c0, "KERNEL32.dll");
+    pe_put_bytes(out, 0x6d0, "USER32.dll");
+    gui_import(out, 0x40, 0x80, 0xe0, "ExitProcess");
+    gui_import(out, 0x48, 0x88, 0xf0, "GetModuleHandleW");
+    gui_import(out, 0x58, 0x98, 0x110, "DialogBoxIndirectParamW");
+    gui_import(out, 0x60, 0xa0, 0x130, "SetDlgItemTextW");
+    gui_import(out, 0x68, 0xa8, 0x150, "EndDialog");
+
+    pe_put32(out, 0xc00, 0x1000); pe_put32(out, 0xc04, callback as u32); pe_put32(out, 0xc08, 0x5000);
+    pe_put32(out, 0xc0c, callback as u32); pe_put32(out, 0xc10, (0x1000 + length) as u32); pe_put32(out, 0xc14, 0x5000);
+    pe_put32(out, 0xe00, 0x00010401); pe_put16(out, 0xe04, 0x4204); // UWOP_ALLOC_SMALL, 40 bytes
+}
+
+fn gui_rip(b: &mut Build, code: &mut [u8], target: usize) {
+    // All IAT/rdata references are forward and within this fixed layout.
+    let next: usize = 0x1000 + b.next - 888 + 4;
+    if target < next || target - next > 2147483647 { b.bad = true; return; }
+    immediate(b, code, (target - next) as u32);
+}
+
+fn gui_call(b: &mut Build, code: &mut [u8], target: usize) {
+    emit(b, code, 0xff); emit(b, code, 0x15);
+    gui_rip(b, code, target); // call qword [rip + IAT]
+}
+
+fn gui_exit(b: &mut Build, code: &mut [u8], status: u32) {
+    emit(b, code, 0xb9); immediate(b, code, status);
+    gui_call(b, code, 0x2080);
+    emit(b, code, 0x0f); emit(b, code, 0x0b); // ud2 if ExitProcess returns
+}
+
+fn gui_callback_return(b: &mut Build, code: &mut [u8]) {
+    immediate(b, code, 0x28c48348); emit(b, code, 0xc3);
+}
+
+fn gui_label(b: &mut Build, code: &mut [u8], target: usize) {
+    emit(b, code, 0xba); immediate(b, code, 100); // EDX: STATIC control ID
+    emit(b, code, 0x4c); emit(b, code, 0x8d); emit(b, code, 0x05); gui_rip(b, code, target);
+    gui_call(b, code, 0x20a0); // RCX: preserved HWND; R8: UTF-16 text
+    emit(b, code, 0x85); emit(b, code, 0xc0); // normalize BOOL to full pointer-sized INT_PTR
+    immediate(b, code, 0x0fc0950f); emit(b, code, 0xb6); emit(b, code, 0xc0);
+    gui_callback_return(b, code);
+}
+
+fn gui_code(b: &mut Build, code: &mut [u8]) usize {
+    immediate(b, code, 0x28ec8348); // sub rsp,40: aligned, shadow space plus one stack argument
+    emit(b, code, 0x31); emit(b, code, 0xc9); gui_call(b, code, 0x2088); // GetModuleHandleW(NULL)
+    emit(b, code, 0x48); emit(b, code, 0x85); emit(b, code, 0xc0);
+    let no_module: usize = near_jump(b, code, 0x84);
+    emit(b, code, 0x48); emit(b, code, 0x89); emit(b, code, 0xc1); // RCX: module
+    emit(b, code, 0x48); emit(b, code, 0x8d); emit(b, code, 0x15); gui_rip(b, code, 0x3000); // RDX: template
+    emit(b, code, 0x45); emit(b, code, 0x31); emit(b, code, 0xc0); // R8D: no owner
+    emit(b, code, 0x4c); emit(b, code, 0x8d); emit(b, code, 0x0d); // R9: callback
+    let proc: usize = b.next; immediate(b, code, 0);
+    immediate(b, code, 0x2444c748); emit(b, code, 0x20); immediate(b, code, 0x4a31); // fifth: LPARAM
+    gui_call(b, code, 0x2098); // DialogBoxIndirectParamW
+    emit(b, code, 0x48); emit(b, code, 0x85); emit(b, code, 0xc0);
+    let dialog_error: usize = near_jump(b, code, 0x85);
+    gui_exit(b, code, 0);
+    patch_here(b, code, no_module); patch_here(b, code, dialog_error);
+    gui_exit(b, code, 74);
+
+    let callback: usize = b.next; // INT_PTR CALLBACK(HWND, UINT, WPARAM, LPARAM)
+    patch_branch(b, code, proc, callback);
+    immediate(b, code, 0x28ec8348);
+    emit(b, code, 0x81); emit(b, code, 0xfa); immediate(b, code, 0x110); // WM_INITDIALOG
+    let init: usize = near_jump(b, code, 0x84);
+    emit(b, code, 0x81); emit(b, code, 0xfa); immediate(b, code, 0x111); // WM_COMMAND
+    let command: usize = near_jump(b, code, 0x84);
+    emit(b, code, 0x83); emit(b, code, 0xfa); emit(b, code, 0x10); // WM_CLOSE
+    let close_message: usize = near_jump(b, code, 0x84);
+    emit(b, code, 0x31); emit(b, code, 0xc0); gui_callback_return(b, code); // FALSE
+
+    patch_here(b, code, init);
+    emit(b, code, 0x49); emit(b, code, 0x81); emit(b, code, 0xf9); immediate(b, code, 0x4a31);
+    let bad_callback: usize = near_jump(b, code, 0x85);
+    gui_label(b, code, 0x3200);
+
+    patch_here(b, code, command);
+    immediate(b, code, 0x01f88341); // R8D == IDOK | BN_CLICKED
+    let click: usize = near_jump(b, code, 0x84);
+    immediate(b, code, 0x02f88341); // IDCANCEL
+    let close_button: usize = near_jump(b, code, 0x84);
+    patch_here(b, code, bad_callback);
+    emit(b, code, 0x31); emit(b, code, 0xc0); gui_callback_return(b, code);
+
+    patch_here(b, code, click);
+    gui_label(b, code, 0x3280);
+    patch_here(b, code, close_message); patch_here(b, code, close_button);
+    emit(b, code, 0x31); emit(b, code, 0xd2); // EndDialog(HWND, 0)
+    gui_call(b, code, 0x20a8);
+    emit(b, code, 0xb8); immediate(b, code, 1);
+    gui_callback_return(b, code);
+    return 0x1000 + callback - 888;
+}
+
+fn pe_gui_probe(source: &[u8], code: &mut [u8], out: &mut [u8]) i32 {
+    var b: Build = Build {
+        cursor: 0, word_start: 0, word_size: 0, next: 888,
+        limit: 1400, locals: 0, mutable_locals: 0, buffered_stdio: false,
+        functions: 0, stack: 0, depth: 0, bad: false,
+        known_i32: false, known_value: 0, parameters: 0,
+        first_parameter_start: 0, first_parameter_size: 0,
+        second_parameter_start: 0, second_parameter_size: 0,
+    };
+    keyword(source, &mut b, "fn"); keyword(source, &mut b, "main");
+    expect(source, &mut b, 40); expect(source, &mut b, 41);
+    keyword(source, &mut b, "i32"); expect(source, &mut b, 123);
+    keyword(source, &mut b, "return"); keyword(source, &mut b, "std");
+    expect(source, &mut b, 58); expect(source, &mut b, 58);
+    keyword(source, &mut b, "win32_dialog_probe");
+    if b.bad { return 0; } // Not this opt-in declaration. Do not change the console path.
+    if source.len > 65536 || code.len < 1400 || out.len < 4096 { return -1; }
+    expect(source, &mut b, 40);
+    let title: usize = gui_text(source, &mut b);
+    expect(source, &mut b, 44);
+    let initial: usize = gui_text(source, &mut b);
+    expect(source, &mut b, 44);
+    let clicked: usize = gui_text(source, &mut b);
+    expect(source, &mut b, 41); expect(source, &mut b, 59); expect(source, &mut b, 125);
+    space(source, &mut b);
+    if b.bad || b.cursor != source.len { return -1; }
+    let callback: usize = gui_code(&mut b, code);
+    if b.bad { return -1; }
+    var i: usize = 0;
+    while i < 4096 { out[i] = 0; i = i + 1; }
+    let length: usize = b.next - 888;
+    gui_header(out, length, callback);
+    gui_dialog(out, source, title, initial, clicked);
+    i = 0;
+    while i < length { out[0x400 + i] = code[888 + i]; i = i + 1; }
+    return 4096;
+}
+
+pub fn compile_standalone(source: &[u8], scratch: &mut [u8], out: &mut [u8]) i32 {
+    let gui: i32 = pe_gui_probe(source, scratch, out);
+    if gui != 0 { return gui; }
+    return compile_standalone_pe64_computed(source, scratch, out);
+}
