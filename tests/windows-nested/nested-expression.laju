@@ -1,0 +1,14 @@
+fn add(left:i32, right:i32) i32 {
+    return left + right;
+}
+fn triple(value:i32) i32 {
+    return value * 3;
+}
+fn combined(value:i32) i32 {
+    return 5 + add(triple(value + 1), add(value + 2, 3)) * 2;
+}
+fn main() i32 {
+    let input:i32 = std::read_stdin_byte();
+    let result:i32 = combined(input);
+    return std::write_stdout_byte(result);
+}

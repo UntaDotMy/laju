@@ -305,7 +305,7 @@ unwind entries for all frames before enabling helpers; deterministic
 call fixups can be resolved after function offsets are final. This
 milestone does not claim calculator or release support.
 
-## Direct helper calls with Win64 frames
+## Initial direct helper calls with Win64 frames
 
 The computed target accepts up to eight helpers before `main`, taking
 zero, one, or two explicitly typed `i32` parameters and returning one
@@ -344,10 +344,50 @@ The external verifier SHA-256 is
 LAJU_CHECKOUT=/path/to/helper/laju python3 /path/to/external/verify_stage0_pe64_helpers.py /path/to/seed-prototype --export /path/to/empty/export
 ```
 
-The 191-line calculator uses 18 helpers, not eight. It needs calls
+The 191-line calculator uses 18 helpers, more than the initial eight. It needs calls
 inside expressions, comparisons, assignments and other helper
 bodies; parenthesized arithmetic; nested typed `if` expressions;
 nested loops and the remaining comparison operators; repeated
 buffered stdin/stdout, flushing, and byte and string stderr output.
 Those items and a Windows-hosted calculator parity run are separate
 gates. See [fixture expectations](../tests/windows-helpers/README.md).
+
+## Nested calls and capacity for twenty helpers
+
+This stage accepts up to 20 prior helper declarations, each with zero
+to two `i32` args, and main as the final function. Helpers may call
+earlier helpers; calls also work in expression operands, comparisons,
+assignments, and other arguments. Unknown, forward, recursive,
+shadowed, or wrong-arity calls reject. Argument evaluation is left to
+right. Helper bodies still return one arithmetic expression; general
+parenthesized expressions and expanded control flow are out of scope.
+
+Depth zero uses the existing Windows spill slots. Nested argument
+expressions get independent 16-byte slots above both locals and I/O.
+Four active nested argument spill levels are allowed; an otherwise
+complete initializer or return call can use the legacy depth-zero
+slots as its enclosing call. The maximum fixed frame is 184 bytes.
+A layout replay selects the 7-byte Win64 prolog and
+`UWOP_ALLOC_LARGE` for only the functions that need more than 120
+bytes; narrow functions retain their previous encodings. Branch,
+direct call, and import fixups use the final layout. The runtime
+function table remains source-order/ascending with one unwind record
+per function. No transient pushes or nonvolatile register borrowing.
+
+Both Linux-native compiler builds matched
+`e52427b0fd5fafe561b193e4c836623bab9c04f1ce64dbe0f8acbd1e07e0893e`;
+the common source/adapter hash is
+`645c070bf0bb1631763162a7e21d8449cd255a51dd84a2d3de6417cc03d2e039`.
+The Win64 ABI replay matched native Linux on 272 cases, including the
+20-helper and nested argument boundaries. Six shared invalid sources
+and two experimental capacity overflows were rejected, with three
+native failure/suffix buffer probes. Earlier Linux and Windows canary
+outputs were byte-identical, including the first helper milestone.
+
+The external verifier SHA-256 is
+`89d3c608d4e16cc909c1f74dbd1d902e60880d554faea4aa08587da8692c71cd`.
+See [the exact source fixtures](../tests/windows-nested/README.md).
+The 191-line calculator's 18 declared helpers fit the current count,
+but helper locals and statements, parentheses, nested loops/`if`
+expressions, remaining comparisons, buffered repeated I/O, stderr
+and flush still require separate integration and verification.

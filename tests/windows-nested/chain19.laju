@@ -1,0 +1,62 @@
+fn h0(value:i32) i32 {
+    return value;
+}
+fn h1(value:i32) i32 {
+    return h0(value) + 1;
+}
+fn h2(value:i32) i32 {
+    return h1(value) + 1;
+}
+fn h3(value:i32) i32 {
+    return h2(value) + 1;
+}
+fn h4(value:i32) i32 {
+    return h3(value) + 1;
+}
+fn h5(value:i32) i32 {
+    return h4(value) + 1;
+}
+fn h6(value:i32) i32 {
+    return h5(value) + 1;
+}
+fn h7(value:i32) i32 {
+    return h6(value) + 1;
+}
+fn h8(value:i32) i32 {
+    return h7(value) + 1;
+}
+fn h9(value:i32) i32 {
+    return h8(value) + 1;
+}
+fn h10(value:i32) i32 {
+    return h9(value) + 1;
+}
+fn h11(value:i32) i32 {
+    return h10(value) + 1;
+}
+fn h12(value:i32) i32 {
+    return h11(value) + 1;
+}
+fn h13(value:i32) i32 {
+    return h12(value) + 1;
+}
+fn h14(value:i32) i32 {
+    return h13(value) + 1;
+}
+fn h15(value:i32) i32 {
+    return h14(value) + 1;
+}
+fn h16(value:i32) i32 {
+    return h15(value) + 1;
+}
+fn h17(value:i32) i32 {
+    return h16(value) + 1;
+}
+fn h18(value:i32) i32 {
+    return h17(value) + 1;
+}
+fn main() i32 {
+    let input:i32 = std::read_stdin_byte();
+    let result:i32 = h18(input);
+    return std::write_stdout_byte(result);
+}
