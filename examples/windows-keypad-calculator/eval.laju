@@ -3,8 +3,8 @@
 // Every public error is returned as result text; no partial result is published.
 struct ReadState { cursor: usize, end: usize, depth: usize, error: i32, }
 
-fn scale() i64 { return 1000; }
-fn max_scaled() i64 { return 2147483647; }
+fn scale() i64 { return 1000000; }
+fn max_scaled() i64 { return 999999999999; }
 fn skip(src: &[u8], state: &mut ReadState) {
     while state.cursor < state.end {
         let c: u8 = src[state.cursor];
@@ -32,17 +32,20 @@ fn signed(n: i64, a: i64, b: i64) i64 {
     if (a < 0 && b > 0) || (a > 0 && b < 0) { return 0 - n; }
     return n;
 }
-fn times(a: i64, b: i64, s: &mut ReadState) i64 {
+fn product_scaled(a: i64, b: i64, factor: i64, s: &mut ReadState) i64 {
+    // denominator is 10^6 for multiplication, 10^8 for contextual percent.
+    // a,b <= 10^12-1. The largest whole*rhs term is below 10^18,
+    // and two modulo parts multiply below 10^16. These fit signed i64.
+    let denom: i64 = scale() * factor;
     let lhs: i64 = magnitude(a);
     let rhs: i64 = magnitude(b);
-    let whole: i64 = lhs / scale();
-    let frac: i64 = lhs % scale();
-    if whole != 0 && rhs > max_scaled() / whole {
-        s.error = 2; return 0;
-    }
-    let digit_product: i64 = frac * (rhs % scale());
-    var result: i64 = whole * rhs + frac * (rhs / scale()) + digit_product / scale();
+    let whole: i64 = lhs / denom;
+    let rem: i64 = lhs % denom;
+    let result: i64 = whole * rhs + rem * (rhs / denom) + (rem * (rhs % denom)) / denom;
     return check(signed(result, a, b), s);
+}
+fn times(a: i64, b: i64, s: &mut ReadState) i64 {
+    return product_scaled(a, b, 1, s);
 }
 fn over(a: i64, b: i64, s: &mut ReadState) i64 {
     if b == 0 { s.error = 3; return 0; }
@@ -51,7 +54,7 @@ fn over(a: i64, b: i64, s: &mut ReadState) i64 {
     let whole: i64 = lhs / rhs;
     if whole > max_scaled() / scale() { s.error = 2; return 0; }
     var remainder: i64 = lhs % rhs;
-    var place: i64 = 100;
+    var place: i64 = 100000;
     var result: i64 = whole * scale();
     while place > 0 {
         remainder = remainder * 10;
@@ -79,7 +82,7 @@ fn number(src: &[u8], s: &mut ReadState) i64 {
     n = n * scale();
     if peek(src, s) == 46 {
         s.cursor = s.cursor + 1;
-        var place: i64 = 100;
+        var place: i64 = 100000;
         while numeric(peek(src, s)) {
             if place == 0 { s.error = 1; return 0; }
             n = n + ((peek(src, s) as i64) - 48) * place;
@@ -177,7 +180,7 @@ fn show(val: i64, out: &mut [u8]) i32 {
     }
     if fraction != 0 {
         out[i] = 46; i = i + 1;
-        place = 100;
+        place = 100000;
         while fraction != 0 {
             out[i] = (fraction / place + 48) as u8;
             i = i + 1;
