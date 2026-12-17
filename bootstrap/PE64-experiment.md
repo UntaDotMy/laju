@@ -122,5 +122,45 @@ LAJU_CHECKOUT=/path/to/computed/laju python3 /path/to/external/verify_stage0_pe6
 This exercise does not validate the Windows loader or Windows unwinding.
 An external Windows check will accept only the two digests above, run
 each on Windows x64 and require the expected exit code and empty streams.
-No such Windows run of these computed images is claimed yet. The compiler
-still runs on Linux only.
+Both exact computed images [passed on Windows Server 2022 x64](https://github.com/UntaDotMy/laju/actions/runs/50073354536/job/154374408138). The compiler still runs on Linux only.
+
+## Windows stdout pilot (experimental)
+
+The computed target now accepts the terminal form
+`return std::write_stdout_byte(expr);`, optionally after the same local
+and loop. This form writes one raw byte to inherited stdout. The value
+must be in 0–255. A successful write exits 0; arithmetic overflow, an
+out-of-range value, a missing/invalid stdout handle, or a failed/non-single
+write exits 101. A negative I/O result cannot be returned as a process
+exit status by this pilot. No file handle is opened or closed, and there
+is no implicit newline, text encoding, buffering, or supporting stdio API.
+
+The Win64 entry uses the same fixed 56-byte stack frame and unwind record.
+It calls the named imports `GetStdHandle`, `WriteFile` and `ExitProcess`.
+It checks `WriteFile`'s return value and the actual byte count separately.
+See [GetStdHandle](https://learn.microsoft.com/en-us/windows/console/getstdhandle),
+[WriteFile](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-writefile)
+and the [x64 calling convention](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention).
+Basic PE layout and byte output are unchanged for programs without I/O.
+
+The Linux-hosted verification built the compiler twice identically
+(`6dc3ac1ee3d2b9693f3b12943b308a5b2d5534593cd202c5e57321dafc920cfe`).
+The source unit including the test adapter hashed to
+`b0923b1112f9bf6df107a91eb19345f7050e357eee3bb24d9be8e8af87fed89b`.
+Four compiled fixtures passed raw-byte/status comparisons with local Win64
+import stand-ins. Five injected handle/write-error cases trapped with
+no output. Seven malformed inputs were rejected on both builds; three
+native callers checked output-buffer preservation. Both Linux ELF canaries,
+the 256 literal PE statuses, and the previous computed PE canaries remained
+byte-identical. This is not a Windows-hosted compiler or calculator gate.
+
+Run the externally preserved stdout verifier with the same trusted
+development seed:
+
+```sh
+LAJU_CHECKOUT=/path/to/stdout/laju python3 /path/to/external/verify_stage0_pe64_stdout.py /path/to/seed-prototype --export /path/to/empty/export
+```
+
+The verifier SHA-256 is
+`e381bf640ace40b93c06deeceabea64e7479a6fd7f54ae6706a99fa4eed70ae6`.
+See [fixture expectations](../tests/windows-stdout/README.md).

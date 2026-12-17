@@ -31,8 +31,19 @@ fn pe_section(out: &mut [u8], at: usize, name: &[u8], size: u32, rva: u32, raw: 
     pe_put32(out, at + 36, flags);
 }
 
+// IAT remains unchanged for the literal and computed-no-I/O gates.
+fn pe_iat_rva(index: usize, stdout: bool) usize {
+    if stdout { return 0x2050 + index * 8; }
+    return 0x2038;
+}
+
+fn pe_import_thunk(out: &mut [u8], index: usize, name_rva: u32, stdout: bool) {
+    pe_put32(out, 0x628 + index * 8, name_rva);
+    pe_put32(out, pe_iat_rva(index, stdout) - 0x2000 + 0x600, name_rva);
+}
+
 // Shared image layout: bounded callers validate their code range and out buffer.
-fn pe_image_layout(out: &mut [u8], code_size: u32, unwind_slot: u32) {
+fn pe_image_layout(out: &mut [u8], code_size: u32, unwind_slot: u32, stdout: bool) {
     let image_size: usize = 0xc00;
     var i: usize = 0;
     while i < image_size {
@@ -67,8 +78,14 @@ fn pe_image_layout(out: &mut [u8], code_size: u32, unwind_slot: u32) {
     pe_put32(out, 0x114, 0x28); // Import descriptor and terminating null descriptor
     pe_put32(out, 0x120, 0x3000); // Exception directory RVA
     pe_put32(out, 0x124, 0xc); // One RUNTIME_FUNCTION
-    pe_put32(out, 0x168, 0x2038); // IAT directory RVA
-    pe_put32(out, 0x16c, 0x10); // One IAT thunk plus null
+    pe_put32(out, 0x168, pe_iat_rva(0, stdout) as u32); // IAT directory RVA
+    var idata_size: u32 = 0x64;
+    if stdout {
+        pe_put32(out, 0x16c, 0x20); // Three IAT thunks plus null
+        idata_size = 0xb0;
+    } else {
+        pe_put32(out, 0x16c, 0x10); // One IAT thunk plus null
+    }
     pe_put32(out, 0xb0, 0x40000000); // ImageBase low word
     pe_put32(out, 0xb4, 1);          // ImageBase high word
     pe_put32(out, 0xe0, 0x100000); // Stack reserve
@@ -77,18 +94,28 @@ fn pe_image_layout(out: &mut [u8], code_size: u32, unwind_slot: u32) {
     pe_put32(out, 0xf8, 0x1000); // Heap commit
 
     pe_section(out, 0x188, ".text", code_size, 0x1000, 0x400, 0x60000020);
-    pe_section(out, 0x1b0, ".idata", 0x64, 0x2000, 0x600, 0xc0000040);
+    pe_section(out, 0x1b0, ".idata", idata_size, 0x2000, 0x600, 0xc0000040);
     pe_section(out, 0x1d8, ".pdata", 0x0c, 0x3000, 0x800, 0x40000040);
     pe_section(out, 0x200, ".xdata", 0x08, 0x4000, 0xa00, 0x40000040);
 
     // Import table and one name import; null terminators/padding stay zero.
     pe_put32(out, 0x600, 0x2028); // OriginalFirstThunk / import lookup table
-    pe_put32(out, 0x60c, 0x2048); // Kernel32 name RVA
-    pe_put32(out, 0x610, 0x2038); // FirstThunk / IAT
-    pe_put32(out, 0x628, 0x2056); // Import lookup thunk / hint-name RVA
-    pe_put32(out, 0x638, 0x2056); // IAT initial thunk / hint-name RVA
-    pe_put_bytes(out, 0x648, "KERNEL32.dll");
-    pe_put_bytes(out, 0x658, "ExitProcess");
+    pe_put32(out, 0x610, pe_iat_rva(0, stdout) as u32); // FirstThunk / IAT
+    if stdout {
+        pe_put32(out, 0x60c, 0x2070); // Kernel32 name RVA
+        pe_import_thunk(out, 0, 0x2080, true);
+        pe_import_thunk(out, 1, 0x2090, true);
+        pe_import_thunk(out, 2, 0x20a0, true);
+        pe_put_bytes(out, 0x670, "KERNEL32.dll");
+        pe_put_bytes(out, 0x682, "ExitProcess");
+        pe_put_bytes(out, 0x692, "GetStdHandle");
+        pe_put_bytes(out, 0x6a2, "WriteFile");
+    } else {
+        pe_put32(out, 0x60c, 0x2048); // Kernel32 name RVA
+        pe_import_thunk(out, 0, 0x2056, false);
+        pe_put_bytes(out, 0x648, "KERNEL32.dll");
+        pe_put_bytes(out, 0x658, "ExitProcess");
+    }
 
     // Runtime function and version-1 unwind record. UWOP_ALLOC_SMALL
     // with the supplied allocation describes the four-byte prologue.
@@ -102,7 +129,7 @@ fn pe_image_layout(out: &mut [u8], code_size: u32, unwind_slot: u32) {
 // Error (-1) leaves the entire buffer untouched. Success writes exactly 3072 bytes.
 fn write_pe64_exit_executable(code: i32, out: &mut [u8]) i32 {
     if code < 0 || code > 255 || out.len < 0xc00 { return -1; }
-    pe_image_layout(out, 0x10, 0x4204);
+    pe_image_layout(out, 0x10, 0x4204, false);
     // sub rsp, 40; mov ecx, code; call [rip + 0x1029]; int3
     // A non-leaf Win64 entry reserves 32 bytes of shadow space and
     // accounts for the return address to align the stack before a call.
