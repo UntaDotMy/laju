@@ -1,0 +1,6 @@
+fn main() i32 {
+    let wrote:i32 = std::write_stdout_byte_buffered(255);
+    let flushed:i32 = if wrote < 0 { 0 - 2 } else { std::flush_stdout() };
+    let ch:i32 = if flushed < 0 { 0 - 2 } else { std::read_stdin_byte_buffered() };
+    return if ch < 0 - 1 { 74 } else { if ch < 0 { 0 } else { 1 } };
+}
