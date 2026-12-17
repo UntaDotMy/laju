@@ -71,3 +71,56 @@ LAJU_CHECKOUT=/path/to/pinned/laju python3 /path/to/external/verify_stage0_pe64.
 The native replay checks 24 malformed, unsupported, or oversized inputs
 against both compiler builds, six native output-buffer probes, exact Linux
 canary bytes, and both native Linux canary exit statuses.
+
+## Computed PE pilot (experimental)
+
+The optional `compile_standalone_pe64_computed(source, scratch, output)`
+uses a distinct lowering path and the same PE image layout. Standalone
+literal programs still use the matching 3072-byte literal writer.
+Computed main bodies can contain one optional `var name:i32=expr;`, one
+optional `while left < right { name=expr; }` after that declaration, and a
+required `return expr;`. Operands are bare decimal i32-range literals and
+reads of that declared local. Expressions support left-associative
+checked signed `+`, `-`, and `*` with normal precedence. Negative values
+can be expressed as subtraction. There are no calls, I/O operations,
+parentheses, division, or arbitrary loop bodies. A loop is not
+guaranteed to terminate. Overflow or a computed return outside 0–255
+terminates with status 101; that runtime check is not the frozen
+compile-time constant-evaluation contract.
+
+Non-literal emission requires at least 1400 scratch bytes and accepts at
+most 512 bytes of machine code; input still has the 64 KiB bound. All
+three buffers are caller-owned and non-aliasing. Failure leaves output
+unchanged. The entry uses a fixed 56-byte Win64 frame with 32 bytes of
+home space and nonoverlapping temporary slots. The PE includes a
+single matching unwind record and named `KERNEL32.dll!ExitProcess`
+import. Code and data permissions are unchanged from the literal layout.
+
+On Linux x86-64, two clean builds of the Linux-hosted computed compiler
+were byte-identical (SHA-256
+`15c9e81a9f0a2b139c2f8d157d5ad8ff5f342dd18b5b07184f5a721f66a63497`).
+Its compilation unit including the validation adapter had SHA-256
+`8dfb612bc912106a8cfc19b7d78d66c24853b3a2ac7e5adae8031369ec2e6564`.
+The external test executed 16 computed instruction sequences on that CPU
+using a Win64-convention stand-in for the imported exit routine. It also
+checked the PE layout and unwind record, 18 malformed inputs on each
+compiler build, and five sentinels around caller output buffers. Both
+Linux ELF canaries and all 256 literal PE outputs remained unchanged.
+
+| Fixture | Generated PE SHA-256 |
+| --- | --- |
+| `tests/windows-computed/loop42.laju` | `4d58420d467c4c50a44adbe712ecc316470c22679fcdbe06b30ff504b2cc5dbe` |
+| `tests/windows-computed/loop54.laju` | `46cdfb6a2bdaccc5f6f6fb208cf49281ee07bb3cc42cd50bfa5d1cd8e35d5144` |
+
+Reproduce from this computed checkout with the same trusted seed and the
+separately preserved verifier scripts:
+
+```sh
+LAJU_CHECKOUT=/path/to/computed/laju python3 /path/to/external/verify_stage0_pe64_computed.py /path/to/seed-prototype --export /path/to/empty/export
+```
+
+This exercise does not validate the Windows loader or Windows unwinding.
+An external Windows check will accept only the two digests above, run
+each on Windows x64 and require the expected exit code and empty streams.
+No such Windows run of these computed images is claimed yet. The compiler
+still runs on Linux only.

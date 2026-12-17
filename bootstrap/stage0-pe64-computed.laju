@@ -1,0 +1,186 @@
+// Experimental computed PE target, using Stage0's lexer and bounded byte/rel32
+// helpers. Shared lexer state is separate from the Windows lowering state.
+struct PeProgram {
+    local_start: usize,
+    local_size: usize,
+    trap_head: usize,
+    operations: usize,
+}
+
+fn pe_slot(build: &mut Build, code: &mut [u8], opcode: u8, displacement: u8) {
+    emit(build, code, opcode); emit(build, code, 0x44);
+    emit(build, code, 0x24); emit(build, code, displacement);
+}
+
+fn pe_trap_jump(build: &mut Build, code: &mut [u8], program: &mut PeProgram, opcode: u8) {
+    let slot: usize = near_jump(build, code, opcode);
+    if build.bad { return; }
+    put32(code, slot, program.trap_head as u32);
+    program.trap_head = slot;
+}
+
+fn pe_term(source: &[u8], build: &mut Build, code: &mut [u8], program: &PeProgram) {
+    if build.bad { return; }
+    space(source, build);
+    if digit(peek(source, build)) {
+        let n: i32 = decimal(source, build);
+        emit(build, code, 0xb8); immediate(build, code, n as u32);
+        return;
+    }
+    if !word(source, build) || program.local_size == 0 || build.word_size != program.local_size
+        || !same(source, program.local_start, source, build.word_start, build.word_size) {
+        build.bad = true; return;
+    }
+    pe_slot(build, code, 0x8b, 32); // mov eax,[rsp+32], beyond the Win64 home space
+}
+
+fn pe_product(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
+    pe_term(source, build, code, program);
+    while !build.bad && take(source, build, 42) {
+        pe_slot(build, code, 0x89, 36); // left operand in fixed spill slot
+        pe_term(source, build, code, program);
+        emit(build, code, 0x0f); emit(build, code, 0xaf); // imul eax,[rsp+36]
+        emit(build, code, 0x44); emit(build, code, 0x24); emit(build, code, 36);
+        pe_trap_jump(build, code, program, 0x80); // jo
+        program.operations = program.operations + 1;
+    }
+}
+
+fn pe_expression(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
+    pe_product(source, build, code, program);
+    space(source, build);
+    while !build.bad && (peek(source, build) == 43 || peek(source, build) == 45) {
+        let operator: u8 = peek(source, build);
+        build.cursor = build.cursor + 1;
+        pe_slot(build, code, 0x89, 40); // sum survives right product's separate spill
+        pe_product(source, build, code, program);
+        if operator == 43 {
+            pe_slot(build, code, 0x03, 40); // add eax,[rsp+40]
+        } else {
+            emit(build, code, 0x8b); emit(build, code, 0x54);
+            emit(build, code, 0x24); emit(build, code, 40); // mov edx,[rsp+40]
+            emit(build, code, 0x29); emit(build, code, 0xc2); // sub edx,eax
+            emit(build, code, 0x89); emit(build, code, 0xd0); // mov eax,edx; preserves OF
+        }
+        pe_trap_jump(build, code, program, 0x80);
+        program.operations = program.operations + 1;
+        space(source, build);
+    }
+}
+
+fn pe_local(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
+    if !word(source, build) || reserved(source, build) { build.bad = true; return; }
+    let name: usize = build.word_start;
+    let size: usize = build.word_size;
+    expect(source, build, 58);
+    keyword(source, build, "i32");
+    expect(source, build, 61);
+    pe_expression(source, build, code, program);
+    expect(source, build, 59);
+    if build.bad { return; }
+    program.local_start = name;
+    program.local_size = size;
+    pe_slot(build, code, 0x89, 32);
+}
+
+fn pe_while(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
+    let top: usize = build.next;
+    pe_expression(source, build, code, program);
+    pe_slot(build, code, 0x89, 44); // comparison's separate left slot
+    expect(source, build, 60);     // signed < only
+    pe_expression(source, build, code, program);
+    pe_slot(build, code, 0x39, 44); // cmp [rsp+44],eax
+    let done: usize = near_jump(build, code, 0x8d); // jge
+    expect(source, build, 123);
+    if !word(source, build) || build.word_size != program.local_size
+        || !same(source, program.local_start, source, build.word_start, build.word_size) {
+        build.bad = true; return;
+    }
+    expect(source, build, 61);
+    pe_expression(source, build, code, program);
+    expect(source, build, 59);
+    expect(source, build, 125);
+    pe_slot(build, code, 0x89, 32);
+    let repeat: usize = near_jump(build, code, 0xe9);
+    patch_branch(build, code, repeat, top);
+    patch_branch(build, code, done, build.next);
+}
+
+// On success write a fixed-base PE image; on failure leave output untouched.
+// source, code scratch and output must be non-aliasing.
+pub fn compile_standalone_pe64_computed(source: &[u8], code: &mut [u8], out: &mut [u8]) i32 {
+    if source.len > 65536 || out.len < 0xc00 { return -1; }
+    let literal: i32 = compile_standalone_pe64(source, out);
+    if literal >= 0 { return literal; }
+    if code.len < 1400 { return -1; }
+
+    var build: Build = Build {
+        cursor: 0, word_start: 0, word_size: 0, next: 888,
+        limit: 1400, locals: 0, mutable_locals: 0, buffered_stdio: false,
+        functions: 0, stack: 0, depth: 0, bad: false,
+        known_i32: false, known_value: 0,
+        parameters: 0,
+        first_parameter_start: 0, first_parameter_size: 0,
+        second_parameter_start: 0, second_parameter_size: 0,
+    };
+    var program: PeProgram = PeProgram {local_start: 0, local_size: 0, trap_head: 0, operations: 0};
+    keyword(source, &mut build, "fn");
+    keyword(source, &mut build, "main");
+    expect(source, &mut build, 40);
+    expect(source, &mut build, 41);
+    keyword(source, &mut build, "i32");
+    expect(source, &mut build, 123);
+    if build.bad || !word(source, &mut build) { return -1; }
+
+    // Fixed Win64 frame: 32-byte home area, local and expression slots above
+    // it, no transient pushes and no nonvolatile registers. Entry RSP is 8
+    // mod 16, so 56 bytes gives 16-byte alignment at the ExitProcess call.
+    immediate(&mut build, code, 0x38ec8348); // sub rsp,56
+    if word_is(source, &build, "var") {
+        pe_local(source, &mut build, code, &mut program);
+        if build.bad || !word(source, &mut build) { return -1; }
+        if word_is(source, &build, "while") {
+            pe_while(source, &mut build, code, &mut program);
+            if build.bad || !word(source, &mut build) { return -1; }
+        }
+    }
+    if !word_is(source, &build, "return") { return -1; }
+    pe_expression(source, &mut build, code, &mut program);
+    expect(source, &mut build, 59);
+    expect(source, &mut build, 125);
+    space(source, &mut build);
+    if build.bad || build.cursor != source.len || (program.operations == 0 && program.local_size == 0) {
+        return -1;
+    }
+
+    emit(&mut build, code, 0x3d); immediate(&mut build, code, 255); // cmp eax,255
+    pe_trap_jump(&mut build, code, &mut program, 0x87); // ja (also catches negative)
+    let clean: usize = near_jump(&mut build, code, 0xe9);
+    let trap: usize = build.next;
+    emit(&mut build, code, 0xb8); immediate(&mut build, code, 101);
+    if build.bad { return -1; }
+    var slot: usize = program.trap_head;
+    while slot != 0 {
+        let next: usize = get32(code, slot) as usize;
+        patch_branch(&mut build, code, slot, trap);
+        slot = next;
+    }
+    let finish: usize = build.next;
+    patch_branch(&mut build, code, clean, finish);
+    emit(&mut build, code, 0x89); emit(&mut build, code, 0xc1); // mov ecx,eax
+    emit(&mut build, code, 0xff); emit(&mut build, code, 0x15); // call [rip+disp32]
+    // The IAT slot is RVA 0x2038; text starts at RVA 0x1000.
+    let pc_after_call: usize = build.next - 888 + 4;
+    immediate(&mut build, code, (0x1038 - pc_after_call) as u32);
+    emit(&mut build, code, 0xcc); // ExitProcess never returns
+    if build.bad { return -1; }
+
+    let length: usize = build.next - 888;
+    pe_image_layout(out, length as u32, 0x6204); // UWOP_ALLOC_SMALL (56 bytes)
+    var index: usize = 0;
+    while index < length {
+        out[0x400 + index] = code[888 + index];
+        index = index + 1;
+    }
+    return 0xc00;
+}

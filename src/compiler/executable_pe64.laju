@@ -31,10 +31,9 @@ fn pe_section(out: &mut [u8], at: usize, name: &[u8], size: u32, rva: u32, raw: 
     pe_put32(out, at + 36, flags);
 }
 
-// Error (-1) leaves the entire buffer untouched. Success writes exactly 3072 bytes.
-fn write_pe64_exit_executable(code: i32, out: &mut [u8]) i32 {
+// Shared image layout: bounded callers validate their code range and out buffer.
+fn pe_image_layout(out: &mut [u8], code_size: u32, unwind_slot: u32) {
     let image_size: usize = 0xc00;
-    if code < 0 || code > 255 || out.len < image_size { return -1; }
     var i: usize = 0;
     while i < image_size {
         out[i] = 0;
@@ -77,20 +76,10 @@ fn write_pe64_exit_executable(code: i32, out: &mut [u8]) i32 {
     pe_put32(out, 0xf0, 0x100000); // Heap reserve
     pe_put32(out, 0xf8, 0x1000); // Heap commit
 
-    pe_section(out, 0x188, ".text", 0x10, 0x1000, 0x400, 0x60000020);
+    pe_section(out, 0x188, ".text", code_size, 0x1000, 0x400, 0x60000020);
     pe_section(out, 0x1b0, ".idata", 0x64, 0x2000, 0x600, 0xc0000040);
     pe_section(out, 0x1d8, ".pdata", 0x0c, 0x3000, 0x800, 0x40000040);
     pe_section(out, 0x200, ".xdata", 0x08, 0x4000, 0xa00, 0x40000040);
-
-    // sub rsp, 40; mov ecx, code; call [rip + 0x1029]; int3
-    // A non-leaf Win64 entry reserves 32 bytes of shadow space and
-    // accounts for the return address to align the stack before a call.
-    pe_put32(out, 0x400, 0x28ec8348);
-    out[0x404] = 0xb9;
-    pe_put32(out, 0x405, code as u32);
-    pe_put16(out, 0x409, 0x15ff);
-    pe_put32(out, 0x40b, 0x1029);
-    out[0x40f] = 0xcc;
 
     // Import table and one name import; null terminators/padding stay zero.
     pe_put32(out, 0x600, 0x2028); // OriginalFirstThunk / import lookup table
@@ -102,11 +91,26 @@ fn write_pe64_exit_executable(code: i32, out: &mut [u8]) i32 {
     pe_put_bytes(out, 0x658, "ExitProcess");
 
     // Runtime function and version-1 unwind record. UWOP_ALLOC_SMALL
-    // with info 4 accounts for 40 bytes allocated by the four-byte prologue.
+    // with the supplied allocation describes the four-byte prologue.
     pe_put32(out, 0x800, 0x1000); // Unwind function start
-    pe_put32(out, 0x804, 0x1010); // Unwind function end
+    pe_put32(out, 0x804, 0x1000 + code_size); // Unwind function end
     pe_put32(out, 0x808, 0x4000); // UNWIND_INFO RVA
     pe_put32(out, 0xa00, 0x00010401);
-    pe_put16(out, 0xa04, 0x4204);
-    return image_size as i32;
+    pe_put16(out, 0xa04, unwind_slot);
+}
+
+// Error (-1) leaves the entire buffer untouched. Success writes exactly 3072 bytes.
+fn write_pe64_exit_executable(code: i32, out: &mut [u8]) i32 {
+    if code < 0 || code > 255 || out.len < 0xc00 { return -1; }
+    pe_image_layout(out, 0x10, 0x4204);
+    // sub rsp, 40; mov ecx, code; call [rip + 0x1029]; int3
+    // A non-leaf Win64 entry reserves 32 bytes of shadow space and
+    // accounts for the return address to align the stack before a call.
+    pe_put32(out, 0x400, 0x28ec8348);
+    out[0x404] = 0xb9;
+    pe_put32(out, 0x405, code as u32);
+    pe_put16(out, 0x409, 0x15ff);
+    pe_put32(out, 0x40b, 0x1029);
+    out[0x40f] = 0xcc;
+    return 0xc00;
 }
