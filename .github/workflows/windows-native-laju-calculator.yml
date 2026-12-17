@@ -87,6 +87,7 @@ jobs:
           try {
             cmd.exe /d /c '.\calculator.exe < fail-order.in > combined.out 2>&1'
             if ($LASTEXITCODE -ne 2) { throw 'Wrong exit for failure-order test' }
+            $global:LASTEXITCODE = 0 # The child failure is the expected test result.
             Same-Bytes ([IO.File]::ReadAllBytes((Join-Path $scratch 'combined.out'))) ($codec.GetBytes("11`nline 2: division-by-zero`n")) 'combined fail-fast output'
           } finally { Pop-Location }
           Write-Host 'Result precedes diagnostic when stdout and stderr use the same handle'
@@ -120,3 +121,4 @@ jobs:
             $child.Dispose()
           }
           Write-Host 'Real broken stdout prints io-error to stderr and exits 3'
+          exit 0 # All assertions above passed.
