@@ -1,0 +1,21 @@
+// Validate wide timestamps and record the outcome without changing identity.
+struct JobState { sticky: i32, input_id: usize, started: usize, result: i32, }
+fn record_timestamp(value: i64, state: &mut JobState) i64 {
+    if value < 4294967296 {
+        state.result = -2147483648;
+        return value;
+    }
+    state.result = 2147483647;
+    return value + 1;
+}
+fn main() i32 {
+    var job: JobState = JobState { sticky: 17, input_id: 4294967333, started: 8589934593, result: 0 };
+    if record_timestamp(4294967312, &mut job) != 4294967313 { return 1; }
+    if job.result != 2147483647 { return 2; }
+    if record_timestamp(-4294967296, &mut job) != -4294967296 { return 3; }
+    if job.result != (0 - 2147483647 - 1) { return 4; }
+    if job.sticky != 17 { return 5; }
+    if job.input_id != 4294967333 { return 6; }
+    if job.started != 8589934593 { return 7; }
+    return 42;
+}

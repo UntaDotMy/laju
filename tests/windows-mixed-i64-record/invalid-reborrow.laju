@@ -1,0 +1,12 @@
+struct State { status: i32, }
+fn update(value: i64, state: &mut State) i64 {
+    state.status = 19;
+    return value;
+}
+fn relay(value: i64, state: &mut State) i64 {
+    return update(value, &mut state);
+}
+fn main() i32 {
+    var owner: State = State { status: 0 };
+    return if relay(4294967296, &mut owner) == 4294967296 { 42 } else { 1 };
+}

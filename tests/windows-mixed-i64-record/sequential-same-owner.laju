@@ -1,0 +1,10 @@
+struct State { status: i32, }
+fn update(value: i64, state: &mut State) i64 {
+    state.status = 19;
+    return value + 1;
+}
+fn main() i32 {
+    var owner: State = State { status: 0 };
+    if update(update(4294967296, &mut owner), &mut owner) != 4294967298 { return 1; }
+    return if owner.status == 19 { 42 } else { 2 };
+}

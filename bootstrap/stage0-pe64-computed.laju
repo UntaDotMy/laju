@@ -474,7 +474,7 @@ fn pe_compare(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut P
             return near_jump(build, code, inverse);
         }
         let arity_tag: usize = helper >> 16;
-        if arity_tag >= 15 && arity_tag <= 17 && parameter_index(source, build) == 0
+        if arity_tag >= 15 && arity_tag <= 18 && parameter_index(source, build) == 0
             && local_index_at(source, build, code, 384) == 0
             && !pe_record_local(source, build, program) {
             build.cursor = original;
@@ -1461,6 +1461,7 @@ fn pe_emit_logic_helper(source: &[u8], build: &mut Build, code: &mut [u8], progr
 }
 
 // Tags 15..17 are checked i64 helpers with 0..2 i64 arguments.
+// Tag 18 accepts (i64, &mut the known record) and returns i64.
 // Tag 3 remains the exact legacy zero-argument i64 literal helper.
 // At depth zero the typed helper homes parameters in [32,48) and
 // uses [48,64) for arithmetic and comparison/argument staging.
@@ -1474,7 +1475,10 @@ fn pe_wide_slot(depth: usize, high: bool) usize {
 fn pe_wide_call(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram,
                 helper: usize, parameters_are_i64: bool) {
     let tag: usize = helper >> 16;
-    if tag != 3 && (tag < 15 || tag > 17) { build.bad = true; return; }
+    if tag != 3 && (tag < 15 || tag > 18) { build.bad = true; return; }
+    if tag == 18 && (!program.record_live || !program.record_mutable || program.borrow_active) {
+        build.bad = true; return; // nonescaping borrow of an owned var only
+    }
     expect(source, build, 40);
     if tag >= 16 {
         if !pe_enter_value(build, program) { return; }
@@ -1493,6 +1497,19 @@ fn pe_wide_call(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut
             emit(build, code, 0x48); emit(build, code, 0x8b);
             pe_stack_operand(build, code, 1, first); // mov rcx,first saved qword
         } else {
+            if tag == 18 {
+                // Evaluate the value before forming a temporary borrow.
+                // Only the owning caller's whole, known record may alias.
+                expect(source, build, 44);
+                expect(source, build, 38);
+                keyword(source, build, "mut");
+                if !word(source, build) || !pe_record_local(source, build, program) {
+                    build.bad = true; return;
+                }
+                if build.bad { return; }
+                emit(build, code, 0x48); emit(build, code, 0x8d);
+                pe_stack_operand(build, code, 2, 192); // lea rdx,[rsp+192]
+            }
             emit(build, code, 0x48); emit(build, code, 0x89); emit(build, code, 0xc1); // mov rcx,rax
         }
     }
@@ -1589,20 +1606,58 @@ fn pe_wide_compare(source: &[u8], build: &mut Build, code: &mut [u8], program: &
     return near_jump(build, code, condition);
 }
 
-fn pe_wide_parameter(source: &[u8], build: &mut Build) {
+fn pe_wide_parameter(source: &[u8], build: &mut Build, program: &mut PeProgram) {
     if !word(source, build) || reserved(source, build) || parameter_index(source, build) != 0 {
         build.bad = true; return;
     }
+    let name: usize = build.word_start;
+    let size: usize = build.word_size;
+    expect(source, build, 58);
+    if build.parameters == 1 && take(source, build, 38) {
+        keyword(source, build, "mut");
+        if program.record_fields == 0 || !word(source, build)
+            || build.word_size != program.record_type_size
+            || !same(source, build.word_start, source, program.record_type_start, build.word_size) {
+            build.bad = true; return;
+        }
+        if build.bad { return; }
+        // The record is a separate place, never an i64 parameter slot.
+        program.record_start = name;
+        program.record_size = size;
+        program.record_live = true; // reserves the 232-byte frame
+        program.record_mutable = true;
+        program.borrow_active = true;
+        return;
+    }
     if build.parameters == 0 {
-        build.first_parameter_start = build.word_start;
-        build.first_parameter_size = build.word_size;
+        build.first_parameter_start = name;
+        build.first_parameter_size = size;
     } else {
-        build.second_parameter_start = build.word_start;
-        build.second_parameter_size = build.word_size;
+        build.second_parameter_start = name;
+        build.second_parameter_size = size;
     }
     build.parameters = build.parameters + 1;
-    expect(source, build, 58);
     keyword(source, build, "i64");
+}
+
+// A borrowed write is deliberately not an ordinary i32 expression.
+// Only a checked signed-32 literal may be stored to a declared i32 field;
+// no interpretation of an i64 home as a DWORD is possible on this path.
+fn pe_mixed_stores(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram) {
+    while !build.bad && program.borrow_active && program.record_mutable
+        && pe_record_local(source, build, program) {
+        expect(source, build, 46);
+        let field: usize = pe_record_field(source, build, code, program);
+        if build.bad || field < 256 { build.bad = true; return; }
+        expect(source, build, 61);
+        let bits: usize = pe_integer_bits(source, build, 1);
+        expect(source, build, 59);
+        if build.bad { return; }
+        emit(build, code, 0xb8);
+        immediate(build, code, (bits & (0xffffffff as usize)) as u32);
+        pe_project_field(build, code, program, field, 0x89);
+        if !word(source, build) { build.bad = true; }
+    }
 }
 
 fn pe_emit_wide_helper(source: &[u8], build: &mut Build, code: &mut [u8], program: &mut PeProgram,
@@ -1610,8 +1665,8 @@ fn pe_emit_wide_helper(source: &[u8], build: &mut Build, code: &mut [u8], progra
     build.parameters = 0;
     expect(source, build, 40);
     if !take(source, build, 41) {
-        pe_wide_parameter(source, build);
-        if !build.bad && take(source, build, 44) { pe_wide_parameter(source, build); }
+        pe_wide_parameter(source, build, program);
+        if !build.bad && take(source, build, 44) { pe_wide_parameter(source, build, program); }
         expect(source, build, 41);
     }
     keyword(source, build, "i64");
@@ -1626,13 +1681,21 @@ fn pe_emit_wide_helper(source: &[u8], build: &mut Build, code: &mut [u8], progra
     if build.parameters == 2 {
         emit(build, code, 0x48); emit(build, code, 0x89);
         pe_stack_operand(build, code, 2, 40); // mov [rsp+40],rdx
+    } else {
+        if program.borrow_active {
+            emit(build, code, 0x48); emit(build, code, 0x89);
+            pe_stack_operand(build, code, 2, 208); // mov [rsp+208],rdx (record reference only)
+        }
     }
     if !word(source, build) { build.bad = true; return; }
+    pe_mixed_stores(source, build, code, program);
     while !build.bad && word_is(source, build, "if") {
         let skip: usize = pe_wide_compare(source, build, code, program, true);
         if build.bad { return; }
         expect(source, build, 123);
-        keyword(source, build, "return");
+        if !word(source, build) { build.bad = true; return; }
+        pe_mixed_stores(source, build, code, program);
+        if build.bad || !word_is(source, build, "return") { build.bad = true; return; }
         pe_wide_expression(source, build, code, program, true);
         expect(source, build, 59);
         expect(source, build, 125);
@@ -1640,6 +1703,7 @@ fn pe_emit_wide_helper(source: &[u8], build: &mut Build, code: &mut [u8], progra
         program.finish_head = pe_link_jump(build, code, program.finish_head, 0xe9);
         patch_branch(build, code, skip, build.next);
         if !word(source, build) { build.bad = true; }
+        pe_mixed_stores(source, build, code, program);
     }
     if build.bad || !word_is(source, build, "return") { build.bad = true; return; }
     pe_wide_expression(source, build, code, program, true);
@@ -1659,7 +1723,11 @@ fn pe_emit_wide_helper(source: &[u8], build: &mut Build, code: &mut [u8], progra
     pe_record_frame(build, code, program, start, frame);
     if build.bad { return; }
     build.parameters = 15 + build.parameters;
+    if program.borrow_active { build.parameters = 18; }
     record_function_at(build, code, 512, name, len, start);
+    program.record_live = false;
+    program.record_mutable = false;
+    program.borrow_active = false;
     program.finish_head = 0;
     program.trap_head = 0;
 }
