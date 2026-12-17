@@ -1,0 +1,17 @@
+// Native developer fixture: read one raw key through EOF. Never emits a path.
+// Exit: 0 valid, 1 malformed, 2 device basename, 3 key too long or 5 I/O.
+fn main() i32 {
+    var byte: i32 = std::read_stdin_byte();
+    var length: i32 = 0;
+    var state: i32 = 0;
+    var size: i32 = 0;
+    var finish: i32 = 0;
+    while byte >= 0 {
+        length = length + 1;
+        state = module_path_step(state, byte);
+        byte = if length < 129 { std::read_stdin_byte() } else { 0 - 1 };
+    }
+    size = module_path_key_size(length);
+    finish = if size == 0 { module_path_finish(state) } else { size };
+    return if byte == (0 - 2) { 5 } else { 0 - finish };
+}

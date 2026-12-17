@@ -1,0 +1,28 @@
+// Native developer fixture: exactly two raw bytes, prior state and input byte.
+// On success emit three binary trace bytes: next-state+2, skip flag, value
+// (0 when skipped). An error-state trace is not permission to emit anything.
+fn trace_scalar(prior: i32, byte: i32) i32 {
+    let next: i32 = module_path_step(prior, byte);
+    let emitted: i32 = module_path_emit(prior, byte);
+    let skip: i32 = if emitted < 0 { 1 } else { 0 };
+    let value: i32 = if skip == 1 { 0 } else { emitted };
+    let first: i32 = std::write_stdout_byte(next + 2);
+    let second: i32 = if first == 0 { std::write_stdout_byte(skip) } else { first };
+    let third: i32 = if second == 0 { std::write_stdout_byte(value) } else { second };
+    return if third == 0 { 0 } else { 5 };
+}
+
+fn main() i32 {
+    let prior: i32 = std::read_stdin_byte();
+    let byte: i32 = std::read_stdin_byte();
+    let end: i32 = std::read_stdin_byte();
+    let first_bad: i32 = if prior < 0 { 1 } else { if prior > 15 { 1 } else { 0 } };
+    let second_bad: i32 = if byte < 0 { 1 } else { 0 };
+    let trailing: i32 = if end == (0 - 1) { 0 } else { 1 };
+    let io: i32 = if prior == (0 - 2) { 1 } else { if byte == (0 - 2) { 1 } else {
+        if end == (0 - 2) { 1 } else { 0 }
+    } };
+    return if io == 1 { 5 } else {
+        if first_bad + second_bad + trailing > 0 { 6 } else { trace_scalar(prior, byte) }
+    };
+}
