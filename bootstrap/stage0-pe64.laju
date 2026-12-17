@@ -15,7 +15,12 @@ pub fn compile_standalone_pe64(source: &[u8], output: &mut [u8]) i32 {
         first_parameter_start: 0, first_parameter_size: 0,
         second_parameter_start: 0, second_parameter_size: 0,
     };
-    keyword(source, &mut build, "fn");
+    if !word(source, &mut build) { return -1; }
+    if word_is(source, &build, "pub") {
+        keyword(source, &mut build, "fn");
+    } else {
+        if !word_is(source, &build, "fn") { return -1; }
+    }
     keyword(source, &mut build, "main");
     expect(source, &mut build, 40);  // (
     expect(source, &mut build, 41);  // )

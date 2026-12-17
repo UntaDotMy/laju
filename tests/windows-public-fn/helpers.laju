@@ -1,0 +1,11 @@
+pub fn twice(value: i32) i32 {
+    return value + value;
+}
+
+fn pass(value: i32) i32 {
+    return twice(value);
+}
+
+pub fn main() i32 {
+    return pass(21);
+}

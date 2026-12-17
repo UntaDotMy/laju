@@ -700,11 +700,21 @@ fn pe_compile_program(source: &[u8], code: &mut [u8], out: &mut [u8], wide_mask:
         stderr: false, stderr_write: 0, stderr_len: 0, fixups: 0, frames: 0, max_depth: 0, argument_depth: 0, control_depth: 0, wide_mask: wide_mask,
         needed_wide: 0, operations: 0,
     };
-    keyword(source, &mut build, "fn");
+    if !word(source, &mut build) { return -1; }
+    if word_is(source, &build, "pub") {
+        keyword(source, &mut build, "fn");
+    } else {
+        if !word_is(source, &build, "fn") { return -1; }
+    }
     if build.bad || !word(source, &mut build) { return -1; }
     while !word_is(source, &build, "main") {
         pe_emit_helper(source, &mut build, code, &mut program);
-        keyword(source, &mut build, "fn");
+        if !word(source, &mut build) { return -1; }
+        if word_is(source, &build, "pub") {
+            keyword(source, &mut build, "fn");
+        } else {
+            if !word_is(source, &build, "fn") { return -1; }
+        }
         if build.bad || !word(source, &mut build) { return -1; }
     }
     expect(source, &mut build, 40);

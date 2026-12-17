@@ -1,0 +1,5 @@
+pub struct ReadState { cursor: usize, }
+
+fn main() i32 {
+    return 42;
+}
