@@ -1,0 +1,446 @@
+# Hash-pinned source-generated program replay. Isolated from main; no downloads or secrets.
+name: Windows PE64 helper bodies 66660af
+on:
+  push:
+    branches: [verify/windows-pe64-helper-bodies-66660af]
+    paths: ['.github/workflows/windows-pe64-helper-bodies-66660af.yml']
+permissions:
+  contents: read
+jobs:
+  native-windows:
+    if: github.repository == 'UntaDotMy/laju' && github.ref == 'refs/heads/verify/windows-pe64-helper-bodies-66660af'
+    runs-on: windows-2022
+    timeout-minutes: 3
+    steps:
+      - name: Verify SHA and unwind then run helper bodies with actual pipe inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
+            throw 'Requires native Windows x64.'
+          }
+          Write-Host 'Exact PE outputs compiled on Linux from Laju 66660afcd3af71ad41ed328d5786f38ec7e678e0.'
+          Write-Host 'Linux-hosted compiler SHA-256: 7f91807cf24facca1856aefbdb54e0d450cdd53067ed01d2f2960f2fa2de7dca'
+          $rows0 = @'
+          0000 4d5a0000000000000000000000000000
+          0030 00000000000000000000000080000000
+          0080 50450000648604000000000000000000
+          0090 00000000f00023000b02000000040000
+          00a0 0006000000000000d011000000100000
+          00b0 00000040010000000010000000020000
+          00c0 06000000000000000600000000000000
+          00d0 00500000000400000000000003000001
+          00e0 00001000000000000010000000000000
+          00f0 00001000000000000010000000000000
+          0100 00000000100000000000000000000000
+          0110 00200000280000000000000000000000
+          0120 00300000480000000000000000000000
+          0160 00000000000000006020000038000000
+          0180 00000000000000002e74657874000000
+          0190 35030000001000000004000000040000
+          01a0 00000000000000000000000020000060
+          01b0 2e696461746100001001000000200000
+          01c0 00020000000800000000000000000000
+          01d0 00000000400000c02e70646174610000
+          01e0 480000000030000000020000000a0000
+          01f0 00000000000000000000000040000040
+          0200 2e786461746100003000000000400000
+          0210 00020000000c00000000000000000000
+          0220 00000000400000400000000000000000
+          0400 4883ec38894c24208b44242089442424
+          0410 b80a00000085c00f842700000083f8ff
+          0420 0f850e000000817c2424000000800f84
+          0430 100000004189c28b4424249941f7fa48
+          0440 83c438c3b965000000ff1511100000cc
+          0450 4881ec88000000894c24208b44242089
+          0460 4424288b44242089c1e892ffffff8944
+          0470 2424b80a0000000faf4424240f801600
+          0480 00008b54242829c289d00f8008000000
+          0490 4881c488000000c3b965000000ff15bd
+          04a0 0f0000cc4883ec38894c24208b442420
+          04b0 4883c438c34883ec48894c2420895424
+          04c0 388b442420894424288b442438034424
+          04d0 280f80050000004883c448c3b9650000
+          04e0 00ff15790f0000cc4881ec9800000089
+          04f0 4c242089542438b8010000008944243c
+          0500 8b44242089442440b800000000894424
+          0510 44b800000000894424488b4424408944
+          0520 242cb8000000003944242c0f8e4f0000
+          0530 008b442444894424288b44244089c1e8
+          0540 0cffffff034424280f80760000008944
+          0550 24448b44244089c1e8a3feffff894424
+          0560 408b442448894424288b44243c034424
+          0570 280f804d00000089442448e99affffff
+          0580 8b442444898424840000008b44244889
+          0590 84248c0000008b4424380384248c0000
+          05a0 000f801d00000089c1e8f6feffff89c2
+          05b0 8b8c2484000000e8f9feffff4881c498
+          05c0 000000c3b965000000ff15910e0000cc
+          05d0 4883ec48b9f6ffffffff15890e000048
+          05e0 85c00f84a10000004883f8ff0f849700
+          05f0 000048894424304889c1ff15880e0000
+          0600 83f8030f94442429488b4c2430488d54
+          0610 242841b8010000004c8d4c242c31c048
+          0620 894424208944242cff154a0e000085c0
+          0630 0f8426000000837c242c010f84520000
+          0640 00837c242c000f853d000000807c2429
+          0650 000f85b1ffffffe923000000ff151e0e
+          0660 000083f8260f841400000083f86d0f85
+          0670 15000000807c2429000f840a000000b8
+          0680 ffffffffe90f000000b8feffffffe905
+          0690 0000000fb6442428894424208b442420
+          06a0 89442430b80000000089c28b4c2430e8
+          06b0 34feffff894424388b4424383dff0000
+          06c0 000f876000000088442428b9f5ffffff
+          06d0 ff15920d00004885c00f844800000048
+          06e0 83f8ff0f843e0000004889c1488d5424
+          06f0 2841b8010000004c8d4c242c31c04889
+          0700 4424208944242cff15630d000085c00f
+          0710 8412000000837c242c010f8507000000
+          0720 31c0e905000000b86500000089c1ff15
+          0730 2c0d0000cc0000000000000000000000
+          0800 282000000000000000000000a0200000
+          0810 60200000000000000000000000000000
+          0820 0000000000000000b020000000000000
+          0830 c020000000000000d020000000000000
+          0840 e020000000000000f020000000000000
+          0850 00210000000000000000000000000000
+          0860 b020000000000000c020000000000000
+          0870 d020000000000000e020000000000000
+          0880 f0200000000000000021000000000000
+          08a0 4b45524e454c33322e646c6c00000000
+          08b0 00004578697450726f63657373000000
+          08c0 000047657453746448616e646c650000
+          08d0 0000577269746546696c650000000000
+          08e0 00005265616446696c65000000000000
+          08f0 00004765744c6173744572726f720000
+          0900 000047657446696c6554797065000000
+          0a00 00100000501000000040000050100000
+          0a10 a410000008400000a4100000b5100000
+          0a20 10400000b5100000e810000018400000
+          0a30 e8100000d011000020400000d0110000
+          0a40 35130000284000000000000000000000
+          0c00 01040100046200000107020007011100
+          0c10 01040100046200000104010004820000
+          0c20 01070200070113000104010004820000
+          '@
+          $rows1 = @'
+          0000 4d5a0000000000000000000000000000
+          0030 00000000000000000000000080000000
+          0080 50450000648604000000000000000000
+          0090 00000000f00023000b02000000040000
+          00a0 00060000000000003811000000100000
+          00b0 00000040010000000010000000020000
+          00c0 06000000000000000600000000000000
+          00d0 00500000000400000000000003000001
+          00e0 00001000000000000010000000000000
+          00f0 00001000000000000010000000000000
+          0100 00000000100000000000000000000000
+          0110 00200000280000000000000000000000
+          0120 00300000300000000000000000000000
+          0160 00000000000000006020000038000000
+          0180 00000000000000002e74657874000000
+          0190 90020000001000000004000000040000
+          01a0 00000000000000000000000020000060
+          01b0 2e696461746100001001000000200000
+          01c0 00020000000800000000000000000000
+          01d0 00000000400000c02e70646174610000
+          01e0 300000000030000000020000000a0000
+          01f0 00000000000000000000000040000040
+          0200 2e786461746100002000000000400000
+          0210 00020000000c00000000000000000000
+          0220 00000000400000400000000000000000
+          0400 4883ec38894c24208b4424204883c438
+          0410 c34883ec48894c2420895424388b4424
+          0420 20894424288b442438034424280f8005
+          0430 0000004883c448c3b965000000ff151d
+          0440 100000cc4881ec98000000894c2420b8
+          0450 0100000089442438b800000000894424
+          0460 3cb80000000089442440b80000000089
+          0470 4424448b44243c8944242c8b44242039
+          0480 44242c0f8f77000000b8000000008944
+          0490 24408b4424408944242c8b44243c3944
+          04a0 242c0f84390000008b44244489442428
+          04b0 8b442438034424280f806e0000008944
+          04c0 24448b442440894424288b4424380344
+          04d0 24280f805400000089442440e9b1ffff
+          04e0 ff8b44243c894424288b442438034424
+          04f0 280f80350000008944243ce973ffffff
+          0500 8b442444898424840000008b44243889
+          0510 c1e8eafeffff89c28b8c2484000000e8
+          0520 edfeffff4881c498000000c3b9650000
+          0530 00ff15290f0000cc4883ec48b9f6ffff
+          0540 ffff15210f00004885c00f84a1000000
+          0550 4883f8ff0f8497000000488944243048
+          0560 89c1ff15200f000083f8030f94442429
+          0570 488b4c2430488d54242841b801000000
+          0580 4c8d4c242c31c048894424208944242c
+          0590 ff15e20e000085c00f8426000000837c
+          05a0 242c010f8452000000837c242c000f85
+          05b0 3d000000807c2429000f85b1ffffffe9
+          05c0 23000000ff15b60e000083f8260f8414
+          05d0 00000083f86d0f8515000000807c2429
+          05e0 000f840a000000b8ffffffffe90f0000
+          05f0 00b8feffffffe9050000000fb6442428
+          0600 894424208b44242089c1e835feffff89
+          0610 4424388b4424383dff0000000f876000
+          0620 000088442428b9f5ffffffff15370e00
+          0630 004885c00f84480000004883f8ff0f84
+          0640 3e0000004889c1488d54242841b80100
+          0650 00004c8d4c242c31c048894424208944
+          0660 242cff15080e000085c00f8412000000
+          0670 837c242c010f850700000031c0e90500
+          0680 0000b86500000089c1ff15d10d0000cc
+          0800 282000000000000000000000a0200000
+          0810 60200000000000000000000000000000
+          0820 0000000000000000b020000000000000
+          0830 c020000000000000d020000000000000
+          0840 e020000000000000f020000000000000
+          0850 00210000000000000000000000000000
+          0860 b020000000000000c020000000000000
+          0870 d020000000000000e020000000000000
+          0880 f0200000000000000021000000000000
+          08a0 4b45524e454c33322e646c6c00000000
+          08b0 00004578697450726f63657373000000
+          08c0 000047657453746448616e646c650000
+          08d0 0000577269746546696c650000000000
+          08e0 00005265616446696c65000000000000
+          08f0 00004765744c6173744572726f720000
+          0900 000047657446696c6554797065000000
+          0a00 00100000111000000040000011100000
+          0a10 44100000084000004410000038110000
+          0a20 10400000381100009012000018400000
+          0c00 01040100046200000104010004820000
+          0c10 01070200070113000104010004820000
+          '@
+          $rows2 = @'
+          0000 4d5a0000000000000000000000000000
+          0030 00000000000000000000000080000000
+          0080 50450000648604000000000000000000
+          0090 00000000f00023000b02000000040000
+          00a0 0006000000000000da10000000100000
+          00b0 00000040010000000010000000020000
+          00c0 06000000000000000600000000000000
+          00d0 00500000000400000000000003000001
+          00e0 00001000000000000010000000000000
+          00f0 00001000000000000010000000000000
+          0100 00000000100000000000000000000000
+          0110 00200000280000000000000000000000
+          0120 00300000240000000000000000000000
+          0160 00000000000000006020000038000000
+          0180 00000000000000002e74657874000000
+          0190 45020000001000000004000000040000
+          01a0 00000000000000000000000020000060
+          01b0 2e696461746100001001000000200000
+          01c0 00020000000800000000000000000000
+          01d0 00000000400000c02e70646174610000
+          01e0 240000000030000000020000000a0000
+          01f0 00000000000000000000000040000040
+          0200 2e786461746100001800000000400000
+          0210 00020000000c00000000000000000000
+          0220 00000000400000400000000000000000
+          0400 4883ec38894c24208b44242089442428
+          0410 b807000000034424280f800500000048
+          0420 83c438c3b965000000ff1531100000cc
+          0430 4881ec88000000894c2420b803000000
+          0440 89442438b8000000008944243c8b4424
+          0450 3c8944242c8b4424383944242c0f8d58
+          0460 0000008b4424208944242cb800000000
+          0470 3944242c0f8521000000b80000000089
+          0480 442428b8070000008b54242829c289d0
+          0490 0f8038000000e92b0000008b44243c89
+          04a0 442428b801000000034424280f801c00
+          04b0 00008944243ce992ffffff8b44242089
+          04c0 c1e83affffff4881c488000000c3b965
+          04d0 000000ff15870f0000cc4883ec48b9f6
+          04e0 ffffffff157f0f00004885c00f84a100
+          04f0 00004883f8ff0f849700000048894424
+          0500 304889c1ff157e0f000083f8030f9444
+          0510 2429488b4c2430488d54242841b80100
+          0520 00004c8d4c242c31c048894424208944
+          0530 242cff15400f000085c00f8426000000
+          0540 837c242c010f8452000000837c242c00
+          0550 0f853d000000807c2429000f85b1ffff
+          0560 ffe923000000ff15140f000083f8260f
+          0570 841400000083f86d0f8515000000807c
+          0580 2429000f840a000000b8ffffffffe90f
+          0590 000000b8feffffffe9050000000fb644
+          05a0 2428894424208b44242089c1e87ffeff
+          05b0 ff894424388b44243889442428b80700
+          05c0 0000034424280f806b0000003dff0000
+          05d0 000f876000000088442428b9f5ffffff
+          05e0 ff15820e00004885c00f844800000048
+          05f0 83f8ff0f843e0000004889c1488d5424
+          0600 2841b8010000004c8d4c242c31c04889
+          0610 4424208944242cff15530e000085c00f
+          0620 8412000000837c242c010f8507000000
+          0630 31c0e905000000b86500000089c1ff15
+          0640 1c0e0000cc0000000000000000000000
+          0800 282000000000000000000000a0200000
+          0810 60200000000000000000000000000000
+          0820 0000000000000000b020000000000000
+          0830 c020000000000000d020000000000000
+          0840 e020000000000000f020000000000000
+          0850 00210000000000000000000000000000
+          0860 b020000000000000c020000000000000
+          0870 d020000000000000e020000000000000
+          0880 f0200000000000000021000000000000
+          08a0 4b45524e454c33322e646c6c00000000
+          08b0 00004578697450726f63657373000000
+          08c0 000047657453746448616e646c650000
+          08d0 0000577269746546696c650000000000
+          08e0 00005265616446696c65000000000000
+          08f0 00004765744c6173744572726f720000
+          0900 000047657446696c6554797065000000
+          0a00 00100000301000000040000030100000
+          0a10 da10000008400000da10000045120000
+          0a20 10400000000000000000000000000000
+          0c00 01040100046200000107020007011100
+          0c10 01040100048200000000000000000000
+          '@
+          $cases = [ordered]@{
+            'digit-checksum' = @{ Rows = $rows0; SHA256 = 'be041f8cd958ca2ec601df02ec705440a7ce926d5d481f700f3f11e6e6c03a76'; Length = 3584; Frames = 6; Calls = 6; Wide = 2 }
+            'nested-loop' = @{ Rows = $rows1; SHA256 = '11fe490cdcf7f261e373be89df08baa05b6d3bc657847f0796415c345e8ca1f0'; Length = 3584; Frames = 4; Calls = 3; Wide = 1 }
+            'guard-return' = @{ Rows = $rows2; SHA256 = '44d895858e83da91dbcb4479510ac9d6491690d59486324fb4e07603a1694ce6'; Length = 3584; Frames = 3; Calls = 2; Wide = 1 }
+          }
+          $work = Join-Path $env:RUNNER_TEMP ('laju-bodies-' + [Guid]::NewGuid())
+          New-Item -ItemType Directory -Path $work | Out-Null
+          function Assert-NestedFrames([byte[]]$Bytes, [int]$Frames, [int]$Calls, [int]$Wide) {
+            $recordSize = [BitConverter]::ToUInt32($Bytes, 0x124)
+            $codeSize = [BitConverter]::ToUInt32($Bytes, 0x190)
+            $entry = [BitConverter]::ToUInt32($Bytes, 0xa8)
+            $records = [BitConverter]::ToUInt32($Bytes, 0x1ec)
+            $unwindRaw = [BitConverter]::ToUInt32($Bytes, 0x214)
+            $unwindRva = [BitConverter]::ToUInt32($Bytes, 0x20c)
+            if ($recordSize -ne 12 * $Frames) { throw 'Unexpected runtime function size.' }
+            $previous = 0x1000
+            $seenWide = 0
+            $labels = [Collections.Generic.HashSet[int]]::new()
+            for ($i = 0; $i -lt $Frames; $i++) {
+              $offset = $records + 12 * $i
+              $start = [BitConverter]::ToUInt32($Bytes, $offset)
+              $end = [BitConverter]::ToUInt32($Bytes, $offset + 4)
+              $unwind = [BitConverter]::ToUInt32($Bytes, $offset + 8)
+              if ($start -ne $previous -or $end -le $start -or $end -gt 0x1000 + $codeSize -or
+                  $unwind -ne $unwindRva + 8 * $i) { throw 'Invalid sorted runtime function range.' }
+              $code = 0x400 + $start - 0x1000
+              if ($Bytes[$code] -ne 0x48 -or $Bytes[$code+2] -ne 0xec) { throw 'Invalid fixed prolog.' }
+              if ($Bytes[$code+1] -eq 0x81) {
+                $frame = [BitConverter]::ToUInt32($Bytes, $code+3)
+                if ($frame -lt 136 -or $frame -gt 184) { throw 'Invalid large Win64 frame.' }
+                $expected = '010702000701{0:x2}00' -f ([int]($frame / 8))
+                $seenWide++
+              } else {
+                $frame = $Bytes[$code+3]
+                if ($Bytes[$code+1] -ne 0x83 -or $frame -lt 56 -or $frame -gt 120) { throw 'Invalid small Win64 frame.' }
+                $expected = '0104010004{0:x2}0000' -f ((([int](($frame - 8) / 8)) -shl 4) -bor 2)
+              }
+              $slot = $unwindRaw + 8 * $i
+              $encoded = [Convert]::ToHexString([byte[]]($Bytes[$slot..($slot+7)])).ToLowerInvariant()
+              if ($frame % 16 -ne 8 -or $encoded -cne $expected) { throw 'Unaligned frame or wrong unwind encoding.' }
+              if ($i + 1 -lt $Frames) {
+                [void] $labels.Add($start)
+              } elseif ($start -ne $entry -or $end -ne 0x1000 + $codeSize) {
+                throw 'Missing final main range.'
+              }
+              $previous = $end
+            }
+            $seen = 0
+            for ($i = 0; $i -lt $codeSize - 4; $i++) {
+              if ($Bytes[0x400 + $i] -eq 0xe8) {
+                $jump = [BitConverter]::ToInt32($Bytes, 0x401 + $i)
+                $target = [int](0x1000 + $i + 5) + $jump
+                if ($labels.Contains($target)) {
+                  if ($target -ge 0x1000 + $i) { throw 'Unexpected forward helper call.' }
+                  $seen++
+                }
+              }
+            }
+            if ($seen -ne $Calls -or $seenWide -ne $Wide) { throw 'Unexpected calls or wide unwind count.' }
+          }
+          function Test-Helper(
+            [string]$ExePath, [string]$Name, [byte[]]$Payload, [int]$ExpectedExit, [string]$ExpectedHex,
+            [switch]$BreakStdout, [switch]$WaitForInput
+          ) {
+            $si = [Diagnostics.ProcessStartInfo]::new($ExePath)
+            $si.UseShellExecute = $false
+            $si.RedirectStandardInput = $true
+            $si.RedirectStandardOutput = $true
+            $si.RedirectStandardError = $true
+            $si.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
+            $si.WorkingDirectory = $work
+            $p = [Diagnostics.Process]::Start($si)
+            $output = [IO.MemoryStream]::new()
+            $errors = [IO.MemoryStream]::new()
+            try {
+              if ($BreakStdout) {
+                # Child is waiting on stdin. Close the read end before allowing a write.
+                $p.StandardOutput.BaseStream.Close()
+              } else {
+                $drainStdout = $p.StandardOutput.BaseStream.CopyToAsync($output)
+              }
+              $drainStderr = $p.StandardError.BaseStream.CopyToAsync($errors)
+              if ($WaitForInput -and $p.WaitForExit(100)) {
+                throw "Child exited before any input was sent: $Name."
+              }
+              if ($Payload.Length -ne 0) {
+                $p.StandardInput.BaseStream.Write($Payload, 0, $Payload.Length)
+              }
+              $p.StandardInput.Close()
+              if (-not $p.WaitForExit(5000)) { throw "Echo timed out: $Name" }
+              if (-not $BreakStdout) { $drainStdout.GetAwaiter().GetResult() }
+              $drainStderr.GetAwaiter().GetResult()
+              $actualHex = [Convert]::ToHexString($output.ToArray()).ToLowerInvariant()
+              if ($p.ExitCode -ne $ExpectedExit -or $actualHex -cne $ExpectedHex -or $errors.Length -ne 0) {
+                throw "Unexpected result: $Name (exit $($p.ExitCode), stdout hex [$actualHex], stderr $($errors.Length))."
+              }
+              if ($BreakStdout) {
+                Write-Host "PASS: $Name (exit $($p.ExitCode), stdout reader closed, empty stderr)."
+              } else {
+                Write-Host "PASS: $Name (exit $($p.ExitCode), stdout hex [$actualHex], empty stderr)."
+              }
+            } finally {
+              if (-not $p.HasExited) { $p.Kill() }
+              $p.Dispose()
+              $output.Dispose()
+              $errors.Dispose()
+            }
+          }
+          
+          
+          try {
+            foreach ($name in $cases.Keys) {
+              $spec = $cases[$name]
+              $bytes = [byte[]]::new($spec.Length)
+              $prior = -16
+              foreach ($row in ($spec.Rows -split '\r?\n')) {
+                if ($row -cnotmatch '^([0-9a-f]{4}) ([0-9a-f]{32})$') { throw 'Invalid reviewed row.' }
+                $at = [Convert]::ToInt32($Matches[1],16)
+                if ($at -le $prior -or $at % 16 -ne 0 -or $at + 16 -gt $bytes.Length) { throw 'Invalid offset.' }
+                [Array]::Copy([Convert]::FromHexString($Matches[2]),0,$bytes,$at,16)
+                $prior = $at
+              }
+              $exe = Join-Path $work "$name.exe"
+              [IO.File]::WriteAllBytes($exe,$bytes)
+              $digest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($digest -cne $spec.SHA256) { throw 'Refusing to run a changed file.' }
+              Assert-NestedFrames $bytes $spec.Frames $spec.Calls $spec.Wide
+              Write-Host "PIN: $name ($($spec.Frames) sorted frames, $($spec.Calls) direct calls, $($spec.Wide) large unwind records, SHA-256 $digest)."
+            }
+            $digit = Join-Path $work 'digit-checksum.exe'
+            Test-Helper $digit 'digit-00' ([byte[]]@(0x00)) 0 '00'
+            Test-Helper $digit 'digit-18' ([byte[]]@(0x18)) 0 '08'
+            Test-Helper $digit 'digit-7f' ([byte[]]@(0x7f)) 0 '0d'
+            Test-Helper $digit 'digit-ff' ([byte[]]@(0xff)) 0 '0f'
+            $loops = Join-Path $work 'nested-loop.exe'
+            Test-Helper $loops 'loop-04' ([byte[]]@(0x04)) 0 '0b'
+            Test-Helper $loops 'loop-16' ([byte[]]@(0x16)) 0 'fe'
+            Test-Helper $loops 'loop-17' ([byte[]]@(0x17)) 101 ''
+            $guard = Join-Path $work 'guard-return.exe'
+            Test-Helper $guard 'guard-00' ([byte[]]@(0x00)) 0 '00'
+            Test-Helper $guard 'guard-01' ([byte[]]@(0x01)) 0 '0f'
+            Test-Helper $guard 'guard-1e' ([byte[]]@(0x1e)) 0 '2c'
+            Test-Helper $guard 'guard-ff' ([byte[]]@(0xff)) 101 ''
+          } finally {
+            Remove-Item -LiteralPath $work -Recurse -Force
+          }
