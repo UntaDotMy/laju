@@ -1,0 +1,193 @@
+name: Windows Laju bounded file command
+on:
+  push:
+    branches:
+      - verify/windows-file-command-laju-pe
+
+permissions:
+  contents: read
+
+jobs:
+  file-command:
+    if: github.repository == 'UntaDotMy/laju' && github.ref == 'refs/heads/verify/windows-file-command-laju-pe'
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - name: Read pinned prior compiler fixture as data only
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 73f5362c9bbf8b5626740b62f1854d5f79692707
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify delta, compile from UTF-16 paths and execute generated PE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Get-Sha([byte[]]$Bytes) {
+            [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)).ToLowerInvariant()
+          }
+          function Expand-Pinned([string]$Base64, [int]$EncodedSize, [int]$CompressedSize, [string]$CompressedSha, [int]$Size, [string]$RawSha) {
+            if ($Base64.Length -ne $EncodedSize) { throw 'Encoded size mismatch' }
+            [byte[]]$inputBytes = [Convert]::FromBase64String($Base64)
+            if ($inputBytes.Length -ne $CompressedSize -or (Get-Sha $inputBytes) -ne $CompressedSha) { throw 'Compressed pin mismatch' }
+            [byte[]]$outputBytes = [byte[]]::new($Size)
+            $memory = [IO.MemoryStream]::new($inputBytes, $false)
+            $gzip = [IO.Compression.GZipStream]::new($memory, [IO.Compression.CompressionMode]::Decompress)
+            try {
+              $at = 0
+              while ($at -lt $Size) {
+                $got = $gzip.Read($outputBytes, $at, $Size - $at)
+                if ($got -le 0) { throw 'Truncated data' }
+                $at += $got
+              }
+              if ($gzip.ReadByte() -ne -1) { throw 'Oversized data' }
+            } finally { $gzip.Dispose(); $memory.Dispose() }
+            if ((Get-Sha $outputBytes) -ne $RawSha) { throw 'Decompressed pin mismatch' }
+            return ,$outputBytes
+          }
+          $priorPath = Join-Path $env:GITHUB_WORKSPACE '.github/workflows/windows-host-target-laju.yml'
+          if ((Get-Item -LiteralPath $priorPath).Length -gt 45000) { throw 'Prior fixture source oversized' }
+          $prior = [IO.File]::ReadAllText($priorPath).Replace("`r`n","`n")
+          if ($prior.Length -ne 41768) { throw 'Prior fixture source length mismatch' }
+          $parts = [regex]::Matches($prior, '(?m)^ +\$chunk = @''\n([\sA-Za-z0-9+/=]+?)\n +''@')
+          if ($parts.Count -ne 4) { throw 'Unexpected prior fixture structure' }
+          $oldEncoded = (($parts | ForEach-Object { $_.Groups[1].Value }) -join '') -replace '\s', ''
+          [byte[]]$old = Expand-Pinned $oldEncoded 30928 23194 '1f3f93c3c03654dbd08342287d2edf687b7124be292f3e063a710774ea98a510' 130560 'eb2c8785bfbe38f221ed4cdc3178c4efbb7b6fcdbae1540ef01e9b2f1b6ae039'
+          $patchText = @'
+          H4sIAAAAAAACA+1YcWgbZRR/3yWnY2t6adYTRSrBFaewxrYi2HV1vTapV01n1wUqIrp0ubQZaVIul3VV0eq1unBEKvivOpwTGUP3
+          h9C1/pOmaN2EWf1bxtB/UqKg+8PFzfV833eXrVWqoHMMvAfJ+97v/d679733fQlJ39Pwj2US/r30hwBir7nWYT/BNtjC4aJCANyU
+          hH4vWC+ATgL2Gjm32TFVDWO8FYOCUaQaVFV/ttct0eBg19o9buWg5gbsE+o4OPUX7oCmHNZQt16yS67ufY34AfYHErGoFgXLh7Uy
+          /RtZx+sEKASGMhmrwdgFP7fR/ArgyP9aZP2Hp0zxF7xKcm5BzkcaO03xCEFruiBMzeLZkXN8ReBAf7Gxkxemj1PEkDfJeXEznrzS
+          KbQpM89w/hwy0X0nuq8gUnrTdqcs98eW2ztPT204z7+8m4dQyxlTfAmf30FBQd+L1FxRznuG0FkathO0WwlSVgL//IqLJRh40E7Q
+          QRNQUNC9+J6vh5zYgk694hJeXeXslNsQKdXbKUuIInblUR7m6WWQTtNbhNnkpWCjn34i0cX9k/aimXbLFL81CfasYgpTH3KsOYu1
+          rHWmeBY9eoVk00FD/ICCefHdezgIk29oZgKhB5Zlw/MWesL5cGMQUwbBzu23cs9ghumCFjDQhfoRwj+L7Fc6IrX0/hIY58rHMMVe
+          NE3RQPJKA63B8OxmyARFfBbSxJBhllCYukroVju8WI7x8GarNlfABXM0K7bxUpMbJGaUTl5kIW8sYkgHRYTXaV9y/PceWrh4oYlH
+          1fBZHw+G5ytqkK/jksHFpZyrVy9yvfoi19t2Vi0jdxUDmQ83U7uWUF4J5xpOeGiJJ5EUNsS30ZA+3YTbXCi4c0X9O0EvNuuX2w65
+          9OJ2DPXRUMn8MnshLi1Zg+vqY4MjnaGWQnVqZIOp3bdandpFYFNrwOfhnHxM8bejwvFoT2JfyjvcdGbYw19rNh7Vj1fZqEbsUe0n
+          /BKyDX4B39v5WXwfD5ffwSSf1NBdnrPobQgcQ2Ceni56/nfw+HjPEVSSvnCHKX5k8eqQ9wILPI5Ay5lyEIGDNNDNAoON8uf4ItIc
+          YdWMIwsZMgtR0SjXzuGXAJRr5iSq+LnHGe85dAlb4gaJt3PZIB1Ll6wvcDL2tryiX3apzcIs0b/w66WoXrlr/N64PsHtzN6Nyv1M
+          tv40rbptOVMb13dJOzW3WSj/3FJYZNdm8QCkYRTGIAFJUBBoQhu/1dCKwkHIoq0xf5PzkeuII4444ogjjjjiiCOO3BCZ8a75p4v+
+          FK7jYLLuOuZF7Ggdd9Pq8fusZ7XausfWEVsP2Tpl6+dtPWPr921dtPWyj7ulnvdHOf83/PO+/7b3T4QG9oTCD7UGYskktffJofAa
+          E+UxRetOj45GU7FwIqUMWkhPNpnsj2oje6KjDIJuVYlqSk8ieY2By8jEGP1lO6BEY9SkvEE1YdHszFlVVVJav5o+oGQyvTE6gWQ2
+          M0IZXdl4XFHZf7L7rHy9qXhaHY1qiXSqa0LGiqyc3cl0Rrlmhg4nqvmo73rpkbSkDh8avMUuoBdAq8fztNWaM3ETcL938x7/O+ow
+          zxLOGAAA
+          '@
+          $patchText = $patchText -replace '\s', ''
+          [byte[]]$patch = Expand-Pinned $patchText 1608 1206 'b83bf3bc62bd4c9edb32aa5451e518ae45a667f73aca1bebf8d314a6cad0900b' 6350 '587c6069456551d7d597def5fa0b7d5f271c15b3b9593ca4145a01b93c52b5a4'
+          [byte[]]$core = [byte[]]::new(124722)
+          [Array]::Copy($old, 5120, $core, 0, $core.Length)
+          if ((Get-Sha $core) -ne '0c296be20d5c951a788106330e7044e634560b46d23119799a0d53de2d5f0bbc') { throw 'Laju core changed' }
+          [byte[]]$image = [byte[]]::new(131072)
+          [Array]::Copy($patch, 0, $image, 0, 5120)
+          [Array]::Copy($core, 0, $image, 5120, $core.Length)
+          [Array]::Copy($patch, 5120, $image, 5120 + $core.Length, $patch.Length - 5120)
+          if ((Get-Sha $image) -ne '45531a431518692ce86339f159ef7dc786c897b57c6508854b2d20ef31dd7f34') { throw 'File driver pin mismatch' }
+          $area = Join-Path $env:RUNNER_TEMP ('Laju files ' + [char]0x732b + '-' + [char]0x03bb)
+          [IO.Directory]::CreateDirectory($area) | Out-Null
+          $exe = Join-Path $area 'compiler.exe'
+          [IO.File]::WriteAllBytes($exe, $image)
+          Write-Host "Windows $([Environment]::OSVersion.Version); $([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture); native file driver SHA256 $(Get-Sha $image)"
+          function Start-Exact([string]$Path, [string[]]$Arguments) {
+            $info = [Diagnostics.ProcessStartInfo]::new()
+            $info.FileName = $Path
+            $info.WorkingDirectory = $area
+            $info.UseShellExecute = $false
+            $info.RedirectStandardOutput = $true
+            $info.RedirectStandardError = $true
+            $info.Environment.Clear()
+            $info.Environment['SystemRoot'] = $env:SystemRoot
+            foreach ($arg0 in $Arguments) { $info.ArgumentList.Add($arg0) }
+            $p = [Diagnostics.Process]::new()
+            $p.StartInfo = $info
+            if (-not $p.Start()) { throw 'Cannot start native executable' }
+            $out = [IO.MemoryStream]::new()
+            $err = [IO.MemoryStream]::new()
+            @{ Proc = $p; Out = $out; Err = $err; OutTask = $p.StandardOutput.BaseStream.CopyToAsync($out);
+                ErrTask = $p.StandardError.BaseStream.CopyToAsync($err) }
+          }
+          function Finish-Exact([hashtable]$State, [int]$OutputSize, [string]$OutputSha) {
+            $p = $State.Proc
+            try {
+              if (-not $p.WaitForExit(15000)) { throw 'Native process timed out' }
+              if (-not $State.OutTask.Wait(3000) -or -not $State.ErrTask.Wait(3000)) { throw 'Transfer timed out' }
+              [byte[]]$out = $State.Out.ToArray()
+              if ($State.Err.Length -ne 0 -or $out.Length -ne $OutputSize -or (Get-Sha $out) -ne $OutputSha) {
+                throw "Unexpected stdout/stderr (exit=$($p.ExitCode) stdout=$($out.Length) stderr=$($State.Err.Length))"
+              }
+              return $p.ExitCode
+            } finally {
+              try { if (-not $p.HasExited) { $p.Kill() } } catch { }
+              $p.Dispose(); $State.Out.Dispose(); $State.Err.Dispose()
+            }
+          }
+          $empty = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+          $aSha = 'fd0cd30ba51ae02a333e2bc11bbeb20bff50dd61603b584236a211dbf752a202'
+          $loopSha = '4d58420d467c4c50a44adbe712ecc316470c22679fcdbe06b30ff504b2cc5dbe'
+          function Expect-Command([string]$Name, [string[]]$Arguments, [int]$Status) {
+            $exitCode = Finish-Exact (Start-Exact $exe $Arguments) 0 $empty
+            if ($exitCode -ne $Status) { throw "Mismatch for ${Name}: exit=$exitCode expected=$Status" }
+            Write-Host "PASS ${Name}: exit=$exitCode stdout=0 stderr=0"
+          }
+          function Check-File([string]$Path, [int]$Size, [string]$Want) {
+            [byte[]]$bytes = [IO.File]::ReadAllBytes($Path)
+            if ($bytes.Length -ne $Size -or (Get-Sha $bytes) -ne $Want) { throw "Bad output size or digest: expected $Size $Want" }
+          }
+          function Absent([string]$Path) {
+            if (Test-Path -LiteralPath $Path) { throw 'Unexpected published output' }
+          }
+          $loop = Join-Path $area 'loop.laju'
+          $loopOut = Join-Path $area 'loop.exe'
+          [IO.File]::WriteAllText($loop, 'fn main() i32 { var n:i32=0-3; while n < 7 { n=n+2; } return n*6; }', [Text.Encoding]::ASCII)
+          Expect-Command 'relative-compile' @('compile','loop.laju','-o','loop.exe') 0
+          Check-File $loopOut 3072 $loopSha
+          if ((Finish-Exact (Start-Exact $loopOut @()) 0 $empty) -ne 42) { throw 'Loop child did not exit 42' }
+          Write-Host "PASS generated-relative-child: exit=42 SHA256=$loopSha"
+          $source = Join-Path $area ("caf$([char]0x00e9) source.laju")
+          $out = Join-Path $area ("child $([char]0x2603).exe")
+          [IO.File]::WriteAllText($source, 'fn main() i32 { var n:i32=62; while n<65 { n=n+1; } return std::write_stdout_byte(n); }', [Text.Encoding]::ASCII)
+          Expect-Command 'unicode-compile' @('compile',$source,'-o',$out) 0
+          Check-File $out 3072 $aSha
+          if ((Finish-Exact (Start-Exact $out @()) 1 '559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd') -ne 0) {
+            throw 'Generated Unicode-path child did not emit exactly A'
+          }
+          Write-Host "PASS generated-unicode-child: exit=0 stdout=41 SHA256=$aSha"
+          $bad = Join-Path $area 'invalid.laju'
+          $badOut = Join-Path $area 'invalid.exe'
+          [IO.File]::WriteAllText($bad, 'fn main() i32 { return missing(7); }', [Text.Encoding]::ASCII)
+          Expect-Command 'invalid-source' @('compile',$bad,'-o',$badOut) 65
+          Absent $badOut
+          Expect-Command 'malformed-cli' @('compile',$source,'--output',$badOut) 64
+          Absent $badOut
+          $tooBig = Join-Path $area 'oversized.laju'
+          [IO.File]::WriteAllBytes($tooBig, [byte[]]::new(65537))
+          Expect-Command 'oversized-source' @('compile',$tooBig,'-o',$badOut) 65
+          Absent $badOut
+          $missing = Join-Path $area 'not-present.laju'
+          Expect-Command 'missing-input' @('compile',$missing,'-o',$badOut) 74
+          Absent $badOut
+          $sentinel = Join-Path $area 'existing.exe'
+          [byte[]]$sentinelBytes = 0, 255, 2, 84, 0, 97, 182
+          [IO.File]::WriteAllBytes($sentinel, $sentinelBytes)
+          $sentinelSha = Get-Sha $sentinelBytes
+          Expect-Command 'invalid-preserves-existing' @('compile',$bad,'-o',$sentinel) 65
+          Check-File $sentinel 7 $sentinelSha
+          Expect-Command 'valid-no-clobber-existing' @('compile',$source,'-o',$sentinel) 74
+          Check-File $sentinel 7 $sentinelSha
+          [byte[]]$sourceBefore = [IO.File]::ReadAllBytes($source)
+          Expect-Command 'same-input-and-output' @('compile',$source,'-o',$source) 74
+          Check-File $source $sourceBefore.Length (Get-Sha $sourceBefore)
+          $directoryTarget = Join-Path $area 'occupied-directory'
+          [IO.Directory]::CreateDirectory($directoryTarget) | Out-Null
+          Expect-Command 'directory-target-no-replace' @('compile',$source,'-o',$directoryTarget) 74
+          if (-not [IO.Directory]::Exists($directoryTarget)) { throw 'Directory target disappeared' }
+          $race = Join-Path $area 'race.exe'
+          $run1 = Start-Exact $exe @('compile',$source,'-o',$race)
+          $run2 = Start-Exact $exe @('compile',$source,'-o',$race)
+          $exit1 = Finish-Exact $run1 0 $empty
+          $exit2 = Finish-Exact $run2 0 $empty
+          if (-not (($exit1 -eq 0 -and $exit2 -eq 74) -or ($exit1 -eq 74 -and $exit2 -eq 0))) {
+            throw "Expected one no-replace winner, got $exit1 and $exit2"
+          }
+          Check-File $race 3072 $aSha
+          if ((Get-ChildItem -LiteralPath $area -Filter '*.laju-tmp-*' -Force | Measure-Object).Count -ne 0) { throw 'Temporary output leak' }
+          Write-Host "PASS no-clobber-race: exits=$exit1,$exit2 complete SHA256=$aSha and no temporary leftovers"
