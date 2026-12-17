@@ -1,0 +1,117 @@
+// Experimental Linux x86-64 native reader. The five fail-closed
+// placeholders must be bound by the exact private static link.
+fn sys_reader_open(path: &[u8]) i64 { return -38; }
+fn sys_reader_stat(fd: i64, info: &mut [u8]) i64 { return -38; }
+fn sys_reader_read(fd: i64, bytes: &mut [u8], amount: usize) i64 { return -38; }
+fn sys_reader_close(fd: i64) i64 { return -38; }
+fn sys_reader_write(bytes: &[u8], offset: usize, amount: usize) i64 { return -38; }
+
+fn reader_word(src: &[u8], at: usize) u32 {
+    return (src[at] as u32) | ((src[at+1] as u32)<<8)
+        | ((src[at+2] as u32)<<16) | ((src[at+3] as u32)<<24);
+}
+fn reader_put(out: &mut [u8], at: usize, v: u32) {
+    out[at] = (v & 255) as u8; out[at+1] = ((v>>8)&255) as u8;
+    out[at+2] = ((v>>16)&255) as u8; out[at+3] = (v>>24) as u8;
+}
+fn reader_info(fd: i64, info: &mut [u8]) i32 {
+    var retries: usize = 0;
+    while retries < 8 {
+        let status: i64 = sys_reader_stat(fd,info);
+        if status == 0 {
+            if (reader_word(info,0) & 705) != 705 { return 74; }
+            if (reader_word(info,28) & 61440) != 32768 { return 65; }
+            if reader_word(info,44) != 0 || reader_word(info,40) > 65536 { return 65; }
+            return 0;
+        }
+        if status != -4 { return 74; }
+        retries = retries + 1;
+    }
+    return 74;
+}
+fn reader_digest(fd: i64, bytes: &mut [u8], info: &mut [u8], result: &mut [u8]) i32 {
+    let checked: i32 = reader_info(fd,info);
+    if checked != 0 { return checked; }
+    let size: usize = reader_word(info,40) as usize;
+    let ct0: u32 = reader_word(info,96);
+    let ct1: u32 = reader_word(info,100);
+    let ct2: u32 = reader_word(info,104);
+    let mt0: u32 = reader_word(info,112);
+    let mt1: u32 = reader_word(info,116);
+    let mt2: u32 = reader_word(info,120);
+    var checksum: u32 = 2166136261;
+    var lines: u32 = 0;
+    var used: usize = 0;
+    var retries: usize = 0;
+    while true {
+        // At the exact cap, ask for one byte; zero is a real EOF here.
+        var amount: usize = 65537 - used;
+        if amount > 4096 { amount = 4096; }
+        let n: i64 = sys_reader_read(fd,bytes,amount);
+        if n == -4 {
+            retries = retries + 1;
+            if retries >= 8 { return 74; }
+            continue;
+        }
+        if n < 0 || n > amount as i64 { return 74; }
+        if n == 0 { break; }
+        retries = 0;
+        let got: usize = n as usize;
+        used = used + got;
+        if used > 65536 { return 65; }
+        var k: usize = 0;
+        while k < got {
+            let c: u8 = bytes[k];
+            if c == 10 { lines = lines + 1; }
+            let wide: usize = (checksum ^ (c as u32)) as usize;
+            checksum = (wide * 16777619) as u32;
+            k = k + 1;
+        }
+    }
+    let rechecked: i32 = reader_info(fd,info);
+    if rechecked != 0 { return rechecked; }
+    if used != size || reader_word(info,40) as usize != size
+        || reader_word(info,96) != ct0 || reader_word(info,100) != ct1 || reader_word(info,104) != ct2
+        || reader_word(info,112) != mt0 || reader_word(info,116) != mt1 || reader_word(info,120) != mt2 {
+        return 65;
+    }
+    reader_put(result,0,used as u32);
+    reader_put(result,4,lines);
+    reader_put(result,8,checksum);
+    return 0;
+}
+fn reader_output(report: &[u8]) i32 {
+    var at: usize = 0;
+    var retries: usize = 0;
+    while at < 12 {
+        let written: i64 = sys_reader_write(report,at,12-at);
+        if written == -4 {
+            retries = retries + 1;
+            if retries >= 8 { return 74; }
+            continue;
+        }
+        if written <= 0 || written > (12-at) as i64 { return 74; }
+        retries = 0;
+        at = at + written as usize;
+    }
+    return 0;
+}
+pub fn reader_run(path: &[u8], bytes: &mut [u8], info: &mut [u8], report: &mut [u8]) i32 {
+    if path.len < 2 || path.len > 4096 || path[path.len-1] != 0
+        || bytes.len < 4096 || info.len < 256 || report.len < 12 { return 64; }
+    var fd: i64 = -4;
+    var attempts: usize = 0;
+    while fd == -4 && attempts < 8 {
+        fd = sys_reader_open(path);
+        attempts = attempts + 1;
+    }
+    if fd < 0 { return 74; }
+    let status: i32 = reader_digest(fd,bytes,info,report);
+    // fd 0 is a valid owned handle if stdin was closed at startup.
+    // Linux close is consumed on every result; do not retry on EINTR.
+    let closed: i64 = sys_reader_close(fd);
+    if status != 0 { return status; }
+    if closed != 0 { return 74; }
+    return reader_output(report);
+}
+fn main() i32 { return 38; }
