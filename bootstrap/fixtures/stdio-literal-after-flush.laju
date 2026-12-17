@@ -1,0 +1,7 @@
+fn main() i32 {
+    let a: i32 = std::write_stdout_byte_buffered(65);
+    let b: i32 = std::flush_stdout();
+    let c: i32 = std::write_stdout("B");
+    let d: i32 = std::write_stderr("C");
+    return if a + b + c + d == 0 { 2 } else { 3 };
+}

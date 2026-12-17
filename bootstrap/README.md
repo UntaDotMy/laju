@@ -105,6 +105,26 @@ code calls the opt-in API. Other programs keep their exact existing ELF
 layout and bytes. This is a Linux x86-64 standalone experiment, not a
 portable standard interface or a compiler I/O change.
 
+For fixed messages, `std::write_stdout("text")` and
+`std::write_stderr("text")` each accept exactly one quoted byte-string
+literal. They do not accept a pointer, a slice variable, a computed
+expression, extra arguments, or an arbitrary descriptor. A literal
+can decode to at most 8 KiB; `\n`, `\r`, `\t`, `\"` and `\\` are supported.
+Other escapes and raw NUL, CR or LF in the quotes are rejected. Other
+source bytes, including UTF-8 text, are written unchanged. Empty
+literals return 0 without a syscall. No terminator is written.
+
+The Linux prototype stores each payload inline in read-only executable
+memory that control flow jumps over. The emitted code uses its internal
+RIP-relative address and exact decoded byte count. A direct literal write
+loops over positive short writes, retries EINTR, and returns 0 only after
+the whole message is sent. It returns -2 on a returned I/O error or no
+progress. A failure can already have sent a prefix, so do not retry a
+failed literal from the beginning. Default Linux SIGPIPE still applies.
+These are direct writes: call `std::flush_stdout()` first if earlier
+buffered output must be visible before a literal or a diagnostic.
+No general string/slice I/O or portable API is implied.
+
 ASCII whitespace and line comments are recognized. Input and scratch are
 each bounded at 64 KiB. Parentheses, argument-bearing calls, conditionals,
 and loops share the depth limit of 32. The first 768 scratch bytes are the helper symbol table;
@@ -177,6 +197,11 @@ match the 132-byte literal layout.
 - `stdio-buffered-flush-before-error.laju`: flushes stdout before emitting
   a diagnostic on stderr.
 - `stdio-buffered-invalid-byte.laju`: traps before queuing an invalid byte.
+- `stdio-literal-escapes.laju`: decodes the supported escapes into
+  separate native stdout and stderr byte streams.
+- `stdio-literal-after-flush.laju`: sends buffered output before direct
+  stdout and stderr literals.
+- `stdio-literal-malformed.laju`: rejects an unsupported escape.
 
 The preceding main-expression milestone used an external test-only
 source-translation harness that checked 364 deterministic
@@ -356,6 +381,25 @@ pipe runs forced real partial writes, then errors and successful retries
 without duplicating any prefix; both explicit and full-buffer flush paths
 were checked. Linux default SIGPIPE is unchanged. This verification did
 not measure calculator speed, qualify the seed, or test Windows.
+
+### Literal writes native replay
+
+On one Linux x86-64 worker, the rebuilt scratch seed produced the pinned
+buffered compiler and two byte-identical literal-write compiler images.
+Source SHA-256:
+`39a22b833b6d2382f6212d43d80105accfc60df8fab20bb8c1a4b1e3c5db0303`.
+Native Stage0 ELF SHA-256:
+`cfbbf3d7f6d8bc86bff2c669877f1917722b7c731b97e76642e696360aa2e598`.
+
+The six prior regression suites still ran 1,440 accepted cases with
+byte-identical output and preserved 404 rejections. The new matrix ran
+55 native process tests, rejected 26 invalid programs, and verified
+120 buffer sentinels/bounds. It checked decoded maximum length, mixed
+stdout ordering, and the actual jump-over and RIP-relative payload address.
+Five nonblocking runs forced a true short write and a second syscall
+attempt for the suffix before a would-block error. The source contract
+does not promise a resumable literal after a returned error. No Windows
+execution, calculator changes, or performance claim follows.
 
 The next executable milestone must implement host argv/read/write/exit and
 pin a source-shaped bootstrap input plus an independently auditable Seed A

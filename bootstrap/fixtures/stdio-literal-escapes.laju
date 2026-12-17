@@ -1,0 +1,5 @@
+fn main() i32 {
+    let first: i32 = std::write_stdout("hello\t\"quoted\"\\end\n");
+    let second: i32 = std::write_stderr("message\r\n");
+    return first + second;
+}

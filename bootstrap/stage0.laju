@@ -656,18 +656,109 @@ fn emit_buffered_write(build: &mut Build, scratch: &mut [u8]) {
     patch_here(build, scratch, failed);
 }
 
+// The tiny standalone subset accepts the same decoded escapes as the
+// scratch bootstrap seed. The general lexer is not involved or changed.
+fn literal_payload(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+    expect(source, build, 34); // opening quote
+    let start: usize = build.next;
+    while !build.bad {
+        var byte: u8 = peek(source, build);
+        if byte == 34 {
+            build.cursor = build.cursor + 1;
+            return;
+        }
+        if byte == 0 || byte == 10 || byte == 13 || build.next - start == 8192 {
+            build.bad = true; return;
+        }
+        build.cursor = build.cursor + 1;
+        if byte == 92 {
+            byte = peek(source, build);
+            if byte == 110 {
+                byte = 10;
+            } else {
+                if byte == 114 {
+                    byte = 13;
+                } else {
+                    if byte == 116 {
+                        byte = 9;
+                    } else {
+                        if byte != 34 && byte != 92 { build.bad = true; return; }
+                    }
+                }
+            }
+            build.cursor = build.cursor + 1;
+        }
+        emit(build, scratch, byte);
+    }
+}
+
+// The contiguous payload is immutable in the program's RX load. Control
+// flow jumps over it; the pointer is internal and the length is bounded
+// before use. No NUL terminator, stack copy, or caller-supplied address.
+fn emit_literal_write(source: &[u8], build: &mut Build, scratch: &mut [u8], to_stderr: bool) {
+    let skip: usize = near_jump(build, scratch, 0xE9);
+    let payload: usize = build.next;
+    literal_payload(source, build, scratch);
+    expect(source, build, 41);
+    if build.bad { return; }
+    let count: usize = build.next - payload;
+    patch_here(build, scratch, skip);
+    if count == 0 {
+        emit(build, scratch, 0x31); emit(build, scratch, 0xC0); // xor eax,eax
+        return;
+    }
+    emit(build, scratch, 0x48); emit(build, scratch, 0x8D); emit(build, scratch, 0x35); // lea rsi,[rip+rel32]
+    let pointer: usize = build.next;
+    immediate(build, scratch, 0);
+    patch_branch(build, scratch, pointer, payload);
+    emit(build, scratch, 0xBA); immediate(build, scratch, count as u32); // mov edx,count
+    var fd: u32 = 1;
+    if to_stderr { fd = 2; }
+
+    let retry: usize = build.next;
+    emit(build, scratch, 0xB8); immediate(build, scratch, 1); // write
+    emit(build, scratch, 0xBF); immediate(build, scratch, fd);
+    emit(build, scratch, 0x0F); emit(build, scratch, 0x05);
+    emit(build, scratch, 0x48); emit(build, scratch, 0x83);
+    emit(build, scratch, 0xF8); emit(build, scratch, 0xFC); // cmp rax,-EINTR
+    let interrupted: usize = near_jump(build, scratch, 0x84);
+    patch_branch(build, scratch, interrupted, retry);
+    emit(build, scratch, 0x48); emit(build, scratch, 0x85); emit(build, scratch, 0xC0); // test rax,rax
+    let error: usize = near_jump(build, scratch, 0x8E); // jle
+    emit(build, scratch, 0x48); emit(build, scratch, 0x39); emit(build, scratch, 0xD0); // cmp rax,rdx
+    let bad_count: usize = near_jump(build, scratch, 0x87); // ja
+    emit(build, scratch, 0x48); emit(build, scratch, 0x01); emit(build, scratch, 0xC6); // add rsi,rax
+    emit(build, scratch, 0x48); emit(build, scratch, 0x29); emit(build, scratch, 0xC2); // sub rdx,rax
+    let more: usize = near_jump(build, scratch, 0x85); // jne retry
+    patch_branch(build, scratch, more, retry);
+    emit(build, scratch, 0x31); emit(build, scratch, 0xC0);
+    let done: usize = near_jump(build, scratch, 0xE9);
+    patch_here(build, scratch, error);
+    patch_here(build, scratch, bad_count);
+    emit(build, scratch, 0xB8); immediate(build, scratch, 0xFFFFFFFE);
+    patch_here(build, scratch, done);
+}
+
 fn stdio_atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     if !word(source, build) { build.bad = true; return; }
     let buffered_read: bool = word_is(source, build, "read_stdin_byte_buffered");
     let buffered_write: bool = word_is(source, build, "write_stdout_byte_buffered");
     let flush: bool = word_is(source, build, "flush_stdout");
     let reading: bool = buffered_read || word_is(source, build, "read_stdin_byte");
+    let literal_stderr: bool = word_is(source, build, "write_stderr");
+    let literal_write: bool = literal_stderr || word_is(source, build, "write_stdout");
     let to_stderr: bool = word_is(source, build, "write_stderr_byte");
-    if !reading && !flush && !buffered_write && !to_stderr && !word_is(source, build, "write_stdout_byte") {
+    if !reading && !flush && !buffered_write && !literal_write && !to_stderr
+        && !word_is(source, build, "write_stdout_byte") {
         build.bad = true; return;
     }
     expect(source, build, 40);
     if build.bad { return; }
+    if literal_write {
+        emit_literal_write(source, build, scratch, literal_stderr);
+        build.known_i32 = false;
+        return;
+    }
     if !reading && !flush {
         if build.depth == 32 { build.bad = true; return; }
         build.depth = build.depth + 1;
