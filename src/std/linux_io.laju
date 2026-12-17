@@ -1,0 +1,51 @@
+// Result classification for one nonempty Linux x86-64 direct read/write.
+// This module does not issue syscalls or provide a file descriptor runtime.
+pub enum LinuxTransfer {
+    Progress(usize),
+    EndOfInput,
+    RetryInterrupted,
+    NoWriteProgress,
+    KernelError(i64),
+    InvalidResult,
+}
+
+fn classify_transfer(
+    requested: usize,
+    raw_result: i64,
+    reading: bool,
+) LinuxTransfer {
+    // A zero-length read does not establish EOF. Callers skip zero-length
+    // operations instead of passing them to this classifier.
+    if requested == 0 {
+        return LinuxTransfer::InvalidResult;
+    }
+    if raw_result < 0 {
+        // The direct Linux syscall ABI returns negative errno in rax.
+        if raw_result < -4095 {
+            return LinuxTransfer::InvalidResult;
+        }
+        if raw_result == -4 {
+            return LinuxTransfer::RetryInterrupted;
+        }
+        return LinuxTransfer::KernelError(0 - raw_result);
+    }
+    if raw_result == 0 {
+        if reading {
+            return LinuxTransfer::EndOfInput;
+        }
+        return LinuxTransfer::NoWriteProgress;
+    }
+    let bytes: usize = raw_result as usize;
+    if bytes > requested {
+        return LinuxTransfer::InvalidResult;
+    }
+    return LinuxTransfer::Progress(bytes);
+}
+
+pub fn linux_read_step(requested: usize, raw_result: i64) LinuxTransfer {
+    return classify_transfer(requested, raw_result, true);
+}
+
+pub fn linux_write_step(requested: usize, raw_result: i64) LinuxTransfer {
+    return classify_transfer(requested, raw_result, false);
+}

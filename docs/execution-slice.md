@@ -78,7 +78,8 @@ never overwritten; failure cannot expose a partially produced output.
 This is source-level wiring, not an executable compiler binary. The CLI
 still needs host I/O and actual bootstrap; audit CI only checks that the
 driver and fixtures are present. The temporary seed, three independent
-builds and formal exit42 gate remain unpassed.
+builds and formal exit42 gate remain unpassed. See the
+[Linux CLI boundary](linux-cli-boundary.md) for host I/O and publication.
 
 ## Acceptance boundary
 
