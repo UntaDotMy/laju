@@ -1,0 +1,75 @@
+name: Windows PE64 reference image
+
+on:
+  push:
+    branches: [feat/windows-pe64-exit-slice]
+    paths:
+      - '.github/workflows/windows-pe64-reference.yml'
+      - 'docs/windows-vertical-slice.md'
+
+permissions:
+  contents: read
+
+jobs:
+  reference-image:
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Run only the pinned PE64 reference images
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not [Environment]::Is64BitOperatingSystem -or $env:PROCESSOR_ARCHITECTURE -ne 'AMD64') {
+            throw 'Requires native Windows x64.'
+          }
+          $spec = Get-Content -LiteralPath 'docs/windows-vertical-slice.md' -Raw
+          $blocks = [regex]::Matches($spec, '(?m)^\x60{3}pe64-sparse\r?\n([0-9a-f \r\n]+?)^\x60{3}\r?$')
+          if ($blocks.Count -ne 1) { throw 'Expected exactly one reviewed byte block.' }
+          $image = [byte[]]::new(2048)
+          $previous = -16
+          foreach ($row in ($blocks[0].Groups[1].Value.Trim() -split '\r?\n')) {
+            if ($row -cnotmatch '^([0-9a-f]{4}) ([0-9a-f]{32})$') { throw "Unexpected reference row: $row" }
+            $offset = [Convert]::ToInt32($Matches[1], 16)
+            if ($offset -le $previous -or $offset % 16 -ne 0 -or $offset + 16 -gt $image.Length) {
+              throw "Invalid reference offset: $offset"
+            }
+            [Array]::Copy([Convert]::FromHexString($Matches[2]), 0, $image, $offset, 16)
+            $previous = $offset
+          }
+          $expected = @{
+            42 = '3aa382b426f4b09d64d7ad43d5effa6e7ce80b0b87426213c3839184845a338c'
+            41 = 'b817653d6cb71cc23d34ea31edeb2f5435d258f530f1aab35fd44b8618ece615'
+          }
+          if ($image[0x205] -ne 42) { throw 'Reference must encode exit 42.' }
+          $work = Join-Path $env:RUNNER_TEMP ('laju-pe64-reference-' + [Guid]::NewGuid())
+          New-Item -ItemType Directory -Path $work | Out-Null
+          try {
+            foreach ($code in 42, 41) {
+              $image[0x205] = [byte]$code
+              $exe = Join-Path $work "exit$code.exe"
+              [IO.File]::WriteAllBytes($exe, $image)
+              if ((Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant() -cne $expected[$code]) {
+                throw "Reference image hash mismatch: $code"
+              }
+              $stdout = Join-Path $work "exit$code.stdout"
+              $stderr = Join-Path $work "exit$code.stderr"
+              $process = Start-Process -FilePath $exe -WorkingDirectory $work -PassThru -NoNewWindow `
+                -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+              try {
+                if (-not $process.WaitForExit(5000)) {
+                  Stop-Process -Id $process.Id -ErrorAction SilentlyContinue
+                  throw "Reference image timed out: $code"
+                }
+                if ($process.ExitCode -ne $code -or (Get-Item -LiteralPath $stdout).Length -ne 0 `
+                    -or (Get-Item -LiteralPath $stderr).Length -ne 0) {
+                  throw "Unexpected reference result: expected exit $code, got $($process.ExitCode)."
+                }
+                Write-Host "Audited reference image: exit $code and no output."
+              } finally {
+                $process.Dispose()
+              }
+            }
+          } finally {
+            Remove-Item -LiteralPath $work -Recurse -Force
+          }
