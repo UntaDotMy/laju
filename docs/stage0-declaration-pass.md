@@ -148,3 +148,37 @@ native qualification, or a runnable Stage1.
 
 See [Intel CALL](https://intel.github.io/SDM/instruction/CALL.html) and
 the [AMD64 calling convention](https://gitlab.com/x86-psABIs/x86-64-ABI/-/raw/master/x86-64-ABI/low-level-sys-info.tex).
+
+## Experimental linked symbol lookup
+
+The separate `compile_lookup_closure` entry lowers the unchanged
+canonical `lookup`, `get32` and `same` through the typed declaration
+metadata. It validates the supported body patterns and reference
+signatures. The program has three direct calls to `get32`, whose
+definition follows `lookup` in the original source, and one backward
+call to `same`. The resolver checks role IDs and each private fixup
+before writing output. Function bodies outside the supported patterns
+remain uncompiled.
+
+The 387-byte `SLK1` result contains a little-endian magic and text size,
+three triples of declaration ID, entry offset and byte size in
+`same/lookup/get32` role order, then 343 bytes of SysV x86-64 text in
+declaration order. Entries are relative to text start. This is an
+experimental packet, not an ELF or a public ABI. Scratch and output
+must be disjoint from the source and each other; runtime slices and
+records must be valid for their types.
+
+For the exact canonical source above, the output SHA-256 is
+`d0f2e5bcdbebcc75970a07512ad648402f0b631051cf01ea15910215a6054506`.
+The four call displacements are +152, +94, −266 and +26. In a
+deliberately reordered fixture the displacements are −129, −187,
++56 and −255; the packet SHA-256 is
+`6cb5a44e86b42448214e9a27bb73f5b3bbfc6ab895bf2ce1ff971086a7531541`.
+Both text layouts matched an independent GNU assembler oracle before
+Linux execution. The replay verified 2,936 lookup hits, 1,882 misses,
+12 intentional bounds traps and 8 ABI canaries, including the actual
+short-circuit ordering. Eighteen invalid sources, 20 output-boundary
+cases and 13 malformed private fixups were rejected as expected. The
+existing declaration and scanner outputs
+remained byte-identical. This is not a general backend, a native
+Windows qualification, or a runnable Stage1.

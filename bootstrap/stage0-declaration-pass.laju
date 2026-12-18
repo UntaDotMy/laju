@@ -938,3 +938,317 @@ pub fn compile_scanner_closure(source:&[u8],scratch:&mut [u8],out:&mut [u8]) i32
     lex_store_word(out,56+(at[3] as usize)+9,c as u32);
     return 304;
 }
+
+
+// Native Linux x86-64 System V leaf for the bounded canonical slice comparison.
+// The root signature and all lexical bindings are verified in the LDT1 pass
+// before writing code. Source, scratch declaration tape and out must be disjoint.
+fn sa_marked(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,start:usize,n:usize) bool {
+    return e.tag==0&&e.len==n&&dt_same(s,e.start,start,n)&&dt_pop(s,c,e);
+}
+fn sa_literal(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,digit:u8) bool {
+    return e.tag==2&&e.len==1&&s[e.start]==digit&&dt_pop(s,c,e);
+}
+fn sa_subscript(s:&[u8],t:&[u8],c:&mut LexCursor,e:&mut LexEvent,slice:usize,offset:usize,start:usize,len:usize) bool {
+    return te_arg(s,c,e,t,slice)&&pk_punct(s,c,e,91)&&te_arg(s,c,e,t,offset)
+        &&pk_punct(s,c,e,43)&&sa_marked(s,c,e,start,len)&&pk_punct(s,c,e,93);
+}
+fn sa_validate(s:&[u8],t:&[u8],decl:usize) bool {
+    if dt_u32(t,decl+24)!=5||(dt_u32(t,decl+28)&255)!=5
+        ||dt_u32(t,decl+40)!=6||dt_u32(t,decl+56)!=4||dt_u32(t,decl+72)!=6
+        ||dt_u32(t,decl+88)!=4||dt_u32(t,decl+104)!=4{return false;}
+    var c:LexCursor=LexCursor{next:dt_u32(t,decl+16) as usize,line:1,col:1};
+    var e:LexEvent=LexEvent{tag:0,start:0,len:0,line:0,col:0};
+    if !dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,123)||!pk_word(s,&mut c,&mut e,"var")
+        ||e.tag!=0||e.len>128{return false;}
+    if pk_name(s,&e,t,decl+32)||pk_name(s,&e,t,decl+48)||pk_name(s,&e,t,decl+64)
+        ||pk_name(s,&e,t,decl+80)||pk_name(s,&e,t,decl+96){return false;}
+    let start:usize=e.start;let n:usize=e.len;
+    if !dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,58)||!pk_word(s,&mut c,&mut e,"usize")
+        ||!pk_punct(s,&mut c,&mut e,61)||!sa_literal(s,&mut c,&mut e,48)||!pk_punct(s,&mut c,&mut e,59)
+        ||!pk_word(s,&mut c,&mut e,"while")||!sa_marked(s,&mut c,&mut e,start,n)
+        ||!pk_punct(s,&mut c,&mut e,60)||!te_arg(s,&mut c,&mut e,t,decl+96)
+        ||!pk_punct(s,&mut c,&mut e,123)||!pk_word(s,&mut c,&mut e,"if")
+        ||!sa_subscript(s,t,&mut c,&mut e,decl+32,decl+48,start,n){return false;}
+    if e.tag!=4||e.len!=2||s[e.start]!=33||s[e.start+1]!=61
+        ||!dt_pop(s,&mut c,&mut e)||!sa_subscript(s,t,&mut c,&mut e,decl+64,decl+80,start,n)
+        ||!pk_punct(s,&mut c,&mut e,123)||!pk_word(s,&mut c,&mut e,"return")
+        ||!pk_word(s,&mut c,&mut e,"false")||!pk_punct(s,&mut c,&mut e,59)
+        ||!pk_punct(s,&mut c,&mut e,125)||!sa_marked(s,&mut c,&mut e,start,n)
+        ||!pk_punct(s,&mut c,&mut e,61)||!sa_marked(s,&mut c,&mut e,start,n)
+        ||!pk_punct(s,&mut c,&mut e,43)||!sa_literal(s,&mut c,&mut e,49)
+        ||!pk_punct(s,&mut c,&mut e,59)||!pk_punct(s,&mut c,&mut e,125)
+        ||!pk_word(s,&mut c,&mut e,"return")||!pk_word(s,&mut c,&mut e,"true")
+        ||!pk_punct(s,&mut c,&mut e,59){return false;}
+    return dt_symbol(s,&e,125)&&e.start+1==(dt_u32(t,decl+20) as usize);
+}
+pub fn compile_same_leaf(s:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
+    if out.len<62||dt_scan(s,scratch)<0{return -1;}
+    let id:i32=te_root(s,scratch,"same");
+    if id<0||!sa_validate(s,scratch,te_decl_at(scratch,id as u32)){return -1;}
+    var code:[u8;62]=[
+        69,49,210,76,59,84,36,8,115,41,73,137,211,77,1,
+        211,114,42,73,57,243,115,37,66,138,4,31,77,137,203,
+        77,1,211,114,25,77,57,195,115,20,66,58,4,25,117,
+        11,73,255,194,235,208,184,1,0,0,0,195,49,192,195,
+        15,11
+    ];
+    var i:usize=0;while i<62{out[i]=code[i];i=i+1;}
+    return 62;
+}
+
+// Narrow SysV x86-64 lowering of get32's verified 4-byte little-endian body.
+// The source uses compiler-checked slice indexes, not a handwritten guard.
+fn g32_name(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,tape:&[u8],param:usize) bool {
+    return pk_name(s,e,tape,param)&&dt_pop(s,c,e);
+}
+fn g32_num(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,w:&[u8]) bool {
+    if e.tag!=2||e.len!=w.len{return false;}
+    var j:usize=0;
+    while j<w.len{if s[e.start+j]!=w[j]{return false;}j=j+1;}
+    return dt_pop(s,c,e);
+}
+fn g32_shl(s:&[u8],c:&mut LexCursor,e:&mut LexEvent) bool {
+    // This bounded lexer splits <<. Require byte adjacency, not "< <".
+    let p:usize=e.start;
+    return pk_punct(s,c,e,60)&&e.start==p+1&&pk_punct(s,c,e,60);
+}
+fn g32_part(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,tape:&[u8],decl:usize,step:usize,
+    inc:&[u8],bits:&[u8]) bool {
+    if step!=0&&!pk_punct(s,c,e,40){return false;}
+    if !pk_punct(s,c,e,40)||!g32_name(s,c,e,tape,decl+32)
+        ||!pk_punct(s,c,e,91)||!g32_name(s,c,e,tape,decl+48){return false;}
+    if step!=0&&(!pk_punct(s,c,e,43)||!g32_num(s,c,e,inc)){return false;}
+    if !pk_punct(s,c,e,93)||!pk_word(s,c,e,"as")||!pk_word(s,c,e,"u32")
+        ||!pk_punct(s,c,e,41){return false;}
+    if step!=0&&(!g32_shl(s,c,e)||!g32_num(s,c,e,bits)||!pk_punct(s,c,e,41)){return false;}
+    return true;
+}
+fn g32_body(s:&[u8],tape:&[u8],decl:usize) bool {
+    let body:usize=dt_u32(tape,decl+16) as usize;
+    let end:usize=dt_u32(tape,decl+20) as usize;
+    var c:LexCursor=LexCursor{next:body,line:1,col:1};
+    var e:LexEvent=LexEvent{tag:0,start:0,len:0,line:1,col:1};
+    if !dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,123)
+        ||!pk_word(s,&mut c,&mut e,"return"){return false;}
+    return g32_part(s,&mut c,&mut e,tape,decl,0,"0","0")
+        &&pk_punct(s,&mut c,&mut e,124)&&g32_part(s,&mut c,&mut e,tape,decl,1,"1","8")
+        &&pk_punct(s,&mut c,&mut e,124)&&g32_part(s,&mut c,&mut e,tape,decl,2,"2","16")
+        &&pk_punct(s,&mut c,&mut e,124)&&g32_part(s,&mut c,&mut e,tape,decl,3,"3","24")
+        &&pk_punct(s,&mut c,&mut e,59)&&dt_symbol(s,&e,125)&&e.start+1==end;
+}
+pub fn compile_get32_leaf(source:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
+    if out.len<21{return -1;}
+    let count:i32=dt_scan(source,scratch);
+    if count<0{return -1;}
+    var at:usize=8;
+    var decl:usize=0;
+    while at<(count as usize){
+        if dt_u32(scratch,at)==2&&dt_u32(scratch,at+8)==5{
+            let p:usize=dt_u32(scratch,at+4) as usize;
+            if source[p]==103&&source[p+1]==101&&source[p+2]==116
+                &&source[p+3]==51&&source[p+4]==50{decl=at;break;}
+        }
+        at=at+32+(dt_u32(scratch,at+24) as usize)*16;
+    }
+    if decl==0||dt_u32(scratch,decl+24)!=2||(dt_u32(scratch,decl+28)&255)!=3
+        ||dt_u32(scratch,decl+40)!=6||dt_u32(scratch,decl+56)!=4
+        ||!g32_body(source,scratch,decl){return -1;}
+
+    // ABI RDI=ptr, RSI=len, RDX=usize offset; EAX=u32.
+    // Check len>=4 then offset<=len-4 as unsigned, with no offset add.
+    // A single (possibly unaligned) x86 dword load equals all four reads.
+    let code:[u8;21]=[72,131,254,4,114,13,72,131,238,4,72,57,242,119,4,139,4,23,195,15,11];
+    var i:usize=0;
+    while i<21{out[i]=code[i];i=i+1;}
+    return 21;
+}
+
+
+// Bounded typed lowering of the canonical scanner lookup shape, Linux SysV AMD64.
+// Wire format: TCF1, own declaration ID, code bytes, 4, four (rel32, declaration ID)
+// pairs, then text. Compiler input, declaration scratch and output are disjoint.
+struct LuFields { functions:u32, word_size:u32, word_start:u32 }
+fn lu_target(s:&[u8],t:&[u8],own:usize,name:&[u8],same:bool) i32 {
+    let id:i32=te_root(s,t,name);
+    if id<0{return -1;}
+    let off:usize=te_decl_at(t,id as u32);
+    let start:usize=dt_u32(t,off+4) as usize;
+    let len:usize=dt_u32(t,off+8) as usize;
+    var i:usize=0;
+    while i<3{
+        let at:usize=own+32+i*16;
+        if (dt_u32(t,at+4) as usize)==len&&dt_same(s,dt_u32(t,at) as usize,start,len){return -1;}
+        i=i+1;
+    }
+    let ret:u32=dt_u32(t,off+28)&255;
+    let n:u32=dt_u32(t,off+24);
+    if (same&&(n!=5||ret!=5))||(!same&&(n!=2||ret!=3)){return -1;}
+    if dt_u32(t,off+40)!=6||dt_u32(t,off+56)!=4{return -1;}
+    if !same{return id;}
+    if dt_u32(t,off+72)!=6||dt_u32(t,off+88)!=4||dt_u32(t,off+104)!=4{return -1;}
+    return id;
+}
+fn lu_equal(s:&[u8],x:&LexEvent,y:&LexEvent) bool {
+    return x.tag==0&&y.tag==0&&x.len==y.len&&dt_same(s,x.start,y.start,x.len);
+}
+fn lu_local(s:&[u8],t:&[u8],c:&mut LexCursor,e:&mut LexEvent,own:usize,saved:&mut LexEvent) bool {
+    if e.tag!=0||dt_word(s,e,"get32")||dt_word(s,e,"same")
+        ||pk_name(s,e,t,own+32)||pk_name(s,e,t,own+48)||pk_name(s,e,t,own+64){return false;}
+    saved.tag=e.tag;saved.start=e.start;saved.len=e.len;
+    return dt_pop(s,c,e)&&pk_punct(s,c,e,58)&&pk_word(s,c,e,"usize")&&pk_punct(s,c,e,61);
+}
+fn lu_use(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,saved:&LexEvent) bool {
+    return lu_equal(s,e,saved)&&dt_pop(s,c,e);
+}
+fn lu_op(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,a:u8,b:u8) bool {
+    return e.tag==4&&e.len==2&&s[e.start]==a&&s[e.start+1]==b&&dt_pop(s,c,e);
+}
+fn lu_one(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,a:u8) bool {
+    return e.tag==2&&e.len==1&&s[e.start]==a&&dt_pop(s,c,e);
+}
+fn lu_read(s:&[u8],t:&[u8],c:&mut LexCursor,e:&mut LexEvent,own:usize,slot:&LexEvent,add:u8) bool {
+    if !pk_word(s,c,e,"get32")||!pk_punct(s,c,e,40)||!te_arg(s,c,e,t,own+64)
+        ||!pk_punct(s,c,e,44)||!lu_use(s,c,e,slot){return false;}
+    if add!=0&&(!pk_punct(s,c,e,43)||!lu_one(s,c,e,add)){return false;}
+    return pk_punct(s,c,e,41)&&pk_word(s,c,e,"as")&&pk_word(s,c,e,"usize");
+}
+fn lu_body(s:&[u8],t:&[u8],own:usize,rec:usize,f:&mut LuFields) bool {
+    var c:LexCursor=LexCursor{next:dt_u32(t,own+16) as usize,line:1,col:1};
+    var e:LexEvent=LexEvent{tag:0,start:0,len:0,line:0,col:0};
+    var idx:LexEvent=LexEvent{tag:0,start:0,len:0,line:0,col:0};
+    var slot:LexEvent=LexEvent{tag:0,start:0,len:0,line:0,col:0};
+    var size:LexEvent=LexEvent{tag:0,start:0,len:0,line:0,col:0};
+    if !dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,123)
+        ||!pk_word(s,&mut c,&mut e,"var")||!lu_local(s,t,&mut c,&mut e,own,&mut idx)
+        ||!lu_one(s,&mut c,&mut e,48)||!pk_punct(s,&mut c,&mut e,59)
+        ||!pk_word(s,&mut c,&mut e,"while")||!lu_use(s,&mut c,&mut e,&idx)
+        ||!pk_punct(s,&mut c,&mut e,60){return false;}
+    let functions:i32=te_member(s,t,&mut c,&mut e,own,rec,4);
+    if functions<0||!pk_punct(s,&mut c,&mut e,123)||!pk_word(s,&mut c,&mut e,"let")
+        ||!lu_local(s,t,&mut c,&mut e,own,&mut slot)||lu_equal(s,&slot,&idx)
+        ||!lu_use(s,&mut c,&mut e,&idx)||!pk_punct(s,&mut c,&mut e,42)
+        ||e.tag!=2||e.len!=2||s[e.start]!=49||s[e.start+1]!=50||!dt_pop(s,&mut c,&mut e)
+        ||!pk_punct(s,&mut c,&mut e,59)||!pk_word(s,&mut c,&mut e,"let")
+        ||!lu_local(s,t,&mut c,&mut e,own,&mut size)||lu_equal(s,&size,&slot)
+        ||lu_equal(s,&size,&idx)||!lu_read(s,t,&mut c,&mut e,own,&slot,52)
+        ||!pk_punct(s,&mut c,&mut e,59)||!pk_word(s,&mut c,&mut e,"if")
+        ||!lu_use(s,&mut c,&mut e,&size)||!lu_op(s,&mut c,&mut e,61,61){return false;}
+    let word_size:i32=te_member(s,t,&mut c,&mut e,own,rec,4);
+    if word_size<0||!lu_op(s,&mut c,&mut e,38,38)||!pk_word(s,&mut c,&mut e,"same")
+        ||!pk_punct(s,&mut c,&mut e,40)||!te_arg(s,&mut c,&mut e,t,own+32)
+        ||!pk_punct(s,&mut c,&mut e,44){return false;}
+    let word_start:i32=te_member(s,t,&mut c,&mut e,own,rec,4);
+    if word_start<0||!pk_punct(s,&mut c,&mut e,44)||!te_arg(s,&mut c,&mut e,t,own+32)
+        ||!pk_punct(s,&mut c,&mut e,44)||!lu_read(s,t,&mut c,&mut e,own,&slot,0)
+        ||!pk_punct(s,&mut c,&mut e,44)||!lu_use(s,&mut c,&mut e,&size)
+        ||!pk_punct(s,&mut c,&mut e,41)||!pk_punct(s,&mut c,&mut e,123)
+        ||!pk_word(s,&mut c,&mut e,"return")||!lu_read(s,t,&mut c,&mut e,own,&slot,56)
+        ||!pk_punct(s,&mut c,&mut e,59)||!pk_punct(s,&mut c,&mut e,125)
+        ||!lu_use(s,&mut c,&mut e,&idx)||!pk_punct(s,&mut c,&mut e,61)
+        ||!lu_use(s,&mut c,&mut e,&idx)||!pk_punct(s,&mut c,&mut e,43)
+        ||!lu_one(s,&mut c,&mut e,49)||!pk_punct(s,&mut c,&mut e,59)
+        ||!pk_punct(s,&mut c,&mut e,125)||!pk_word(s,&mut c,&mut e,"return")
+        ||!lu_one(s,&mut c,&mut e,48)||!pk_punct(s,&mut c,&mut e,59)
+        ||!dt_symbol(s,&e,125)||e.start+1!=(dt_u32(t,own+20) as usize){return false;}
+    f.functions=functions as u32;f.word_size=word_size as u32;f.word_start=word_start as u32;return true;
+}
+
+pub fn compile_lookup_fragment(s:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
+    if out.len<308||dt_scan(s,scratch)<0{return -1;}
+    let id:i32=te_root(s,scratch,"lookup");
+    if id<0{return -1;}
+    let own:usize=te_decl_at(scratch,id as u32);
+    if dt_u32(scratch,own+24)!=3||(dt_u32(scratch,own+28)&255)!=4
+        ||dt_u32(scratch,own+40)!=6||dt_u32(scratch,own+72)!=6{return -1;}
+    let borrow:u32=dt_u32(scratch,own+56);
+    if borrow<16||borrow%2!=0{return -1;}
+    let rec:usize=te_decl_at(scratch,(borrow-16)/2);
+    if dt_u32(scratch,rec)!=1{return -1;}
+    let get:i32=lu_target(s,scratch,own,"get32",false);
+    let same:i32=lu_target(s,scratch,own,"same",true);
+    if get<0||same<0{return -1;}
+    var f:LuFields=LuFields{functions:0,word_size:0,word_start:0};
+    if !lu_body(s,scratch,own,rec,&mut f){return -1;}
+    // Commit only after validation. Functions, word_size and word_start are
+    // each checked usize members, so derived aligned displacements fit disp32.
+    lex_store_word(out,0,0x31464354);lex_store_word(out,4,id as u32);
+    lex_store_word(out,8,260);lex_store_word(out,12,4);
+    lex_store_word(out,16,104);lex_store_word(out,20,get as u32);
+    lex_store_word(out,24,162);lex_store_word(out,28,get as u32);
+    lex_store_word(out,32,200);lex_store_word(out,36,same as u32);
+    lex_store_word(out,40,230);lex_store_word(out,44,get as u32);
+    var raw:[u8;260]=[72,131,236,88,72,137,124,36,8,72,137,116,36,16,72,137,84,36,24,72,137,76,36,32,76,137,68,36,40,72,199,68,36,48,0,0,0,0,72,139,68,36,48,72,139,84,36,24,72,59,130,17,17,17,17,15,131,190,0,0,0,186,12,0,0,0,72,247,226,15,128,183,0,0,0,72,137,68,36,56,72,137,194,72,131,194,4,15,130,165,0,0,0,72,139,124,36,32,72,139,116,36,40,232,0,0,0,0,137,192,72,139,84,36,24,72,59,130,34,34,34,34,117,114,72,137,68,36,64,72,139,84,36,24,72,139,146,51,51,51,51,72,137,84,36,72,72,139,124,36,32,72,139,116,36,40,72,139,84,36,56,232,0,0,0,0,65,137,193,72,139,68,36,64,72,137,4,36,72,139,124,36,8,72,139,116,36,16,72,139,84,36,72,72,137,249,73,137,240,232,0,0,0,0,132,192,116,30,72,139,124,36,32,72,139,116,36,40,72,139,84,36,56,72,131,194,8,114,29,232,0,0,0,0,137,192,235,15,72,131,68,36,48,1,114,12,233,43,255,255,255,49,192,72,131,196,88,195,15,11];
+    var i:usize=0;while i<260{out[48+i]=raw[i];i=i+1;}
+    lex_store_word(out,99,f.functions);
+    lex_store_word(out,166,f.word_size);
+    lex_store_word(out,185,f.word_start);
+    return 308;
+}
+
+// Experimental SysV x86-64 lookup closure. SLK1 output is [magic, text size],
+// three {declaration id, text entry, size} triples (same,lookup,get32), then
+// code in actual declaration order. No externally supplied native packet.
+fn lk_fix(packet:&[u8],row:usize,field:usize,caller:usize,callee_id:u32,callee:usize) i64 {
+    // Exact admitted CALL rel32 field, not a scan for possible E8 bytes.
+    if packet.len!=308||row<16||row>40||row%8!=0||field==0||field>256
+        ||dt_u32(packet,row)!=(field as u32)||dt_u32(packet,row+4)!=callee_id
+        ||packet[47+field]!=232||dt_u32(packet,48+field)!=0{return -1;}
+    if caller>83||callee>=343||caller+field+4>343{return -1;}
+    // A shared helper checks signed reach after widening section positions.
+    return rel_word(callee as u32,(caller+field) as u32);
+}
+pub fn compile_lookup_closure(s:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
+    if out.len<387{return -1;}
+    var same:[u8;62]=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+    var get:[u8;21]=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+    var packet:[u8;308]=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+    if compile_same_leaf(s,scratch,&mut same)!=62
+        ||compile_get32_leaf(s,scratch,&mut get)!=21
+        ||compile_lookup_fragment(s,scratch,&mut packet)!=308{return -1;}
+    // The final lowerer has left the checked declaration tape in scratch.
+    let id_same:i32=te_root(s,scratch,"same");
+    let id_lookup:i32=te_root(s,scratch,"lookup");
+    let id_get:i32=te_root(s,scratch,"get32");
+    if id_same<0||id_lookup<0||id_get<0||!sc_packet(&packet,id_lookup as u32,260,4){return -1;}
+    var cursor:usize=0;
+    var off_same:usize=0;var off_lookup:usize=0;var off_get:usize=0;
+    var i:u32=0;let count:u32=dt_u32(scratch,4);
+    while i<count {
+        if i==(id_same as u32){off_same=cursor;cursor=cursor+62;}
+        if i==(id_lookup as u32){off_lookup=cursor;cursor=cursor+260;}
+        if i==(id_get as u32){off_get=cursor;cursor=cursor+21;}
+        i=i+1;
+    }
+    if cursor!=343{return -1;}
+    let a:i64=lk_fix(&packet,16,104,off_lookup,id_get as u32,off_get);
+    let b:i64=lk_fix(&packet,24,162,off_lookup,id_get as u32,off_get);
+    let c:i64=lk_fix(&packet,32,200,off_lookup,id_same as u32,off_same);
+    let d:i64=lk_fix(&packet,40,230,off_lookup,id_get as u32,off_get);
+    if a<0||b<0||c<0||d<0{return -1;}
+    // All checks complete. Destination bytes stay unchanged on rejection.
+    lex_store_word(out,0,0x314b4c53);lex_store_word(out,4,343);
+    lex_store_word(out,8,id_same as u32);lex_store_word(out,12,off_same as u32);lex_store_word(out,16,62);
+    lex_store_word(out,20,id_lookup as u32);lex_store_word(out,24,off_lookup as u32);lex_store_word(out,28,260);
+    lex_store_word(out,32,id_get as u32);lex_store_word(out,36,off_get as u32);lex_store_word(out,40,21);
+    sc_copy(&same,0,62,out,44+off_same);
+    sc_copy(&packet,48,260,out,44+off_lookup);
+    sc_copy(&get,0,21,out,44+off_get);
+    lex_store_word(out,44+off_lookup+104,a as u32);lex_store_word(out,44+off_lookup+162,b as u32);
+    lex_store_word(out,44+off_lookup+200,c as u32);lex_store_word(out,44+off_lookup+230,d as u32);
+    return 387;
+}
