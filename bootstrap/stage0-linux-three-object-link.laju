@@ -1,0 +1,2178 @@
+// Native lexical core: tested independently of the generic Vec adapter.
+pub fn is_digit(c: u8) bool {
+    return c >= 48 && c <= 57;
+}
+
+pub fn is_hex_digit(c: u8) bool {
+    return is_digit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+}
+
+pub fn is_alpha(c: u8) bool {
+    return c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+pub fn is_alnum(c: u8) bool {
+    return is_alpha(c) || is_digit(c);
+}
+
+fn bytes_eq(source: &[u8], start: usize, a: u8, b: u8) bool {
+    return source[start] == a && source[start + 1] == b;
+}
+
+fn is_keyword(source: &[u8], start: usize, len: usize) bool {
+    if len == 2 {
+        return bytes_eq(source, start, 102, 110)      // fn
+            || bytes_eq(source, start, 105, 102)      // if
+            || bytes_eq(source, start, 97, 115)       // as
+            || bytes_eq(source, start, 105, 110);     // in
+    }
+    if len == 3 {
+        return (source[start] == 108 && bytes_eq(source, start + 1, 101, 116))   // let
+            || (source[start] == 118 && bytes_eq(source, start + 1, 97, 114))    // var
+            || (source[start] == 112 && bytes_eq(source, start + 1, 117, 98))    // pub
+            || (source[start] == 102 && bytes_eq(source, start + 1, 111, 114))   // for
+            || (source[start] == 117 && bytes_eq(source, start + 1, 115, 101))   // use
+            || (source[start] == 109 && bytes_eq(source, start + 1, 117, 116));  // mut
+    }
+    if len == 4 {
+        return (bytes_eq(source, start, 101, 108) && bytes_eq(source, start + 2, 115, 101))  // else
+            || (bytes_eq(source, start, 116, 114) && bytes_eq(source, start + 2, 117, 101))  // true
+            || (bytes_eq(source, start, 101, 110) && bytes_eq(source, start + 2, 117, 109)); // enum
+    }
+    if len == 5 {
+        return (bytes_eq(source, start, 119, 104) && source[start + 2] == 105
+                && bytes_eq(source, start + 3, 108, 101))                                     // while
+            || (bytes_eq(source, start, 109, 97) && source[start + 2] == 116
+                && bytes_eq(source, start + 3, 99, 104))                                      // match
+            || (bytes_eq(source, start, 102, 97) && source[start + 2] == 108
+                && bytes_eq(source, start + 3, 115, 101))                                     // false
+            || (bytes_eq(source, start, 98, 114) && source[start + 2] == 101
+                && bytes_eq(source, start + 3, 97, 107))                                     // break
+            || (bytes_eq(source, start, 99, 111) && source[start + 2] == 110
+                && bytes_eq(source, start + 3, 115, 116));                                   // const
+    }
+    if len == 6 {
+        return (bytes_eq(source, start, 114, 101) && bytes_eq(source, start + 2, 116, 117)
+                && bytes_eq(source, start + 4, 114, 110))                                     // return
+            || (bytes_eq(source, start, 115, 116) && bytes_eq(source, start + 2, 114, 117)
+                && bytes_eq(source, start + 4, 99, 116))                                      // struct
+            || (bytes_eq(source, start, 117, 110) && bytes_eq(source, start + 2, 115, 97)
+                && bytes_eq(source, start + 4, 102, 101));                                    // unsafe
+    }
+    if len == 8 {
+        return bytes_eq(source, start, 99, 111) && bytes_eq(source, start + 2, 110, 116)
+            && bytes_eq(source, start + 4, 105, 110) && bytes_eq(source, start + 6, 117, 101); // continue
+    }
+    return false;
+}
+
+fn is_two_byte_symbol(a: u8, b: u8) bool {
+    if a == 61 { return b == 61 || b == 62; }        // == =>
+    if a == 33 { return b == 61; }                   // !=
+    if a == 60 { return b == 61; }                  // <=
+    if a == 62 { return b == 61; }                  // >=
+    if a == 38 { return b == 38; }                   // &&
+    if a == 124 { return b == 124; }                 // ||
+    if a == 45 { return b == 62 || b == 61; }        // -> -=
+    if a == 58 { return b == 58; }                   // ::
+    if a == 46 { return b == 46; }                   // ..
+    if a == 43 { return b == 61; }                   // +=
+    if a == 42 { return b == 61; }                   // *=
+    if a == 47 { return b == 61; }                   // /=
+    return false;
+}
+
+fn is_symbol_byte(c: u8) bool {
+    return c == 40 || c == 41 || c == 123 || c == 125 || c == 91 || c == 93
+        || c == 60 || c == 62 || c == 58 || c == 59 || c == 44 || c == 46
+        || c == 61 || c == 43 || c == 45 || c == 42 || c == 47 || c == 37
+        || c == 33 || c == 38 || c == 124 || c == 94 || c == 126 || c == 63;
+}
+
+struct LexCursor {
+    next: usize,
+    line: usize,
+    col: usize,
+}
+
+struct LexEvent {
+    tag: u32,
+    start: usize,
+    len: usize,
+    line: usize,
+    col: usize,
+}
+
+// Packed tags: identifier 0, keyword 1, integer 2, string 3, symbol 4,
+// end 5. A negative result fills only the error span in event.
+fn next_lex_event(source: &[u8], cursor: &mut LexCursor, event: &mut LexEvent) i32 {
+    var i: usize = cursor.next;
+    var line: usize = cursor.line;
+    var col: usize = cursor.col;
+    var tag: u32 = 5;
+    var token_start: usize = 0;
+    var token_len: usize = 0;
+    var token_col: usize = 0;
+    while i < source.len {
+        let c: u8 = source[i];
+        if c == 10 {
+            line = line + 1;
+            col = 1;
+            i = i + 1;
+            continue;
+        }
+        if c == 32 || c == 9 || c == 13 {
+            col = col + 1;
+            i = i + 1;
+            continue;
+        }
+        if c == 47 && i + 1 < source.len && source[i + 1] == 47 {
+            while i < source.len && source[i] != 10 {
+                i = i + 1;
+                col = col + 1;
+            }
+            continue;
+        }
+        if c == 47 && i + 1 < source.len && source[i + 1] == 42 {
+            let start: usize = i;
+            i = i + 2;
+            col = col + 2;
+            var closed: bool = false;
+            while i + 1 < source.len {
+                if source[i] == 42 && source[i + 1] == 47 {
+                    i = i + 2;
+                    col = col + 2;
+                    closed = true;
+                    break;
+                }
+                if source[i] == 10 {
+                    line = line + 1;
+                    col = 1;
+                    i = i + 1;
+                } else {
+                    i = i + 1;
+                    col = col + 1;
+                }
+            }
+            if !closed {
+                event.start = start;
+                event.len = i - start;
+                return -3;
+            }
+            continue;
+        }
+        if is_alpha(c) {
+            let start: usize = i;
+            let start_col: usize = col;
+            while i < source.len && is_alnum(source[i]) {
+                i = i + 1;
+                col = col + 1;
+            }
+            tag = 0;
+            token_start = start;
+            token_len = i - start;
+            token_col = start_col;
+            if is_keyword(source, start, token_len) {
+                tag = 1;
+            }
+            break;
+        }
+        if is_digit(c) {
+            let start: usize = i;
+            let start_col: usize = col;
+            if c == 48 && i + 1 < source.len && (source[i + 1] == 120 || source[i + 1] == 88) {
+                i = i + 2;
+                col = col + 2;
+                while i < source.len && (is_hex_digit(source[i]) || source[i] == 95) {
+                    i = i + 1;
+                    col = col + 1;
+                }
+            } else {
+                while i < source.len && (is_digit(source[i]) || source[i] == 95) {
+                    i = i + 1;
+                    col = col + 1;
+                }
+                while i < source.len && is_alnum(source[i]) {
+                    i = i + 1;
+                    col = col + 1;
+                }
+            }
+            tag = 2;
+            token_start = start;
+            token_len = i - start;
+            token_col = start_col;
+            break;
+        }
+        if c == 34 {
+            let start: usize = i;
+            let start_col: usize = col;
+            i = i + 1;
+            col = col + 1;
+            var closed: bool = false;
+            while i < source.len {
+                let d: u8 = source[i];
+                if d == 10 {
+                    break;
+                }
+                if d == 92 && i + 1 < source.len {
+                    i = i + 2;
+                    col = col + 2;
+                    continue;
+                }
+                if d == 34 {
+                    i = i + 1;
+                    col = col + 1;
+                    closed = true;
+                    break;
+                }
+                i = i + 1;
+                col = col + 1;
+            }
+            if !closed {
+                event.start = start;
+                event.len = i - start;
+                return -2;
+            }
+            tag = 3;
+            token_start = start;
+            token_len = i - start;
+            token_col = start_col;
+            break;
+        }
+        if is_symbol_byte(c) {
+            let start: usize = i;
+            let start_col: usize = col;
+            var len: usize = 1;
+            if i + 1 < source.len && is_two_byte_symbol(c, source[i + 1]) {
+                len = 2;
+            }
+            i = i + len;
+            col = col + len;
+            tag = 4;
+            token_start = start;
+            token_len = len;
+            token_col = start_col;
+            break;
+        }
+        event.start = i;
+        event.len = 1;
+        return -1;
+    }
+    if tag == 5 {
+        token_start = i;
+        token_col = col;
+    }
+    event.tag = tag;
+    event.start = token_start;
+    event.len = token_len;
+    event.line = line;
+    event.col = token_col;
+    cursor.next = i;
+    cursor.line = line;
+    cursor.col = col;
+    return 0;
+}
+
+fn lex_store_word(out: &mut [u8], offset: usize, value: u32) {
+    out[offset] = (value & 255) as u8;
+    out[offset + 1] = ((value >> 8) & 255) as u8;
+    out[offset + 2] = ((value >> 16) & 255) as u8;
+    out[offset + 3] = (value >> 24) as u8;
+}
+
+// Writes 20-byte little-endian records (tag,start,len,line,col) for one
+// immutable source. A positive count (including EOF) commits that prefix.
+// On failure discard the tape; complete earlier records may have changed.
+// -1 unexpected byte, -2 unterminated string, -3 unterminated comment,
+// -4 insufficient tape, -5 source over 64 KiB, -6 error buffer under 8.
+// For -1..-4 only, issue[0..8] records start and len as little-endian u32.
+pub fn lex_bounded(source: &[u8], tape: &mut [u8], issue: &mut [u8]) i32 {
+    if issue.len < 8 { return -6; }
+    if source.len > 65536 { return -5; }
+    let capacity: usize = tape.len / 20;
+    var cursor: LexCursor = LexCursor { next: 0, line: 1, col: 1 };
+    var event: LexEvent = LexEvent { tag: 0, start: 0, len: 0, line: 1, col: 1 };
+    var count: usize = 0;
+    while event.tag != 5 {
+        let status: i32 = next_lex_event(source, &mut cursor, &mut event);
+        if status != 0 || count == capacity {
+            lex_store_word(issue, 0, event.start as u32);
+            lex_store_word(issue, 4, event.len as u32);
+            if status != 0 { return status; }
+            return -4;
+        }
+        let offset: usize = count * 20;
+        lex_store_word(tape, offset, event.tag);
+        lex_store_word(tape, offset + 4, event.start as u32);
+        lex_store_word(tape, offset + 8, event.len as u32);
+        lex_store_word(tape, offset + 12, event.line as u32);
+        lex_store_word(tape, offset + 16, event.col as u32);
+        count = count + 1;
+    }
+    return count as i32;
+}
+// End of native lexical core.
+// Native declaration-prefix core: shared transition and checked tape access.
+// Classes: other 0, keyword pub 1, keyword fn 2, identifier 3, '(' 4.
+pub fn parser_prefix_step(phase: i32, category: i32) i32 {
+    if phase == 0 {
+        if category == 1 { return 1; }
+        if category == 2 { return 2; }
+        return -107;
+    }
+    if phase == 1 {
+        if category == 2 { return 2; }
+        return -107;
+    }
+    if phase == 2 {
+        if category == 3 { return 3; }
+        return -103;
+    }
+    if phase == 3 && category == 4 { return 4; }
+    return -102;
+}
+
+struct PrefixToken {
+    tag: u32,
+    start: usize,
+    len: usize,
+}
+
+fn prefix_load(bytes: &[u8], offset: usize) u32 {
+    return (bytes[offset] as u32) | ((bytes[offset + 1] as u32) << 8)
+        | ((bytes[offset + 2] as u32) << 16) | ((bytes[offset + 3] as u32) << 24);
+}
+
+fn prefix_store(bytes: &mut [u8], offset: usize, value: u32) {
+    bytes[offset] = (value & 255) as u8;
+    bytes[offset + 1] = ((value >> 8) & 255) as u8;
+    bytes[offset + 2] = ((value >> 16) & 255) as u8;
+    bytes[offset + 3] = (value >> 24) as u8;
+}
+
+fn prefix_read_token(
+    source: &[u8], tape: &[u8], count: usize, index: usize, token: &mut PrefixToken
+) bool {
+    if source.len > 65536 || count == 0 || count > tape.len / 20 || index >= count {
+        return false;
+    }
+    let offset: usize = index * 20;
+    let tag: u32 = prefix_load(tape, offset);
+    let start: usize = prefix_load(tape, offset + 4) as usize;
+    let len: usize = prefix_load(tape, offset + 8) as usize;
+    let line: usize = prefix_load(tape, offset + 12) as usize;
+    let col: usize = prefix_load(tape, offset + 16) as usize;
+    if tag > 5 || start > source.len { return false; }
+    if len > source.len - start || line == 0 || col == 0
+        || line > source.len + 1 || col > source.len + 1 {
+        return false;
+    }
+    if index == count - 1 {
+        if tag != 5 || start != source.len || len != 0 { return false; }
+    } else {
+        if tag == 5 || len == 0 || (tag == 4 && len > 2) { return false; }
+    }
+    token.tag = tag;
+    token.start = start;
+    token.len = len;
+    return true;
+}
+
+// Private: a geometric check on already owned lexer output, never proof
+// that an arbitrary caller's tape was generated from these source bytes.
+fn prefix_tape_ok(source: &[u8], tape: &[u8], count: usize) bool {
+    if count == 0 || count > tape.len / 20 { return false; }
+    var i: usize = 0;
+    var previous_end: usize = 0;
+    var token: PrefixToken = PrefixToken { tag: 5, start: 0, len: 0 };
+    while i < count {
+        if !prefix_read_token(source, tape, count, i, &mut token) || token.start < previous_end {
+            return false;
+        }
+        previous_end = token.start + token.len;
+        i = i + 1;
+    }
+    return true;
+}
+
+fn packed_prefix_class(source: &[u8], token: &PrefixToken) i32 {
+    // Called only after full record and span validation.
+    if token.tag == 0 { return 3; }
+    if token.tag == 4 && token.len == 1 && source[token.start] == 40 { return 4; }
+    if token.tag == 1 && token.len == 3 && source[token.start] == 112
+        && source[token.start + 1] == 117 && source[token.start + 2] == 98 {
+        return 1;
+    }
+    if token.tag == 1 && token.len == 2 && source[token.start] == 102
+        && source[token.start + 1] == 110 {
+        return 2;
+    }
+    return 0;
+}
+
+// The six fields are (start,len,name_start,name_len,consumed,is_pub).
+// On a diagnostic, only the first two are used; the remaining four are zero.
+fn prefix_record(
+    out: &mut [u8], start: usize, len: usize, name_start: usize, name_len: usize,
+    consumed: usize, is_pub: u32
+) {
+    prefix_store(out, 0, start as u32);
+    prefix_store(out, 4, len as u32);
+    prefix_store(out, 8, name_start as u32);
+    prefix_store(out, 12, name_len as u32);
+    prefix_store(out, 16, consumed as u32);
+    prefix_store(out, 20, is_pub);
+}
+
+fn parse_initialized_prefix(source: &[u8], tape: &[u8], count: usize, out: &mut [u8]) i32 {
+    if out.len < 24 { return -8; }
+    if !prefix_tape_ok(source, tape, count) {
+        prefix_record(out, 0, 0, 0, 0, 0, 0);
+        return -7;
+    }
+    // parse_program reports UnexpectedToken at 0,0 for an EOF-only unit.
+    if count == 1 {
+        prefix_record(out, 0, 0, 0, 0, 0, 0);
+        return -102;
+    }
+    var phase: i32 = 0;
+    var index: usize = 0;
+    var start: usize = 0;
+    var len: usize = 0;
+    var name_start: usize = 0;
+    var name_len: usize = 0;
+    var is_pub: u32 = 0;
+    var token: PrefixToken = PrefixToken { tag: 5, start: 0, len: 0 };
+    while phase != 4 {
+        if !prefix_read_token(source, tape, count, index, &mut token) {
+            prefix_record(out, 0, 0, 0, 0, 0, 0);
+            return -7;
+        }
+        let next: i32 = parser_prefix_step(phase, packed_prefix_class(source, &token));
+        if next < 0 {
+            prefix_record(out, token.start, token.len, 0, 0, 0, 0);
+            return next;
+        }
+        if phase == 0 {
+            start = token.start;
+            len = token.len;
+            if next == 1 { is_pub = 1; }
+        }
+        if phase == 2 {
+            name_start = token.start;
+            name_len = token.len;
+        }
+        index = index + 1;
+        phase = next;
+    }
+    prefix_record(out, start, len, name_start, name_len, index, is_pub);
+    return 0;
+}
+
+// Single-unit entry: lex and consume the initialized tape under one
+// immutable source borrow. No caller-supplied count or token provenance.
+pub fn bounded_function_prefix(source: &[u8], tape: &mut [u8], out: &mut [u8]) i32 {
+    if out.len < 24 { return -8; }
+    var issue: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
+    let count: i32 = lex_bounded(source, tape, &mut issue);
+    if count <= 0 {
+        prefix_record(out, prefix_load(&issue, 0) as usize,
+            prefix_load(&issue, 4) as usize, 0, 0, 0, 0);
+        return count;
+    }
+    return parse_initialized_prefix(source, tape, count as usize, out);
+}
+// End of native declaration-prefix core.
+
+// Native bounded minimal declaration core.
+// This adapter deliberately does not check imports, visibility across
+// modules, entry selection, symbol names, or linking.
+struct MinimalDeclaration {
+    start: usize,
+    len: usize,
+    name_start: usize,
+    name_len: usize,
+    literal_start: usize,
+    literal_len: usize,
+    value_bits: u32,
+    is_pub: u32,
+}
+
+struct MinimalIssue {
+    start: usize,
+    len: usize,
+}
+
+fn minimal_symbol(source: &[u8], token: &PrefixToken, wanted: u8) bool {
+    return token.tag == 4 && token.len == 1 && source[token.start] == wanted;
+}
+
+fn minimal_word(source: &[u8], token: &PrefixToken, tag: u32, spelling: &[u8]) bool {
+    if token.tag != tag || token.len != spelling.len { return false; }
+    var i: usize = 0;
+    while i < token.len {
+        if source[token.start + i] != spelling[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn minimal_read(
+    source: &[u8], tape: &[u8], count: usize, index: usize,
+    token: &mut PrefixToken, issue: &mut MinimalIssue
+) bool {
+    if !prefix_read_token(source, tape, count, index, token) {
+        issue.start = 0;
+        issue.len = 0;
+        return false;
+    }
+    issue.start = token.start;
+    issue.len = token.len;
+    return true;
+}
+
+// Typed semantic value is represented as its two's-complement u32 bits.
+// Decimal spelling only in this experimental grammar; a valid broader
+// integer syntax is outside this slice rather than silently normalized.
+fn minimal_constant(
+    source: &[u8], token: &PrefixToken, negative: bool, decl: &mut MinimalDeclaration
+) i32 {
+    if token.tag != 2 { return -102; }
+    var i: usize = 0;
+    while i < token.len {
+        let c: u8 = source[token.start + i];
+        if c < 48 || c > 57 { return -107; }
+        i = i + 1;
+    }
+    var limit: usize = 2147483647;
+    if negative { limit = 2147483648; }
+    let quotient: usize = limit / 10;
+    let remainder: usize = limit % 10;
+    var value: usize = 0;
+    i = 0;
+    while i < token.len {
+        let digit: usize = (source[token.start + i] - 48) as usize;
+        if value > quotient || (value == quotient && digit > remainder) { return -211; }
+        value = value * 10 + digit;
+        i = i + 1;
+    }
+    if negative && value != 0 { value = 4294967296 - value; }
+    decl.value_bits = value as u32;
+    return 0;
+}
+
+fn minimal_declaration(
+    source: &[u8], tape: &mut [u8], decl: &mut MinimalDeclaration, issue: &mut MinimalIssue
+) i32 {
+    var lexical: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
+    let got: i32 = lex_bounded(source, tape, &mut lexical);
+    if got <= 0 {
+        issue.start = prefix_load(&lexical, 0) as usize;
+        issue.len = prefix_load(&lexical, 4) as usize;
+        return got;
+    }
+    let count: usize = got as usize;
+    var prefix: [u8; 24] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                           0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let header: i32 = parse_initialized_prefix(source, tape, count, &mut prefix);
+    if header != 0 {
+        issue.start = prefix_load(&prefix, 0) as usize;
+        issue.len = prefix_load(&prefix, 4) as usize;
+        // Private prefix statuses do not all equal public diagnostic codes.
+        if header == -103 { return -104; } // expected identifier
+        if header == -102 && count != 1 { return -103; } // expected '('
+        return header; // EOF-only E102; unsupported E107; corrupt tape -7
+    }
+    decl.start = prefix_load(&prefix, 0) as usize;
+    decl.name_start = prefix_load(&prefix, 8) as usize;
+    decl.name_len = prefix_load(&prefix, 12) as usize;
+    decl.is_pub = prefix_load(&prefix, 20);
+    var at: usize = prefix_load(&prefix, 16) as usize;
+    var token: PrefixToken = PrefixToken { tag: 5, start: 0, len: 0 };
+
+    if !minimal_read(source, tape, count, at, &mut token, issue) { return -7; }
+    if !minimal_symbol(source, &token, 41) { return -103; }
+    at = at + 1;
+    if !minimal_read(source, tape, count, at, &mut token, issue) { return -7; }
+    if !minimal_word(source, &token, 0, "i32") { return -105; }
+    at = at + 1;
+    if !minimal_read(source, tape, count, at, &mut token, issue) { return -7; }
+    if !minimal_symbol(source, &token, 123) { return -103; }
+    at = at + 1;
+    if !minimal_read(source, tape, count, at, &mut token, issue) { return -7; }
+    if token.tag == 5 { return -106; }
+    if !minimal_word(source, &token, 1, "return") { return -107; }
+    at = at + 1;
+
+    if !minimal_read(source, tape, count, at, &mut token, issue) { return -7; }
+    let literal_start: usize = token.start;
+    let negative: bool = minimal_symbol(source, &token, 45);
+    if negative {
+        at = at + 1;
+        if !minimal_read(source, tape, count, at, &mut token, issue) { return -7; }
+    }
+    let parsed: i32 = minimal_constant(source, &token, negative, decl);
+    if parsed != 0 { return parsed; }
+    decl.literal_start = literal_start;
+    decl.literal_len = token.start + token.len - literal_start;
+
+    at = at + 1;
+    if !minimal_read(source, tape, count, at, &mut token, issue) { return -7; }
+    if !minimal_symbol(source, &token, 59) { return -101; }
+    at = at + 1;
+    if !minimal_read(source, tape, count, at, &mut token, issue) { return -7; }
+    if token.tag == 5 { return -106; }
+    if !minimal_symbol(source, &token, 125) { return -103; }
+    decl.len = token.start + token.len - decl.start;
+    at = at + 1;
+    if !minimal_read(source, tape, count, at, &mut token, issue) { return -7; }
+    if token.tag != 5 { return -102; }
+    return 0;
+}
+
+fn minimal_record(out: &mut [u8], at: usize, id: u32, decl: &MinimalDeclaration) {
+    prefix_store(out, at, id);
+    prefix_store(out, at + 4, decl.start as u32);
+    prefix_store(out, at + 8, decl.len as u32);
+    prefix_store(out, at + 12, decl.name_start as u32);
+    prefix_store(out, at + 16, decl.name_len as u32);
+    prefix_store(out, at + 20, decl.literal_start as u32);
+    prefix_store(out, at + 24, decl.literal_len as u32);
+    prefix_store(out, at + 28, decl.value_bits);
+    prefix_store(out, at + 32, decl.is_pub);
+}
+
+fn minimal_diagnostic(out: &mut [u8], id: u32, issue: &MinimalIssue) {
+    prefix_store(out, 0, id);
+    prefix_store(out, 4, issue.start as u32);
+    prefix_store(out, 8, issue.len as u32);
+}
+
+// Exactly two separately supplied immutable sources. Mutable tapes, result
+// and diagnostic ranges must be mutually disjoint and not alias the inputs.
+// The result is untouched unless both whole declarations succeed.
+pub fn bounded_two_declarations(
+    first: &[u8], first_id: u32, first_tape: &mut [u8],
+    second: &[u8], second_id: u32, second_tape: &mut [u8],
+    result: &mut [u8], diagnostic: &mut [u8]
+) i32 {
+    if result.len < 72 || diagnostic.len < 12 { return -8; }
+    if first_id == 0 || second_id == 0 || first_id == second_id { return -9; }
+    var a: MinimalDeclaration = MinimalDeclaration {
+        start: 0, len: 0, name_start: 0, name_len: 0, literal_start: 0,
+        literal_len: 0, value_bits: 0, is_pub: 0,
+    };
+    var b: MinimalDeclaration = MinimalDeclaration {
+        start: 0, len: 0, name_start: 0, name_len: 0, literal_start: 0,
+        literal_len: 0, value_bits: 0, is_pub: 0,
+    };
+    var issue: MinimalIssue = MinimalIssue { start: 0, len: 0 };
+    let first_status: i32 = minimal_declaration(first, first_tape, &mut a, &mut issue);
+    if first_status != 0 {
+        minimal_diagnostic(diagnostic, first_id, &issue);
+        return first_status;
+    }
+    let second_status: i32 = minimal_declaration(second, second_tape, &mut b, &mut issue);
+    if second_status != 0 {
+        minimal_diagnostic(diagnostic, second_id, &issue);
+        return second_status;
+    }
+    minimal_record(result, 0, first_id, &a);
+    minimal_record(result, 36, second_id, &b);
+    return 0;
+}
+// End of native bounded minimal declaration core.
+struct Build {
+    cursor: usize,
+    word_start: usize,
+    word_size: usize,
+    next: usize,
+    functions: usize,
+    stack: usize,
+    depth: usize,
+    bad: bool,
+}
+fn put32(bytes: &mut [u8], offset: usize, value: u32) {
+    bytes[offset] = (value & 255) as u8;
+    bytes[offset + 1] = ((value >> 8) & 255) as u8;
+    bytes[offset + 2] = ((value >> 16) & 255) as u8;
+    bytes[offset + 3] = ((value >> 24) & 255) as u8;
+}
+fn emit(build: &mut Build, scratch: &mut [u8], ch: u8) {
+    if build.next == scratch.len {
+        build.bad = true;
+        return;
+    }
+    scratch[build.next] = ch;
+    build.next = build.next + 1;
+}
+fn immediate(build: &mut Build, scratch: &mut [u8], value: u32) {
+    emit(build, scratch, (value & 255) as u8);
+    emit(build, scratch, ((value >> 8) & 255) as u8);
+    emit(build, scratch, ((value >> 16) & 255) as u8);
+    emit(build, scratch, ((value >> 24) & 255) as u8);
+}
+fn exit_code(build: &mut Build, scratch: &mut [u8], status: u32) {
+    emit(build, scratch, 0xB8);
+    immediate(build, scratch, 60);
+    emit(build, scratch, 0xBF);
+    immediate(build, scratch, status);
+    emit(build, scratch, 0x0F);
+    emit(build, scratch, 0x05);
+}
+fn emit_call(build: &mut Build, scratch: &mut [u8], target: usize) {
+    let padded: bool = build.stack % 2 != 0;
+    if padded {
+        emit(build, scratch, 0x48); emit(build, scratch, 0x83);
+        emit(build, scratch, 0xEC); emit(build, scratch, 8);
+    }
+    let after: i32 = (build.next + 5) as i32;
+    emit(build, scratch, 0xE8);
+    immediate(build, scratch, ((target as i32) - after) as u32);
+    if padded {
+        emit(build, scratch, 0x48); emit(build, scratch, 0x83);
+        emit(build, scratch, 0xC4); emit(build, scratch, 8);
+    }
+}
+fn elf(scratch: &mut [u8], size: u32, entry: u32, literal_layout: bool) {
+    var cursor: usize = 768;
+    while cursor < 888 { scratch[cursor] = 0; cursor = cursor + 1; }
+    put32(scratch, 768, 0x464C457F);
+    put32(scratch, 772, 0x00010102);
+    put32(scratch, 784, 0x003E0002);
+    put32(scratch, 788, 1);
+    put32(scratch, 792, 0x400000 + entry);
+    put32(scratch, 800, 64);
+    put32(scratch, 820, 0x00380040);
+    put32(scratch, 824, 1);
+    put32(scratch, 832, 1);
+    put32(scratch, 836, 5);
+    put32(scratch, 848, 0x400000);
+    put32(scratch, 856, 0x400000);
+    put32(scratch, 864, size);
+    put32(scratch, 872, size);
+    put32(scratch, 880, 4096);
+    if literal_layout {
+        // Keep the historical 132-byte layout for any standalone literal.
+        // There is no section table; Linux loads the virtual, not physical, address.
+        scratch[826] = 64;
+        put32(scratch, 856, 0x4000);
+    }
+}
+// Experimental root and one module, Linux x86-64 only.
+// Input, all writable tapes, result and diagnostic must be disjoint.
+struct CrossNames {
+    module_start: usize,
+    module_len: usize,
+    item_start: usize,
+    item_len: usize,
+    call_module_start: usize,
+    call_module_len: usize,
+    call_item_start: usize,
+    call_item_len: usize,
+}
+
+fn link_same(a: &[u8], ap: usize, n: usize, b: &[u8], bp: usize, bn: usize) bool {
+    if n != bn || ap > a.len || bp > b.len { return false; }
+    if n > a.len - ap || n > b.len - bp { return false; }
+    var i: usize = 0;
+    while i < n {
+        if a[ap + i] != b[bp + i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn link_expected(source: &[u8], token: &PrefixToken, index: usize) i32 {
+    if index == 0 {
+        if !minimal_word(source, token, 1, "use") { return -107; }
+    }
+    if index == 1 || index == 3 || index == 12 || index == 14 {
+        if token.tag != 0 { return -104; }
+    }
+    if index == 2 || index == 13 {
+        if !minimal_word(source, token, 4, "::") { return -103; }
+    }
+    if index == 4 || index == 17 {
+        if !minimal_symbol(source, token, 59) { return -101; }
+    }
+    if index == 5 {
+        if parser_prefix_step(0, packed_prefix_class(source, token)) != 2 { return -107; }
+    }
+    if index == 6 {
+        if parser_prefix_step(2, packed_prefix_class(source, token)) != 3 { return -104; }
+        if !minimal_word(source, token, 0, "main") { return -321; }
+    }
+    if index == 7 {
+        if parser_prefix_step(3, packed_prefix_class(source, token)) != 4 { return -103; }
+    }
+    if index == 8 || index == 16 {
+        if !minimal_symbol(source, token, 41) { return -103; }
+    }
+    if index == 9 {
+        if !minimal_word(source, token, 0, "i32") { return -105; }
+    }
+    if index == 10 {
+        if !minimal_symbol(source, token, 123) { return -103; }
+    }
+    if index == 11 {
+        if !minimal_word(source, token, 1, "return") { return -107; }
+    }
+    if index == 15 {
+        if !minimal_symbol(source, token, 40) { return -103; }
+    }
+    if index == 18 {
+        if token.tag == 5 { return -106; }
+        if !minimal_symbol(source, token, 125) { return -103; }
+    }
+    if index == 19 && token.tag != 5 { return -102; }
+    return 0;
+}
+
+fn link_root(source: &[u8], tape: &mut [u8], names: &mut CrossNames, issue: &mut MinimalIssue) i32 {
+    var lexical: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
+    let count: i32 = lex_bounded(source, tape, &mut lexical);
+    if count <= 0 {
+        issue.start = prefix_load(&lexical, 0) as usize;
+        issue.len = prefix_load(&lexical, 4) as usize;
+        return count;
+    }
+    let n: usize = count as usize;
+    if !prefix_tape_ok(source, tape, n) { return -7; }
+    var t: PrefixToken = PrefixToken { tag: 5, start: 0, len: 0 };
+    var i: usize = 0;
+    while i < 20 {
+        if !minimal_read(source, tape, n, i, &mut t, issue) { return -7; }
+        let status: i32 = link_expected(source, &t, i);
+        if status != 0 { return status; }
+        if i == 1 { names.module_start = t.start; names.module_len = t.len; }
+        if i == 3 { names.item_start = t.start; names.item_len = t.len; }
+        if i == 12 { names.call_module_start = t.start; names.call_module_len = t.len; }
+        if i == 14 { names.call_item_start = t.start; names.call_item_len = t.len; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn link_fail(diag: &mut [u8], id: u32, start: usize, len: usize, status: i32) i32 {
+    var span: MinimalIssue = MinimalIssue { start: start, len: len };
+    minimal_diagnostic(diag, id, &span);
+    return status;
+}
+
+fn link_elf(bits: u32, staging: &mut [u8], output: &mut [u8]) i32 {
+    if staging.len < 1000 || output.len < 160 { return -8; }
+    var b: Build = Build {
+        cursor: 0, word_start: 0, word_size: 0, next: 888,
+        functions: 0, stack: 0, depth: 0, bad: false,
+    };
+    let helper: usize = b.next;
+    emit(&mut b, staging, 0xB8); // mov eax, imm32
+    immediate(&mut b, staging, bits);
+    emit(&mut b, staging, 0xC3); // ret
+
+    let entry: usize = b.next - 768;
+    emit_call(&mut b, staging, helper);
+    emit(&mut b, staging, 0x3D); // cmp eax, 255 (unsigned)
+    immediate(&mut b, staging, 255);
+    emit(&mut b, staging, 0x76); // jbe over rejection
+    emit(&mut b, staging, 12);
+    exit_code(&mut b, staging, 101);
+    emit(&mut b, staging, 0x89); // mov edi, eax
+    emit(&mut b, staging, 0xC7);
+    emit(&mut b, staging, 0xB8);
+    immediate(&mut b, staging, 60);
+    emit(&mut b, staging, 0x0F);
+    emit(&mut b, staging, 0x05);
+    let size: usize = b.next - 768;
+    if b.bad || size > output.len { return -8; }
+    elf(staging, size as u32, entry as u32, false);
+    var i: usize = 0;
+    while i < size {
+        output[i] = staging[768 + i];
+        i = i + 1;
+    }
+    return size as i32;
+}
+
+// Staging uses root_tape only after all source and resolution checks finish.
+// Negative return writes no executable output. Successful parse leaves diag alone.
+pub fn link_two_files(
+    root: &[u8], key: &[u8], lib: &[u8], root_tape: &mut [u8],
+    lib_tape: &mut [u8], output: &mut [u8], diag: &mut [u8]
+) i32 {
+    if diag.len < 12 || output.len < 160 || root_tape.len < 1000 { return -8; }
+    var names: CrossNames = CrossNames {
+        module_start: 0, module_len: 0, item_start: 0, item_len: 0,
+        call_module_start: 0, call_module_len: 0, call_item_start: 0, call_item_len: 0,
+    };
+    var span: MinimalIssue = MinimalIssue { start: 0, len: 0 };
+    let root_status: i32 = link_root(root, root_tape, &mut names, &mut span);
+    if root_status != 0 { return link_fail(diag, 1, span.start, span.len, root_status); }
+    var decl: MinimalDeclaration = MinimalDeclaration {
+        start: 0, len: 0, name_start: 0, name_len: 0, literal_start: 0,
+        literal_len: 0, value_bits: 0, is_pub: 0,
+    };
+    let lib_status: i32 = minimal_declaration(lib, lib_tape, &mut decl, &mut span);
+    if lib_status != 0 { return link_fail(diag, 2, span.start, span.len, lib_status); }
+    if !link_same(root, names.module_start, names.module_len, key, 0, key.len) {
+        return link_fail(diag, 1, names.module_start, names.module_len, -301);
+    }
+    if !link_same(root, names.call_module_start, names.call_module_len, key, 0, key.len) {
+        return link_fail(diag, 1, names.call_module_start, names.call_module_len, -302);
+    }
+    if !link_same(root, names.item_start, names.item_len, lib, decl.name_start, decl.name_len) {
+        return link_fail(diag, 1, names.item_start, names.item_len, -303);
+    }
+    if !link_same(root, names.call_item_start, names.call_item_len, lib, decl.name_start, decl.name_len) {
+        return link_fail(diag, 1, names.call_item_start, names.call_item_len, -304);
+    }
+    if decl.is_pub != 1 {
+        return link_fail(diag, 2, decl.name_start, decl.name_len, -305);
+    }
+    return link_elf(decl.value_bits, root_tape, output);
+}
+// Compiler-driver dependency planning for a bounded project.
+// IDs 0..4 come from canonical sorted module keys. The low five bits
+// declare those IDs; the next 25 bits store importer->dependency edges.
+// Install every declaration before an edge. The packed form is internal.
+fn mg_factor(index: i32) i32 {
+    var bit: i32 = 1;
+    var count: i32 = 0;
+    while count < index { bit = bit * 2; count = count + 1; }
+    return bit;
+}
+
+fn mg_bit(state: i32, index: i32) i32 {
+    let shifted: i32 = state / mg_factor(index);
+    return shifted - (shifted / 2) * 2;
+}
+
+fn mg_state_error(state: i32) i32 {
+    var range: i32 = 0;
+    if state > 1073741823 {
+        range = 0 - 5;
+    } else {
+        range = 0;
+    }
+    var previous: i32 = 0;
+    if state < 0 {
+        previous = state;
+    } else {
+        previous = range;
+    }
+    if state < (0 - 5) {
+        return 0 - 5;
+    } else {
+        return previous;
+    }
+}
+
+fn mg_declare(state: i32, id: i32) i32 {
+    if mg_bit(state, id) == 0 {
+        return state + mg_factor(id);
+    } else {
+        return 0 - 2;
+    }
+}
+
+// -1 unknown ID, -2 duplicate module, -3 duplicate edge, -4 cycle,
+// -5 invalid representation. A failed construction stays failed.
+pub fn module_graph_declare(state: i32, id: i32) i32 {
+    let previous: i32 = mg_state_error(state);
+    var negative: i32 = 0;
+    if id < 0 {
+        negative = 1;
+    } else {
+        negative = 0;
+    }
+    var too_large: i32 = 0;
+    if id > 4 {
+        too_large = 1;
+    } else {
+        too_large = 0;
+    }
+    if previous != 0 {
+        return previous;
+    } else {
+        if negative + too_large != 0 {
+            return 0 - 1;
+        } else {
+            if state > 31 {
+                return 0 - 5;
+            } else {
+                return mg_declare(state, id);
+            }
+        }
+    }
+}
+
+fn mg_add_edge(state: i32, edge: i32) i32 {
+    let importer: i32 = edge / 5;
+    let dependency: i32 = edge - importer * 5;
+    let known: i32 = mg_bit(state, importer) + mg_bit(state, dependency);
+    if known != 2 {
+        return 0 - 1;
+    } else {
+        if mg_bit(state, edge + 5) != 0 {
+            return 0 - 3;
+        } else {
+            return state + mg_factor(edge + 5);
+        }
+    }
+}
+
+fn mg_missing(state: i32) i32 {
+    var edge: i32 = 0;
+    var missing: i32 = 0;
+    var importer: i32 = 0;
+    var dependency: i32 = 0;
+    while edge < 25 {
+        importer = edge / 5;
+        dependency = edge - importer * 5;
+        missing = missing + mg_bit(state, edge + 5) *
+            (2 - mg_bit(state, importer) - mg_bit(state, dependency));
+        edge = edge + 1;
+    }
+    return missing;
+}
+
+// A packed edge is importer_id * 5 + dependency_id (0..24).
+// A self-import is allowed into the graph so it reports as a cycle.
+pub fn module_graph_add_edge(state: i32, edge: i32) i32 {
+    let previous: i32 = mg_state_error(state);
+    var negative: i32 = 0;
+    if edge < 0 {
+        negative = 1;
+    } else {
+        negative = 0;
+    }
+    var too_large: i32 = 0;
+    if edge > 24 {
+        too_large = 1;
+    } else {
+        too_large = 0;
+    }
+    if previous != 0 {
+        return previous;
+    } else {
+        if negative + too_large != 0 {
+            return 0 - 1;
+        } else {
+            if mg_missing(state) != 0 {
+                return 0 - 1;
+            } else {
+                return mg_add_edge(state, edge);
+            }
+        }
+    }
+}
+
+fn mg_ready(state: i32, node_and_done: i32) i32 {
+    let importer: i32 = node_and_done / 32;
+    let done: i32 = node_and_done - importer * 32;
+    var dep: i32 = 0;
+    var blocked: i32 = 0;
+    while dep < 5 {
+        blocked = blocked + mg_bit(state, 5 + importer * 5 + dep) * (1 - mg_bit(done, dep));
+        dep = dep + 1;
+    }
+    if blocked == 0 {
+        return 1;
+    } else {
+        return 0;
+    }
+}
+
+fn mg_next(state: i32, done: i32) i32 {
+    var id: i32 = 0;
+    var chosen: i32 = 0;
+    var present: i32 = 0;
+    var unfinished: i32 = 0;
+    while id < 5 {
+        present = mg_bit(state, id);
+        unfinished = 1 - mg_bit(done, id);
+        if chosen != 0 {
+            chosen = chosen;
+        } else {
+            if present * unfinished != 0 {
+                chosen = mg_ready(state, id * 32 + done) * (id + 1);
+            } else {
+                chosen = 0;
+            }
+        }
+        id = id + 1;
+    }
+    return chosen;
+}
+
+fn mg_order(state: i32) i32 {
+    let nodes: i32 = state - (state / 32) * 32;
+    var done: i32 = 0;
+    var order: i32 = 0;
+    var chosen: i32 = 0;
+    while done < nodes {
+        chosen = mg_next(state, done);
+        if chosen == 0 {
+            order = 0 - 4;
+        } else {
+            order = order * 6 + chosen;
+        }
+        if chosen == 0 {
+            done = nodes;
+        } else {
+            done = done + mg_factor(chosen - 1);
+        }
+    }
+    return order;
+}
+
+// Output order packs id + 1 digits in base six, read most significant first.
+// Zero is the empty graph. Neither a cycle nor a malformed graph reports a
+// partial result. Dependencies precede importers, then canonical IDs break ties.
+pub fn module_graph_order(state: i32) i32 {
+    let previous: i32 = mg_state_error(state);
+    if previous != 0 {
+        return previous;
+    } else {
+        if mg_missing(state) != 0 {
+            return 0 - 1;
+        } else {
+            return mg_order(state);
+        }
+    }
+}
+// Compiler-driver component: portable *module keys*, not OS paths.
+// Keep this scalar subset executable by the pinned Linux development compiler.
+// Start at 0; feed one byte with module_path_step; call module_path_finish at EOF.
+// Errors are -1 (malformed) or -2 (reserved Windows device basename).
+// States: 0 = first byte, 1 = expect second colon, 2 = ordinary segment,
+// 3..14 = prefixes of c[o[m]], l[p[t]], p[r], a[u], n[u],
+// 15 = full reserved segment (another valid byte makes it ordinary).
+fn module_path_segment_start(byte: i32) i32 {
+    var low: i32 = 0;
+    if byte < 97 {
+        low = 1;
+    } else {
+        low = 0;
+    }
+    var high: i32 = 0;
+    if byte > 122 {
+        high = 1;
+    } else {
+        high = 0;
+    }
+    var initial: i32 = 0;
+    if low + high == 0 {
+        initial = 2;
+    } else {
+        initial = 0 - 1;
+    }
+    var next: i32 = 0;
+    if byte == 95 {
+        next = 2;
+    } else {
+        next = initial;
+    }
+    if byte == 99 {
+        next = 3;
+    } else {
+        next = next;
+    }
+    if byte == 108 {
+        next = 6;
+    } else {
+        next = next;
+    }
+    if byte == 112 {
+        next = 9;
+    } else {
+        next = next;
+    }
+    if byte == 97 {
+        next = 11;
+    } else {
+        next = next;
+    }
+    if byte == 110 {
+        return 13;
+    } else {
+        return next;
+    }
+}
+
+fn module_path_segment_continue(state: i32, byte: i32) i32 {
+    var letter_low: i32 = 0;
+    if byte < 97 {
+        letter_low = 1;
+    } else {
+        letter_low = 0;
+    }
+    var letter_high: i32 = 0;
+    if byte > 122 {
+        letter_high = 1;
+    } else {
+        letter_high = 0;
+    }
+    var digit_low: i32 = 0;
+    if byte < 48 {
+        digit_low = 1;
+    } else {
+        digit_low = 0;
+    }
+    var digit_high: i32 = 0;
+    if byte > 57 {
+        digit_high = 1;
+    } else {
+        digit_high = 0;
+    }
+    var letter: i32 = 0;
+    if letter_low + letter_high == 0 {
+        letter = 1;
+    } else {
+        letter = 0;
+    }
+    var digit: i32 = 0;
+    if digit_low + digit_high == 0 {
+        digit = 1;
+    } else {
+        digit = 0;
+    }
+    var underscore: i32 = 0;
+    if byte == 95 {
+        underscore = 1;
+    } else {
+        underscore = 0;
+    }
+    var port: i32 = 0;
+    if byte > 48 {
+        if digit == 1 {
+            port = 15;
+        } else {
+            port = 2;
+        }
+    } else {
+        port = 2;
+    }
+    var co: i32 = 0;
+    if byte == 109 {
+        co = 5;
+    } else {
+        if byte == 110 {
+            co = 15;
+        } else {
+            co = 2;
+        }
+    }
+    var next: i32 = 2;
+    if state == 3 {
+        if byte == 111 {
+            next = 4;
+        } else {
+            next = 2;
+        }
+    } else {
+        next = next;
+    }
+    if state == 4 {
+        next = co;
+    } else {
+        next = next;
+    }
+    if state == 5 {
+        next = port;
+    } else {
+        next = next;
+    }
+    if state == 6 {
+        if byte == 112 {
+            next = 7;
+        } else {
+            next = 2;
+        }
+    } else {
+        next = next;
+    }
+    if state == 7 {
+        if byte == 116 {
+            next = 8;
+        } else {
+            next = 2;
+        }
+    } else {
+        next = next;
+    }
+    if state == 8 {
+        next = port;
+    } else {
+        next = next;
+    }
+    if state == 9 {
+        if byte == 114 {
+            next = 10;
+        } else {
+            next = 2;
+        }
+    } else {
+        next = next;
+    }
+    if state == 10 {
+        if byte == 110 {
+            next = 15;
+        } else {
+            next = 2;
+        }
+    } else {
+        next = next;
+    }
+    if state == 11 {
+        if byte == 117 {
+            next = 12;
+        } else {
+            next = 2;
+        }
+    } else {
+        next = next;
+    }
+    if state == 12 {
+        if byte == 120 {
+            next = 15;
+        } else {
+            next = 2;
+        }
+    } else {
+        next = next;
+    }
+    if state == 13 {
+        if byte == 117 {
+            next = 14;
+        } else {
+            next = 2;
+        }
+    } else {
+        next = next;
+    }
+    if state == 14 {
+        if byte == 108 {
+            next = 15;
+        } else {
+            next = 2;
+        }
+    } else {
+        next = next;
+    }
+    if letter + digit + underscore == 0 {
+        return 0 - 1;
+    } else {
+        return next;
+    }
+}
+
+pub fn module_path_step(state: i32, byte: i32) i32 {
+    var ordinary: i32 = 0;
+    if state == 0 {
+        ordinary = module_path_segment_start(byte);
+    } else {
+        ordinary = module_path_segment_continue(state, byte);
+    }
+    var colon: i32 = 0;
+    if state == 0 {
+        colon = 0 - 1;
+    } else {
+        if state == 15 {
+            colon = 0 - 2;
+        } else {
+            colon = 1;
+        }
+    }
+    var current: i32 = 0;
+    if byte == 58 {
+        current = colon;
+    } else {
+        current = ordinary;
+    }
+    var next: i32 = 0;
+    if state == 1 {
+        if byte == 58 {
+            next = 0;
+        } else {
+            next = 0 - 1;
+        }
+    } else {
+        next = current;
+    }
+    var checked: i32 = 0;
+    if state > 15 {
+        checked = 0 - 1;
+    } else {
+        checked = next;
+    }
+    if state < 0 {
+        return state;
+    } else {
+        return checked;
+    }
+}
+
+pub fn module_path_finish(state: i32) i32 {
+    var high: i32 = 0;
+    if state > 15 {
+        high = 0 - 1;
+    } else {
+        high = 0;
+    }
+    var low: i32 = 0;
+    if state < 2 {
+        low = 0 - 1;
+    } else {
+        low = high;
+    }
+    var final: i32 = 0;
+    if state == 15 {
+        final = 0 - 2;
+    } else {
+        final = low;
+    }
+    if state < 0 {
+        return state;
+    } else {
+        return final;
+    }
+}
+
+// Use only during the emission pass over the same validated bytes.
+// Negative means skip the first colon; the second emits a slash.
+// This function does not confer authority to open a file.
+pub fn module_path_emit(prior_state: i32, byte: i32) i32 {
+    var colon: i32 = 0;
+    if prior_state == 1 {
+        colon = 47;
+    } else {
+        colon = 0 - 1;
+    }
+    if byte == 58 {
+        return colon;
+    } else {
+        return byte;
+    }
+}
+
+pub fn module_path_key_size(length: i32) i32 {
+    var bounded: i32 = 0;
+    if length > 128 {
+        bounded = 0 - 3;
+    } else {
+        bounded = 0;
+    }
+    if length < 1 {
+        return 0 - 1;
+    } else {
+        return bounded;
+    }
+}
+// One convention-discovered leaf. No caller-supplied module key or path.
+struct ProjectName {
+    start: usize,
+    len: usize,
+    key_len: usize,
+    item: usize,
+    item_len: usize,
+    end_token: usize,
+}
+
+fn project_qualified(
+    source: &[u8], tape: &[u8], count: usize, at: usize,
+    keys: &mut [u8], base: usize, name: &mut ProjectName, issue: &mut MinimalIssue
+) i32 {
+    var token: PrefixToken = PrefixToken { tag: 5, start: 0, len: 0 };
+    var next: PrefixToken = PrefixToken { tag: 5, start: 0, len: 0 };
+    var i: usize = at;
+    var bytes: usize = 0;
+    var state: i32 = 0;
+    while i < count {
+        if !minimal_read(source, tape, count, i, &mut token, issue) { return -7; }
+        if token.tag != 0 { return -104; }
+        if !minimal_read(source, tape, count, i + 1, &mut next, issue) { return -7; }
+        if !minimal_word(source, &next, 4, "::") {
+            if bytes == 0 || minimal_symbol(source, &next, 58) { return -103; }
+            name.key_len = bytes;
+            name.item = token.start;
+            name.item_len = token.len;
+            name.end_token = i + 1;
+            issue.start = name.start;
+            issue.len = name.len;
+            if module_path_key_size(bytes as i32) != 0 { return -310; }
+            let finish: i32 = module_path_finish(state);
+            if finish == -2 { return -311; }
+            if finish != 0 { return -309; }
+            return 0;
+        }
+        if bytes == 0 { name.start = token.start; }
+        if bytes != 0 {
+            if bytes < 128 { keys[base + bytes] = 58; }
+            if bytes + 1 < 128 { keys[base + bytes + 1] = 58; }
+            bytes = bytes + 2;
+            state = module_path_step(module_path_step(state, 58), 58);
+        }
+        name.len = token.start + token.len - name.start;
+        var j: usize = 0;
+        while j < token.len {
+            let ch: u8 = source[token.start + j];
+            if bytes < 128 { keys[base + bytes] = ch; }
+            state = module_path_step(state, ch as i32);
+            bytes = bytes + 1;
+            j = j + 1;
+        }
+        i = i + 2;
+    }
+    return -7;
+}
+
+fn project_before_main(keys: &[u8], n: usize, main_name: &[u8]) bool {
+    var i: usize = 0;
+    while i < n && i < main_name.len {
+        if keys[i] < main_name[i] { return true; }
+        if keys[i] > main_name[i] { return false; }
+        i = i + 1;
+    }
+    return n < main_name.len;
+}
+
+fn project_root(
+    source: &[u8], tape: &mut [u8], keys: &mut [u8],
+    imported: &mut ProjectName, invoked: &mut ProjectName, issue: &mut MinimalIssue
+) i32 {
+    var lexical: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
+    let got: i32 = lex_bounded(source, tape, &mut lexical);
+    if got <= 0 {
+        issue.start = prefix_load(&lexical, 0) as usize;
+        issue.len = prefix_load(&lexical, 4) as usize;
+        return got;
+    }
+    let n: usize = got as usize;
+    if !prefix_tape_ok(source, tape, n) { return -7; }
+    var t: PrefixToken = PrefixToken { tag: 5, start: 0, len: 0 };
+    if !minimal_read(source, tape, n, 0, &mut t, issue) { return -7; }
+    if link_expected(source, &t, 0) != 0 { return -107; }
+    let import_status: i32 = project_qualified(source, tape, n, 1, keys, 0, imported, issue);
+    if import_status != 0 { return import_status; }
+
+    var j: usize = 4;
+    var i: usize = imported.end_token;
+    while j < 12 {
+        if !minimal_read(source, tape, n, i, &mut t, issue) { return -7; }
+        // A second import is not supported, never ignored.
+        if j == 5 && minimal_word(source, &t, 1, "use") { return -313; }
+        let status: i32 = link_expected(source, &t, j);
+        if status != 0 { return status; }
+        i = i + 1;
+        j = j + 1;
+    }
+    let call_status: i32 = project_qualified(source, tape, n, i, keys, 128, invoked, issue);
+    if call_status != 0 { return call_status; }
+    i = invoked.end_token;
+    j = 15;
+    while j < 20 {
+        if !minimal_read(source, tape, n, i, &mut t, issue) { return -7; }
+        let status: i32 = link_expected(source, &t, j);
+        if status != 0 { return status; }
+        i = i + 1;
+        j = j + 1;
+    }
+    if !link_same(keys,0,imported.key_len,keys,128,invoked.key_len) {
+        issue.start = invoked.start; issue.len = invoked.len; return -302;
+    }
+    if !link_same(source,imported.item,imported.item_len,source,invoked.item,invoked.item_len) {
+        issue.start = invoked.item; issue.len = invoked.item_len; return -304;
+    }
+    issue.start = imported.start;
+    issue.len = imported.len;
+    if link_same(keys,0,imported.key_len,"main",0,4) {
+        let one: i32 = module_graph_declare(0, 0);
+        if module_graph_order(module_graph_add_edge(one, 0)) == -4 { return -312; }
+        return -7;
+    }
+    var dependency: i32 = 1;
+    var root: i32 = 0;
+    if project_before_main(keys, imported.key_len, "main") { dependency = 0; root = 1; }
+    let state: i32 = module_graph_declare(module_graph_declare(0, 0), 1);
+    let packed: i32 = module_graph_order(module_graph_add_edge(state, root * 5 + dependency));
+    // Decode dependency-first; do not proceed on a partial/opposite order.
+    if packed / 6 != dependency + 1 || packed % 6 != root + 1 { return -7; }
+    return packed;
+}
+
+// Result packet: little-endian root import span (8 bytes), then logical
+// UTF-8 (ASCII) path bytes. Return full packet length; no NUL byte stored.
+pub fn project_discover(
+    source: &[u8], tape: &mut [u8], keys: &mut [u8], packet: &mut [u8], diag: &mut [u8]
+) i32 {
+    if keys.len < 256 || packet.len < 141 || diag.len < 12 { return -8; }
+    var a: ProjectName = ProjectName { start: 0, len: 0, key_len: 0, item: 0, item_len: 0, end_token: 0 };
+    var b: ProjectName = ProjectName { start: 0, len: 0, key_len: 0, item: 0, item_len: 0, end_token: 0 };
+    var issue: MinimalIssue = MinimalIssue { start: 0, len: 0 };
+    let order: i32 = project_root(source, tape, keys, &mut a, &mut b, &mut issue);
+    if order < 0 { return link_fail(diag, 1, issue.start, issue.len, order); }
+    prefix_store(packet, 0, a.start as u32);
+    prefix_store(packet, 4, a.len as u32);
+    var at: usize = 8;
+    var i: usize = 0;
+    var state: i32 = 0;
+    while i < a.key_len {
+        let ch: i32 = keys[i] as i32;
+        let byte: i32 = module_path_emit(state, ch);
+        if byte >= 0 { packet[at] = byte as u8; at = at + 1; }
+        state = module_path_step(state, ch);
+        i = i + 1;
+    }
+    packet[at] = 46;
+    packet[at + 1] = 108;
+    packet[at + 2] = 97;
+    packet[at + 3] = 106;
+    packet[at + 4] = 117;
+    return (at + 5) as i32;
+}
+
+// Caller must use the same unchanged root bytes and the leaf it discovered.
+// Internal trusted host ABI; never a public arbitrary module/path pairing API.
+pub fn project_emit(
+    root: &[u8], leaf: &[u8], root_tape: &mut [u8], leaf_tape: &mut [u8],
+    keys: &mut [u8], output: &mut [u8], diag: &mut [u8]
+) i32 {
+    if keys.len < 256 || diag.len < 12 || output.len < 160 || root_tape.len < 1000 { return -8; }
+    var a: ProjectName = ProjectName { start: 0, len: 0, key_len: 0, item: 0, item_len: 0, end_token: 0 };
+    var b: ProjectName = ProjectName { start: 0, len: 0, key_len: 0, item: 0, item_len: 0, end_token: 0 };
+    var issue: MinimalIssue = MinimalIssue { start: 0, len: 0 };
+    let packed: i32 = project_root(root, root_tape, keys, &mut a, &mut b, &mut issue);
+    if packed < 0 { return link_fail(diag, 1, issue.start, issue.len, packed); }
+    var root_id: i32 = 0;
+    if project_before_main(keys, a.key_len, "main") { root_id = 1; }
+    let dependency_id: i32 = 1 - root_id;
+    var decl: MinimalDeclaration = MinimalDeclaration {
+        start: 0, len: 0, name_start: 0, name_len: 0, literal_start: 0,
+        literal_len: 0, value_bits: 0, is_pub: 0,
+    };
+    // Visit the decoded dependency first, then resolve the root to its descriptor.
+    if packed / 6 - 1 != dependency_id { return -7; }
+    let leaf_status: i32 = minimal_declaration(leaf, leaf_tape, &mut decl, &mut issue);
+    if leaf_status != 0 { return link_fail(diag, 2, issue.start, issue.len, leaf_status); }
+    if packed % 6 - 1 != root_id { return -7; }
+    if !link_same(root,a.item,a.item_len,leaf,decl.name_start,decl.name_len) {
+        return link_fail(diag, 1, a.item, a.item_len, -303);
+    }
+    if decl.is_pub != 1 { return link_fail(diag, 2, decl.name_start, decl.name_len, -305); }
+    return link_elf(decl.value_bits, root_tape, output);
+}
+
+// Bounded experiment: two or three reachable source units, one edge per unit.
+// Host registry: count, three key lengths, three destination slots (0=no edge),
+// four reserved bytes, then three 128-byte exact canonical key arenas.
+struct ChainDecl {
+    kind: u32,
+    exported: u32,
+    name: usize,
+    name_len: usize,
+    value: u32,
+    key_start: usize,
+    key_span: usize,
+    key_len: usize,
+    member: usize,
+    member_len: usize,
+    token_count: usize,
+}
+
+fn chain_empty(out: &mut ChainDecl) {
+    out.kind = 0; out.exported = 0; out.name = 0; out.name_len = 0; out.value = 0;
+    out.key_start = 0; out.key_span = 0; out.key_len = 0; out.member = 0; out.member_len = 0;
+    out.token_count = 0;
+}
+
+fn chain_declaration(
+    s: &[u8], tape: &mut [u8], keys: &mut [u8], id: u32,
+    decl: &mut ChainDecl, problem: &mut MinimalIssue
+) i32 {
+    chain_empty(decl);
+    var lexical: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
+    let got: i32 = lex_bounded(s,tape,&mut lexical);
+    if got <= 0 {
+        problem.start = prefix_load(&lexical,0) as usize;
+        problem.len = prefix_load(&lexical,4) as usize;
+        return got;
+    }
+    let n: usize = got as usize;
+    decl.token_count = n;
+    if !prefix_tape_ok(s,tape,n) { return -7; }
+    var t: PrefixToken = PrefixToken { tag: 5, start: 0, len: 0 };
+    if !minimal_read(s,tape,n,0,&mut t,problem) { return -7; }
+    if !minimal_word(s,&t,1,"use") {
+        if id == 1 { return -107; }
+        var val: MinimalDeclaration = MinimalDeclaration {
+            start: 0, len: 0, name_start: 0, name_len: 0, literal_start: 0,
+            literal_len: 0, value_bits: 0, is_pub: 0,
+        };
+        let status: i32 = minimal_declaration(s,tape,&mut val,problem);
+        if status != 0 { return status; }
+        decl.exported = val.is_pub;
+        decl.name = val.name_start;
+        decl.name_len = val.name_len;
+        decl.value = val.value_bits;
+        return 0;
+    }
+    var use_name: ProjectName = ProjectName {
+        start: 0, len: 0, key_len: 0, item: 0, item_len: 0, end_token: 0,
+    };
+    var callee: ProjectName = ProjectName {
+        start: 0, len: 0, key_len: 0, item: 0, item_len: 0, end_token: 0,
+    };
+    let import_status: i32 = project_qualified(s,tape,n,1,keys,0,&mut use_name,problem);
+    if import_status != 0 { return import_status; }
+    var i: usize = use_name.end_token;
+    if !minimal_read(s,tape,n,i,&mut t,problem) { return -7; }
+    if !minimal_symbol(s,&t,59) { return -101; }
+    i = i + 1;
+    var phase: i32 = 0;
+    while phase != 4 {
+        if !minimal_read(s,tape,n,i,&mut t,problem) { return -7; }
+        if phase == 0 && minimal_word(s,&t,1,"use") { return -313; }
+        let next: i32 = parser_prefix_step(phase,packed_prefix_class(s,&t));
+        if next == -103 { return -104; }
+        if next == -102 { return -103; }
+        if next < 0 { return next; }
+        if next == 1 { decl.exported = 1; }
+        if phase == 2 {
+            decl.name = t.start; decl.name_len = t.len;
+            if id == 1 && !minimal_word(s,&t,0,"main") { return -321; }
+        }
+        phase = next;
+        i = i + 1;
+    }
+    var j: usize = 8;
+    while j < 12 {
+        if !minimal_read(s,tape,n,i,&mut t,problem) { return -7; }
+        let status: i32 = link_expected(s,&t,j);
+        if status != 0 { return status; }
+        i = i + 1; j = j + 1;
+    }
+    let call_status: i32 = project_qualified(s,tape,n,i,keys,128,&mut callee,problem);
+    if call_status != 0 { return call_status; }
+    i = callee.end_token;
+    j = 15;
+    while j < 20 {
+        if !minimal_read(s,tape,n,i,&mut t,problem) { return -7; }
+        let status: i32 = link_expected(s,&t,j);
+        if status != 0 { return status; }
+        i = i + 1; j = j + 1;
+    }
+    if !link_same(keys,0,use_name.key_len,keys,128,callee.key_len) {
+        problem.start = callee.start; problem.len = callee.len; return -302;
+    }
+    if !link_same(s,use_name.item,use_name.item_len,s,callee.item,callee.item_len) {
+        problem.start = callee.item; problem.len = callee.item_len; return -304;
+    }
+    decl.kind = 1;
+    decl.key_start = use_name.start;
+    decl.key_span = use_name.len;
+    decl.key_len = use_name.key_len;
+    decl.member = use_name.item;
+    decl.member_len = use_name.item_len;
+    return 0;
+}
+
+// On success commit exactly the indicated prefix. Packet header is
+// kind, raw edge span, key length, logical path length, actual tape count.
+// Keys are at 24, path at 152. No packet bytes on error.
+pub fn chain_scan_unit(
+    source: &[u8], id: u32, tape: &mut [u8], keys: &mut [u8],
+    packet: &mut [u8], diagnostic: &mut [u8]
+) i32 {
+    if id < 1 || id > 3 || keys.len < 256 || packet.len < 285 || diagnostic.len < 12 { return -8; }
+    var d: ChainDecl = ChainDecl { kind: 0, exported: 0, name: 0, name_len: 0, value: 0,
+        key_start: 0, key_span: 0, key_len: 0, member: 0, member_len: 0, token_count: 0 };
+    var problem: MinimalIssue = MinimalIssue { start: 0, len: 0 };
+    let status: i32 = chain_declaration(source,tape,keys,id,&mut d,&mut problem);
+    if status != 0 { return link_fail(diagnostic,id,problem.start,problem.len,status); }
+    // The unused part of the key reservation is zero on successful packet.
+    var j: usize = 0;
+    while j < 128 {
+        packet[24+j] = 0;
+        if j < d.key_len { packet[24+j] = keys[j]; }
+        j = j + 1;
+    }
+    var i: usize = 0;
+    var k: usize = 152;
+    var state: i32 = 0;
+    while i < d.key_len {
+        let ch: i32 = keys[i] as i32;
+        let v: i32 = module_path_emit(state,ch);
+        if v >= 0 { packet[k] = v as u8; k = k + 1; }
+        state = module_path_step(state,ch);
+        i = i + 1;
+    }
+    if d.kind == 1 {
+        packet[k]=46; packet[k+1]=108; packet[k+2]=97; packet[k+3]=106; packet[k+4]=117;
+        k = k + 5;
+    }
+    prefix_store(packet,0,d.kind);
+    prefix_store(packet,4,d.key_start as u32);
+    prefix_store(packet,8,d.key_span as u32);
+    prefix_store(packet,12,d.key_len as u32);
+    prefix_store(packet,16,(k-152) as u32);
+    prefix_store(packet,20,d.token_count as u32);
+    return k as i32;
+}
+
+fn chain_key_len(reg: &[u8], slot: usize) usize { return prefix_load(reg,4+4*slot) as usize; }
+fn chain_edge(reg: &[u8], slot: usize) usize { return prefix_load(reg,16+4*slot) as usize; }
+fn chain_owner(slot: usize) usize { return 32+128*slot; }
+
+fn chain_order_less(reg: &[u8], a: usize, b: usize) bool {
+    let na: usize = chain_key_len(reg,a);
+    let nb: usize = chain_key_len(reg,b);
+    let pa: usize = chain_owner(a);
+    let pb: usize = chain_owner(b);
+    var i: usize = 0;
+    while i < na && i < nb {
+        if reg[pa+i] < reg[pb+i] { return true; }
+        if reg[pa+i] > reg[pb+i] { return false; }
+        i = i + 1;
+    }
+    return na < nb;
+}
+
+fn chain_rank(reg: &[u8], count: usize, slot: usize) i32 {
+    var i: usize = 0;
+    var n: i32 = 0;
+    while i < count {
+        if i != slot && chain_order_less(reg,i,slot) { n = n + 1; }
+        i = i + 1;
+    }
+    return n;
+}
+
+fn chain_record(
+    source: &[u8], tape: &mut [u8], keys: &mut [u8], reg: &[u8], id: u32,
+    count: usize, d: &mut ChainDecl, diag: &mut [u8]
+) i32 {
+    var issue: MinimalIssue = MinimalIssue { start: 0, len: 0 };
+    let status: i32 = chain_declaration(source,tape,keys,id,d,&mut issue);
+    if status != 0 { return link_fail(diag,id,issue.start,issue.len,status); }
+    let edge: usize = chain_edge(reg,id as usize - 1);
+    if d.kind == 0 {
+        if edge != 0 { return -7; }
+    } else {
+        if edge < 1 || edge > count { return -7; }
+        let target: usize = edge - 1;
+        if !link_same(keys,0,d.key_len,reg,chain_owner(target),chain_key_len(reg,target)) { return -7; }
+    }
+    return 0;
+}
+
+fn chain_elf(bits: u32, count: usize, scratch: &mut [u8], out: &mut [u8]) i32 {
+    if scratch.len < 1000 || out.len < 174 { return -8; }
+    var b: Build = Build { cursor: 0, word_start: 0, word_size: 0, next: 888,
+        functions: 0, stack: 0, depth: 0, bad: false };
+    var target: usize = b.next;
+    emit(&mut b,scratch,0xB8); immediate(&mut b,scratch,bits); emit(&mut b,scratch,0xC3);
+    if count == 3 {
+        let middle: usize = b.next;
+        // Function entry has a return address; emit_call's odd stack state
+        // inserts exactly one sub/add pair and preserves EAX.
+        b.stack = 1;
+        emit_call(&mut b,scratch,target);
+        b.stack = 0;
+        emit(&mut b,scratch,0xC3);
+        target = middle;
+    }
+    let entry: usize = b.next - 768;
+    emit_call(&mut b,scratch,target);
+    emit(&mut b,scratch,0x3D); immediate(&mut b,scratch,255);
+    emit(&mut b,scratch,0x76); emit(&mut b,scratch,12);
+    exit_code(&mut b,scratch,101);
+    emit(&mut b,scratch,0x89); emit(&mut b,scratch,0xC7);
+    emit(&mut b,scratch,0xB8); immediate(&mut b,scratch,60);
+    emit(&mut b,scratch,0x0F); emit(&mut b,scratch,0x05);
+    let size: usize = b.next - 768;
+    if b.bad || size > out.len { return -8; }
+    elf(scratch,size as u32,entry as u32,false);
+    var i: usize = 0;
+    while i < size { out[i] = scratch[768+i]; i = i+1; }
+    return size as i32;
+}
+
+pub fn chain_compile(
+    root: &[u8], middle: &[u8], leaf: &[u8],
+    t0: &mut [u8], t1: &mut [u8], t2: &mut [u8],
+    reg: &[u8], keys: &mut [u8], stage: &mut [u8], out: &mut [u8], diag: &mut [u8]
+) i32 {
+    if reg.len < 416 || keys.len < 256 || stage.len < 1000 || out.len < 174 || diag.len < 12 { return -8; }
+    let count: usize = prefix_load(reg,0) as usize;
+    if count == 0 || count > 3 { return -7; }
+    if !link_same(reg,32,chain_key_len(reg,0),"main",0,4) { return -7; }
+    var i: usize = 0;
+    while i < count {
+        if chain_key_len(reg,i) == 0 || chain_key_len(reg,i) > 128 { return -7; }
+        var j: usize = 0;
+        while j < i {
+            if link_same(reg,chain_owner(i),chain_key_len(reg,i),reg,chain_owner(j),chain_key_len(reg,j)) { return -7; }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    var a: ChainDecl = ChainDecl { kind: 0, exported: 0, name: 0, name_len: 0, value: 0,
+        key_start: 0, key_span: 0, key_len: 0, member: 0, member_len: 0, token_count: 0 };
+    var b: ChainDecl = ChainDecl { kind: 0, exported: 0, name: 0, name_len: 0, value: 0,
+        key_start: 0, key_span: 0, key_len: 0, member: 0, member_len: 0, token_count: 0 };
+    var c: ChainDecl = ChainDecl { kind: 0, exported: 0, name: 0, name_len: 0, value: 0,
+        key_start: 0, key_span: 0, key_len: 0, member: 0, member_len: 0, token_count: 0 };
+    let s0: i32 = chain_record(root,t0,keys,reg,1,count,&mut a,diag);
+    if s0 != 0 { return s0; }
+    if count > 1 {
+        let s1: i32 = chain_record(middle,t1,keys,reg,2,count,&mut b,diag);
+        if s1 != 0 { return s1; }
+    }
+    if count == 3 {
+        let s2: i32 = chain_record(leaf,t2,keys,reg,3,count,&mut c,diag);
+        if s2 != 0 { return s2; }
+    }
+    var state: i32 = 0;
+    i = 0;
+    while i < count { state = module_graph_declare(state,chain_rank(reg,count,i)); i = i+1; }
+    i = 0;
+    while i < count {
+        let edge: usize = chain_edge(reg,i);
+        if edge != 0 {
+            state = module_graph_add_edge(state,chain_rank(reg,count,i)*5+chain_rank(reg,count,edge-1));
+        }
+        i = i+1;
+    }
+    let order: i32 = module_graph_order(state);
+    if order == -4 {
+        if count == 3 { return link_fail(diag,3,c.key_start,c.key_span,-312); }
+        if count == 2 { return link_fail(diag,2,b.key_start,b.key_span,-312); }
+        return link_fail(diag,1,a.key_start,a.key_span,-312);
+    }
+    if order < 0 || count == 1 || chain_edge(reg,0) != 2 { return -7; }
+    var rest: i32 = order;
+    if count == 3 {
+        if chain_edge(reg,1) != 3 || chain_edge(reg,2) != 0 || rest / 36 != chain_rank(reg,count,2)+1 { return -7; }
+        if !link_same(middle,b.member,b.member_len,leaf,c.name,c.name_len) {
+            return link_fail(diag,2,b.member,b.member_len,-303);
+        }
+        if c.exported != 1 { return link_fail(diag,3,c.name,c.name_len,-305); }
+        rest = rest % 36;
+    } else {
+        if chain_edge(reg,1) != 0 { return -7; }
+    }
+    if rest / 6 != chain_rank(reg,count,1)+1 || rest % 6 != chain_rank(reg,count,0)+1 { return -7; }
+    if !link_same(root,a.member,a.member_len,middle,b.name,b.name_len) {
+        return link_fail(diag,1,a.member,a.member_len,-303);
+    }
+    if b.exported != 1 { return link_fail(diag,2,b.name,b.name_len,-305); }
+    var bits: u32 = b.value;
+    if count == 3 { bits = c.value; }
+    return chain_elf(bits,count,stage,out);
+}
+
+// Experimental separate native fragments, profile format LJF1.
+// One named i32() export per unit; calling fragments have one symbol rel32.
+// Little-endian fixed record: header[0,48), owner key[48,176), name[176,240),
+// import key[240,368), called member[368,432), text[432,480). Zero padding.
+// This is not ELF relocatable object format or an externally stable ABI.
+
+fn obj_key_ok(key: &[u8]) bool {
+    if key.len>128 || module_path_key_size(key.len as i32)!=0 {return false;}
+    var st:i32=0;
+    var i:usize=0;
+    while i<key.len{st=module_path_step(st,key[i] as i32);i=i+1;}
+    return module_path_finish(st)==0;
+}
+fn obj_copy(out:&mut [u8], at:usize, input:&[u8], from:usize, size:usize) {
+    var i:usize=0;
+    while i<size {out[at+i]=input[from+i];i=i+1;}
+}
+fn obj_build(b:&mut Build, text:&mut [u8], kind:u32, value:u32) {
+    if kind==0 {
+        emit(b,text,0xB8);immediate(b,text,value);emit(b,text,0xC3);return;
+    }
+    if kind==1 {
+        emit(b,text,0x48);emit(b,text,0x83);emit(b,text,0xEC);emit(b,text,8);
+    }
+    // A zero placeholder is written, never a source-derived target address.
+    emit(b,text,0xE8);immediate(b,text,0);
+    if kind==1 {
+        emit(b,text,0x48);emit(b,text,0x83);emit(b,text,0xC4);emit(b,text,8);emit(b,text,0xC3);return;
+    }
+    emit(b,text,0x3D);immediate(b,text,255);
+    emit(b,text,0x76);emit(b,text,12);
+    exit_code(b,text,101);
+    emit(b,text,0x89);emit(b,text,0xC7);emit(b,text,0xB8);immediate(b,text,60);
+    emit(b,text,0x0F);emit(b,text,0x05);
+}
+
+pub fn object_emit_profile(
+    input:&[u8], owner:&[u8], role:u32, tape:&mut [u8], keys:&mut [u8],
+    stage:&mut [u8], out:&mut [u8], diag:&mut [u8]
+) i32 {
+    if keys.len<256||stage.len<480||out.len<480||diag.len<12{return -8;}
+    if role<1||role>2||!obj_key_ok(owner){return -7;}
+    let is_entry:bool=link_same(owner,0,owner.len,"main",0,4);
+    if (role==1&&!is_entry)||(role==2&&is_entry){return -7;}
+    var d:ChainDecl=ChainDecl{kind:0,exported:0,name:0,name_len:0,value:0,
+        key_start:0,key_span:0,key_len:0,member:0,member_len:0,token_count:0};
+    var problem:MinimalIssue=MinimalIssue{start:0,len:0};
+    let status:i32=chain_declaration(input,tape,keys,role,&mut d,&mut problem);
+    if status!=0{return link_fail(diag,role,problem.start,problem.len,status);}
+    if d.name_len>64 || d.member_len>64 {
+        if d.name_len>64{return link_fail(diag,role,d.name,d.name_len,-315);}
+        return link_fail(diag,role,d.member,d.member_len,-315);
+    }
+    var kind:u32=d.kind;
+    if role==1 {
+        if d.kind!=1{return -7;}
+        kind=2;
+    }
+    var i:usize=0;
+    while i<480{stage[i]=0;i=i+1;}
+    var b:Build=Build{cursor:0,word_start:0,word_size:0,next:432,functions:0,stack:0,depth:0,bad:false};
+    obj_build(&mut b,stage,kind,d.value);
+    if b.bad||b.next>480{return -7;}
+    put32(stage,0,0x31464A4C);put32(stage,4,kind);put32(stage,8,1);
+    put32(stage,12,d.exported);put32(stage,16,owner.len as u32);put32(stage,20,d.name_len as u32);
+    put32(stage,24,d.key_len as u32);put32(stage,28,d.member_len as u32);
+    put32(stage,32,(b.next-432) as u32);
+    if kind!=0{
+        var where:u32=1;
+        if kind==1{where=5;}
+        put32(stage,36,where);put32(stage,40,1);
+    }
+    obj_copy(stage,48,owner,0,owner.len);
+    obj_copy(stage,176,input,d.name,d.name_len);
+    obj_copy(stage,240,keys,0,d.key_len);
+    obj_copy(stage,368,input,d.member,d.member_len);
+    obj_copy(out,0,stage,0,480);
+    return 480;
+}
+
+fn obj_tail_zero(obj:&[u8], start:usize, count:usize, capacity:usize) bool {
+    if count>capacity||start>obj.len||capacity>obj.len-start {return false;}
+    var i:usize=count;
+    while i<capacity {if obj[start+i]!=0{return false;}i=i+1;}
+    return true;
+}
+fn obj_wire_key(src:&[u8],start:usize,len:usize) bool {
+    if len>128||module_path_key_size(len as i32)!=0||start>src.len||len>src.len-start{return false;}
+    var i:usize=0;
+    var state:i32=0;
+    while i<len{state=module_path_step(state,src[start+i] as i32);i=i+1;}
+    return module_path_finish(state)==0;
+}
+fn obj_ident(src:&[u8],start:usize,len:usize) bool {
+    if len==0||len>64||start>=src.len||len>src.len-start{return false;}
+    if !is_alpha(src[start])||is_keyword(src,start,len){return false;}
+    var i:usize=1;
+    while i<len {if !is_alnum(src[start+i]){return false;}i=i+1;}
+    return true;
+}
+
+// Reconstruct and compare the bounded instruction template before linking.
+// Arbitrary text bytes are never treated as a valid fragment in this profile.
+fn obj_verify(obj:&[u8], tmp:&mut [u8], kind:u32) bool {
+    if obj.len!=480||tmp.len<48||prefix_load(obj,0)!=0x31464A4C||prefix_load(obj,4)!=kind
+        ||prefix_load(obj,8)!=1||prefix_load(obj,12)>1||prefix_load(obj,44)!=0{return false;}
+    let own:usize=prefix_load(obj,16) as usize;
+    let sym:usize=prefix_load(obj,20) as usize;
+    let imp:usize=prefix_load(obj,24) as usize;
+    let mem:usize=prefix_load(obj,28) as usize;
+    let size:usize=prefix_load(obj,32) as usize;
+    if !obj_wire_key(obj,48,own)||!obj_ident(obj,176,sym)
+        ||!obj_tail_zero(obj,48,own,128)||!obj_tail_zero(obj,176,sym,64)
+        ||!obj_tail_zero(obj,240,imp,128)||!obj_tail_zero(obj,368,mem,64)
+        ||!obj_tail_zero(obj,432,size,48){return false;}
+    if kind==2 {
+        if !link_same(obj,48,own,"main",0,4)||!link_same(obj,176,sym,"main",0,4){return false;}
+    } else {
+        if link_same(obj,48,own,"main",0,4){return false;}
+    }
+    var bits:u32=0;
+    if kind==0 {
+        if imp!=0||mem!=0||prefix_load(obj,36)!=0||prefix_load(obj,40)!=0||size!=6{return false;}
+        bits=prefix_load(obj,433);
+    } else {
+        var offset:u32=1;
+        if kind==1{offset=5;}
+        if !obj_wire_key(obj,240,imp)||!obj_ident(obj,368,mem)
+            ||prefix_load(obj,36)!=offset||prefix_load(obj,40)!=1{return false;}
+    }
+    var b:Build=Build{cursor:0,word_start:0,word_size:0,next:0,functions:0,stack:0,depth:0,bad:false};
+    obj_build(&mut b,tmp,kind,bits);
+    return !b.bad&&b.next==size&&link_same(obj,432,size,tmp,0,size);
+}
+
+fn obj_owner_equal(a:&[u8],b:&[u8]) bool {
+    return link_same(a,48,prefix_load(a,16) as usize,b,48,prefix_load(b,16) as usize);
+}
+fn obj_resolve(a:&[u8],b:&[u8]) bool {
+    return prefix_load(a,8)==prefix_load(b,8)&&prefix_load(b,12)==1
+        &&link_same(a,240,prefix_load(a,24) as usize,b,48,prefix_load(b,16) as usize)
+        &&link_same(a,368,prefix_load(a,28) as usize,b,176,prefix_load(b,20) as usize);
+}
+fn obj_less(a:&[u8],b:&[u8]) bool {
+    let x:usize=prefix_load(a,16) as usize;
+    let y:usize=prefix_load(b,16) as usize;
+    var i:usize=0;
+    while i<x&&i<y {
+        if a[48+i]<b[48+i]{return true;}
+        if a[48+i]>b[48+i]{return false;}
+        i=i+1;
+    }
+    return x<y;
+}
+
+fn obj_relocate(source:&[u8], target:usize, at:usize, stage:&mut [u8]) bool {
+    let offset:usize=prefix_load(source,36) as usize;
+    let text_size:usize=prefix_load(source,32) as usize;
+    if offset==0||offset>=text_size||text_size-offset<4||at>stage.len||text_size>stage.len-at{return false;}
+    let slot:usize=at+offset;
+    if slot>2147483643||target>2147483647{return false;}
+    let d:i32=(target as i32)-((slot+4) as i32);
+    put32(stage,slot,d as u32);
+    return true;
+}
+
+// Public only to the reviewed host test ABI. Staging is separate from both
+// inputs and caller output. Malformed, private, unresolved, wrong role and
+// insufficient output never commit caller bytes. Format failures identify
+// the slot; visibility or symbol mismatches identify the edge.
+pub fn object_link_profile(
+    entry:&[u8], middle:&[u8], leaf:&[u8], tmp:&mut [u8], stage:&mut [u8], out:&mut [u8]
+) i32 {
+    if tmp.len<48||stage.len<1000||out.len<173{return -8;}
+    if !obj_verify(entry,tmp,2){return -21;}
+    if !obj_verify(middle,tmp,1){return -22;}
+    if !obj_verify(leaf,tmp,0){return -23;}
+    if obj_owner_equal(entry,middle)||obj_owner_equal(entry,leaf)||obj_owner_equal(middle,leaf){return -24;}
+    if !obj_resolve(entry,middle){return -25;}
+    if !obj_resolve(middle,leaf){return -26;}
+
+    var r:i32=0;var m:i32=0;var l:i32=0;
+    if obj_less(middle,entry){r=r+1;} if obj_less(leaf,entry){r=r+1;}
+    if obj_less(entry,middle){m=m+1;} if obj_less(leaf,middle){m=m+1;}
+    if obj_less(entry,leaf){l=l+1;} if obj_less(middle,leaf){l=l+1;}
+    let nodes:i32=module_graph_declare(module_graph_declare(module_graph_declare(0,r),m),l);
+    let order:i32=module_graph_order(module_graph_add_edge(module_graph_add_edge(nodes,r*5+m),m*5+l));
+    if order/36!=l+1||(order/6)%6!=m+1||order%6!=r+1{return -27;}
+    let l_at:usize=888;
+    let m_at:usize=l_at+(prefix_load(leaf,32) as usize);
+    let r_at:usize=m_at+(prefix_load(middle,32) as usize);
+    let end:usize=r_at+(prefix_load(entry,32) as usize);
+    if end>stage.len||end-768>out.len{return -8;}
+    obj_copy(stage,l_at,leaf,432,prefix_load(leaf,32) as usize);
+    obj_copy(stage,m_at,middle,432,prefix_load(middle,32) as usize);
+    obj_copy(stage,r_at,entry,432,prefix_load(entry,32) as usize);
+    if !obj_relocate(middle,l_at,m_at,stage)||!obj_relocate(entry,m_at,r_at,stage){return -27;}
+    elf(stage,(end-768) as u32,(r_at-768) as u32,false);
+    obj_copy(out,0,stage,768,end-768);
+    return (end-768) as i32;
+}
+
+fn main() i32 { return 0; }

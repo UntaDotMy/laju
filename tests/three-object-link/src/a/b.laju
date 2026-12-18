@@ -1,0 +1,1 @@
+use z::f;pub fn m() i32{return z::f();}
