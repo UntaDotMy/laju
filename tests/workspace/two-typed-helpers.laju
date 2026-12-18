@@ -1,0 +1,14 @@
+struct Pair { x: i32, y: i32 }
+fn first(r:&Pair)i32{return r.x;}
+fn difference(a:i32,b:i32)i32{return a-b;}
+fn second(r:&Pair)i32{return r.y;}
+fn outer(x:i32,y:i32)i32 {
+    let swapped:i32=difference(y,x);
+    return 50+swapped;
+}
+fn main()i32 {
+    let data:Pair=Pair{y:std::read_stdin_byte(),x:std::read_stdin_byte()};
+    let a:i32=first(&data);
+    let b:i32=second(&data);
+    return outer(a,b);
+}
