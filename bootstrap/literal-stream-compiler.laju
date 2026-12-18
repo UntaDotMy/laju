@@ -1,0 +1,195 @@
+// Fits the canonical compiler's current scalar grammar: i32 helpers, locals,
+// loops, branches and byte stdio. This is not the canonical compiler source.
+// Lookahead packs count*512 + ch; 256 = EOF, 257 = I/O error,
+// 258 = source exceeds 64 KiB, 259 = syntax rejection.
+fn byte_of(state:i32) i32 {
+    return state - (state / 512) * 512;
+}
+fn read_next(state:i32) i32 {
+    var count:i32 = state / 512;
+    var c:i32 = std::read_stdin_byte();
+    return if c < 0 {
+        if c == (0 - 1) { count * 512 + 256 } else { 257 }
+    } else {
+        if count < 65536 { (count + 1) * 512 + c } else { 258 }
+    };
+}
+fn is_space(c:i32) i32 {
+    return if c == 32 { 1 } else {
+        if c == 9 { 1 } else { if c == 10 { 1 } else { if c == 13 { 1 } else { 0 } } }
+    };
+}
+fn trivia(c:i32) i32 {
+    return if c == 47 { 1 } else { is_space(c) };
+}
+fn line_continues(c:i32) i32 {
+    return if c == 10 { 0 } else { if c < 256 { 1 } else { 0 } };
+}
+fn line_comment(state:i32) i32 {
+    var next:i32 = read_next(state);
+    next = if byte_of(next) == 47 { read_next(next) } else { 259 };
+    while line_continues(byte_of(next)) == 1 {
+        next = read_next(next);
+    }
+    return next;
+}
+fn skip_trivia(state:i32) i32 {
+    var next:i32 = state;
+    while trivia(byte_of(next)) == 1 {
+        next = if byte_of(next) == 47 { line_comment(next) } else { read_next(next) };
+    }
+    return next;
+}
+fn digit(c:i32) i32 {
+    return if c < 48 { 0 } else { if c <= 57 { 1 } else { 0 } };
+}
+fn letter(c:i32) i32 {
+    return if c < 65 { 0 } else {
+        if c <= 90 { 1 } else {
+            if c == 95 { 1 } else { if c < 97 { 0 } else { if c <= 122 { 1 } else { 0 } } }
+        }
+    };
+}
+fn word_end(state:i32) i32 {
+    var c:i32 = byte_of(state);
+    return if letter(c) == 1 { 259 } else { if digit(c) == 1 { 259 } else { state } };
+}
+fn take_byte(state:i32, want:i32) i32 {
+    return if byte_of(state) == want { read_next(state) } else { 259 };
+}
+fn spaced_byte(state:i32, want:i32) i32 {
+    return take_byte(skip_trivia(state), want);
+}
+fn fn_word(state:i32) i32 {
+    var s:i32 = spaced_byte(state, 102);
+    s = take_byte(s, 110);
+    return word_end(s);
+}
+fn main_word(state:i32) i32 {
+    var s:i32 = spaced_byte(state, 109);
+    s = take_byte(s, 97);
+    s = take_byte(s, 105);
+    s = take_byte(s, 110);
+    return word_end(s);
+}
+fn i32_word(state:i32) i32 {
+    var s:i32 = spaced_byte(state, 105);
+    s = take_byte(s, 51);
+    s = take_byte(s, 50);
+    return word_end(s);
+}
+fn return_word(state:i32) i32 {
+    var s:i32 = spaced_byte(state, 114);
+    s = take_byte(s, 101);
+    s = take_byte(s, 116);
+    s = take_byte(s, 117);
+    s = take_byte(s, 114);
+    s = take_byte(s, 110);
+    return word_end(s);
+}
+fn push_digit(value:i32, n:i32) i32 {
+    // Saturate out-of-range status before any computation can overflow.
+    return if value > 25 { 256 } else {
+        if value == 25 {
+            if n > 5 { 256 } else { value * 10 + n }
+        } else { value * 10 + n }
+    };
+}
+fn put_after(err:i32, value:i32) i32 {
+    return if err == 0 { std::write_stdout_byte(value) } else { err };
+}
+fn zeros(err:i32, count:i32) i32 {
+    var i:i32 = 0;
+    var s:i32 = err;
+    while i < count {
+        s = put_after(s, 0);
+        i = i + 1;
+    }
+    return s;
+}
+fn low_byte(value:i32) i32 {
+    return value - (value / 256) * 256;
+}
+fn u16le(err:i32, value:i32) i32 {
+    var s:i32 = put_after(err, low_byte(value));
+    return put_after(s, value / 256);
+}
+fn u32le(err:i32, value:i32) i32 {
+    var i:i32 = 0;
+    var s:i32 = err;
+    var v:i32 = value;
+    while i < 4 {
+        s = put_after(s, low_byte(v));
+        v = v / 256;
+        i = i + 1;
+    }
+    return s;
+}
+fn u64le32(err:i32, value:i32) i32 {
+    return zeros(u32le(err, value), 4);
+}
+fn elf_header() i32 {
+    var s:i32 = u32le(0, 1179403647);
+    s = u32le(s, 65794);  // ELF64, little endian, current version.
+    s = zeros(s, 8);
+    s = u16le(s, 2);      // ET_EXEC
+    s = u16le(s, 62);     // AMD64
+    s = u32le(s, 1);
+    s = u64le32(s, 4194424);
+    s = u64le32(s, 64);
+    s = u64le32(s, 0);
+    s = u32le(s, 0);
+    s = u16le(s, 64);
+    s = u16le(s, 56);
+    s = u16le(s, 1);
+    s = u16le(s, 64);     // Historical literal header; no sections below.
+    s = u16le(s, 0);
+    return u16le(s, 0);
+}
+fn elf_segment(err:i32) i32 {
+    var s:i32 = u32le(err, 1);  // PT_LOAD
+    s = u32le(s, 5);           // read and execute
+    s = u64le32(s, 0);
+    s = u64le32(s, 4194304);
+    s = u64le32(s, 16384);     // Historical canonical literal physical address.
+    s = u64le32(s, 132);
+    s = u64le32(s, 132);
+    return u64le32(s, 4096);
+}
+fn emit_status(status:i32) i32 {
+    var s:i32 = elf_segment(elf_header());
+    s = put_after(s, 184);    // mov eax, __NR_exit
+    s = u32le(s, 60);
+    s = put_after(s, 191);    // mov edi, parsed status
+    s = u32le(s, status);
+    s = put_after(s, 15);
+    s = put_after(s, 5);      // syscall
+    return if s == 0 { 0 } else { 74 };
+}
+fn main() i32 {
+    var s:i32 = read_next(0);
+    var value:i32 = 0;
+    var has_digit:i32 = 0;
+    s = fn_word(s);
+    s = main_word(s);
+    s = spaced_byte(s, 40);
+    s = spaced_byte(s, 41);
+    s = i32_word(s);
+    s = spaced_byte(s, 123);
+    s = return_word(s);
+    s = skip_trivia(s);
+    while digit(byte_of(s)) == 1 {
+        value = push_digit(value, byte_of(s) - 48);
+        has_digit = 1;
+        s = read_next(s);
+    }
+    s = spaced_byte(s, 59);
+    s = spaced_byte(s, 125);
+    s = skip_trivia(s);
+    // No output call occurs until syntax, range and actual EOF are known.
+    return if byte_of(s) == 256 {
+        if has_digit == 1 {
+            if value <= 255 { emit_status(value) } else { 65 }
+        } else { 65 }
+    } else { 65 };
+}
