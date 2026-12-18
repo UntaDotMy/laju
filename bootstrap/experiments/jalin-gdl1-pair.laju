@@ -1,0 +1,677 @@
+pub fn is_digit(c: u8) bool {
+    return c >= 48 && c <= 57;
+}
+
+pub fn is_hex_digit(c: u8) bool {
+    return is_digit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+}
+
+pub fn is_alpha(c: u8) bool {
+    return c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+pub fn is_alnum(c: u8) bool {
+    return is_alpha(c) || is_digit(c);
+}
+
+fn bytes_eq(source: &[u8], start: usize, a: u8, b: u8) bool {
+    return source[start] == a && source[start + 1] == b;
+}
+
+fn is_keyword(source: &[u8], start: usize, len: usize) bool {
+    if len == 2 {
+        return bytes_eq(source, start, 102, 110)      // fn
+            || bytes_eq(source, start, 105, 102)      // if
+            || bytes_eq(source, start, 97, 115)       // as
+            || bytes_eq(source, start, 105, 110);     // in
+    }
+    if len == 3 {
+        return (source[start] == 108 && bytes_eq(source, start + 1, 101, 116))   // let
+            || (source[start] == 118 && bytes_eq(source, start + 1, 97, 114))    // var
+            || (source[start] == 112 && bytes_eq(source, start + 1, 117, 98))    // pub
+            || (source[start] == 102 && bytes_eq(source, start + 1, 111, 114))   // for
+            || (source[start] == 117 && bytes_eq(source, start + 1, 115, 101))   // use
+            || (source[start] == 109 && bytes_eq(source, start + 1, 117, 116));  // mut
+    }
+    if len == 4 {
+        return (bytes_eq(source, start, 101, 108) && bytes_eq(source, start + 2, 115, 101))  // else
+            || (bytes_eq(source, start, 116, 114) && bytes_eq(source, start + 2, 117, 101))  // true
+            || (bytes_eq(source, start, 101, 110) && bytes_eq(source, start + 2, 117, 109)); // enum
+    }
+    if len == 5 {
+        return (bytes_eq(source, start, 119, 104) && source[start + 2] == 105
+                && bytes_eq(source, start + 3, 108, 101))                                     // while
+            || (bytes_eq(source, start, 109, 97) && source[start + 2] == 116
+                && bytes_eq(source, start + 3, 99, 104))                                      // match
+            || (bytes_eq(source, start, 102, 97) && source[start + 2] == 108
+                && bytes_eq(source, start + 3, 115, 101))                                     // false
+            || (bytes_eq(source, start, 98, 114) && source[start + 2] == 101
+                && bytes_eq(source, start + 3, 97, 107))                                     // break
+            || (bytes_eq(source, start, 99, 111) && source[start + 2] == 110
+                && bytes_eq(source, start + 3, 115, 116));                                   // const
+    }
+    if len == 6 {
+        return (bytes_eq(source, start, 114, 101) && bytes_eq(source, start + 2, 116, 117)
+                && bytes_eq(source, start + 4, 114, 110))                                     // return
+            || (bytes_eq(source, start, 115, 116) && bytes_eq(source, start + 2, 114, 117)
+                && bytes_eq(source, start + 4, 99, 116))                                      // struct
+            || (bytes_eq(source, start, 117, 110) && bytes_eq(source, start + 2, 115, 97)
+                && bytes_eq(source, start + 4, 102, 101));                                    // unsafe
+    }
+    if len == 8 {
+        return bytes_eq(source, start, 99, 111) && bytes_eq(source, start + 2, 110, 116)
+            && bytes_eq(source, start + 4, 105, 110) && bytes_eq(source, start + 6, 117, 101); // continue
+    }
+    return false;
+}
+
+fn is_two_byte_symbol(a: u8, b: u8) bool {
+    if a == 61 { return b == 61 || b == 62; }        // == =>
+    if a == 33 { return b == 61; }                   // !=
+    if a == 60 { return b == 61; }                  // <=
+    if a == 62 { return b == 61; }                  // >=
+    if a == 38 { return b == 38; }                   // &&
+    if a == 124 { return b == 124; }                 // ||
+    if a == 45 { return b == 62 || b == 61; }        // -> -=
+    if a == 58 { return b == 58; }                   // ::
+    if a == 46 { return b == 46; }                   // ..
+    if a == 43 { return b == 61; }                   // +=
+    if a == 42 { return b == 61; }                   // *=
+    if a == 47 { return b == 61; }                   // /=
+    return false;
+}
+
+fn is_symbol_byte(c: u8) bool {
+    return c == 40 || c == 41 || c == 123 || c == 125 || c == 91 || c == 93
+        || c == 60 || c == 62 || c == 58 || c == 59 || c == 44 || c == 46
+        || c == 61 || c == 43 || c == 45 || c == 42 || c == 47 || c == 37
+        || c == 33 || c == 38 || c == 124 || c == 94 || c == 126 || c == 63;
+}
+
+struct LexCursor {
+    next: usize,
+    line: usize,
+    col: usize,
+}
+
+struct LexEvent {
+    tag: u32,
+    start: usize,
+    len: usize,
+    line: usize,
+    col: usize,
+}
+
+// Packed tags: identifier 0, keyword 1, integer 2, string 3, symbol 4,
+// end 5. A negative result fills only the error span in event.
+fn next_lex_event(source: &[u8], cursor: &mut LexCursor, event: &mut LexEvent) i32 {
+    var i: usize = cursor.next;
+    var line: usize = cursor.line;
+    var col: usize = cursor.col;
+    var tag: u32 = 5;
+    var token_start: usize = 0;
+    var token_len: usize = 0;
+    var token_col: usize = 0;
+    while i < source.len {
+        let c: u8 = source[i];
+        if c == 10 {
+            line = line + 1;
+            col = 1;
+            i = i + 1;
+            continue;
+        }
+        if c == 32 || c == 9 || c == 13 {
+            col = col + 1;
+            i = i + 1;
+            continue;
+        }
+        if c == 47 && i + 1 < source.len && source[i + 1] == 47 {
+            while i < source.len && source[i] != 10 {
+                i = i + 1;
+                col = col + 1;
+            }
+            continue;
+        }
+        if c == 47 && i + 1 < source.len && source[i + 1] == 42 {
+            let start: usize = i;
+            i = i + 2;
+            col = col + 2;
+            var closed: bool = false;
+            while i + 1 < source.len {
+                if source[i] == 42 && source[i + 1] == 47 {
+                    i = i + 2;
+                    col = col + 2;
+                    closed = true;
+                    break;
+                }
+                if source[i] == 10 {
+                    line = line + 1;
+                    col = 1;
+                    i = i + 1;
+                } else {
+                    i = i + 1;
+                    col = col + 1;
+                }
+            }
+            if !closed {
+                event.start = start;
+                event.len = i - start;
+                return -3;
+            }
+            continue;
+        }
+        if is_alpha(c) {
+            let start: usize = i;
+            let start_col: usize = col;
+            while i < source.len && is_alnum(source[i]) {
+                i = i + 1;
+                col = col + 1;
+            }
+            tag = 0;
+            token_start = start;
+            token_len = i - start;
+            token_col = start_col;
+            if is_keyword(source, start, token_len) {
+                tag = 1;
+            }
+            break;
+        }
+        if is_digit(c) {
+            let start: usize = i;
+            let start_col: usize = col;
+            if c == 48 && i + 1 < source.len && (source[i + 1] == 120 || source[i + 1] == 88) {
+                i = i + 2;
+                col = col + 2;
+                while i < source.len && (is_hex_digit(source[i]) || source[i] == 95) {
+                    i = i + 1;
+                    col = col + 1;
+                }
+            } else {
+                while i < source.len && (is_digit(source[i]) || source[i] == 95) {
+                    i = i + 1;
+                    col = col + 1;
+                }
+                while i < source.len && is_alnum(source[i]) {
+                    i = i + 1;
+                    col = col + 1;
+                }
+            }
+            tag = 2;
+            token_start = start;
+            token_len = i - start;
+            token_col = start_col;
+            break;
+        }
+        if c == 34 {
+            let start: usize = i;
+            let start_col: usize = col;
+            i = i + 1;
+            col = col + 1;
+            var closed: bool = false;
+            while i < source.len {
+                let d: u8 = source[i];
+                if d == 10 {
+                    break;
+                }
+                if d == 92 && i + 1 < source.len {
+                    i = i + 2;
+                    col = col + 2;
+                    continue;
+                }
+                if d == 34 {
+                    i = i + 1;
+                    col = col + 1;
+                    closed = true;
+                    break;
+                }
+                i = i + 1;
+                col = col + 1;
+            }
+            if !closed {
+                event.start = start;
+                event.len = i - start;
+                return -2;
+            }
+            tag = 3;
+            token_start = start;
+            token_len = i - start;
+            token_col = start_col;
+            break;
+        }
+        if is_symbol_byte(c) {
+            let start: usize = i;
+            let start_col: usize = col;
+            var len: usize = 1;
+            if i + 1 < source.len && is_two_byte_symbol(c, source[i + 1]) {
+                len = 2;
+            }
+            i = i + len;
+            col = col + len;
+            tag = 4;
+            token_start = start;
+            token_len = len;
+            token_col = start_col;
+            break;
+        }
+        event.start = i;
+        event.len = 1;
+        return -1;
+    }
+    if tag == 5 {
+        token_start = i;
+        token_col = col;
+    }
+    event.tag = tag;
+    event.start = token_start;
+    event.len = token_len;
+    event.line = line;
+    event.col = token_col;
+    cursor.next = i;
+    cursor.line = line;
+    cursor.col = col;
+    return 0;
+}
+
+fn lex_store_word(out: &mut [u8], offset: usize, value: u32) {
+    out[offset] = (value & 255) as u8;
+    out[offset + 1] = ((value >> 8) & 255) as u8;
+    out[offset + 2] = ((value >> 16) & 255) as u8;
+    out[offset + 3] = (value >> 24) as u8;
+}
+
+// Writes 20-byte little-endian records (tag,start,len,line,col) for one
+// immutable source. A positive count (including EOF) commits that prefix.
+// On failure discard the tape; complete earlier records may have changed.
+// -1 unexpected byte, -2 unterminated string, -3 unterminated comment,
+// -4 insufficient tape, -5 source over 64 KiB, -6 error buffer under 8.
+// For -1..-4 only, issue[0..8] records start and len as little-endian u32.
+fn dt_u32(b:&[u8],at:usize) u32 {
+    return (b[at] as u32)|((b[at+1] as u32)<<8)|((b[at+2] as u32)<<16)|((b[at+3] as u32)<<24);
+}
+fn dt_word(s:&[u8],e:&LexEvent,w:&[u8]) bool {
+    if e.tag>1||e.len!=w.len{return false;}
+    var i:usize=0;
+    while i<w.len{if s[e.start+i]!=w[i]{return false;}i=i+1;}
+    return true;
+}
+fn dt_symbol(s:&[u8],e:&LexEvent,c:u8) bool {
+    return e.tag==4&&e.len==1&&s[e.start]==c;
+}
+fn dt_pop(s:&[u8],c:&mut LexCursor,e:&mut LexEvent) bool {
+    return next_lex_event(s,c,e)==0;
+}
+// The frontend reserves every primitive type spelling in the record
+// namespace, including scalars this narrow pass does not yet accept.
+fn dt_primitive(s:&[u8],e:&LexEvent) u32 {
+    if dt_word(s,e,"u8"){return 1;}
+    if dt_word(s,e,"i32"){return 2;}
+    if dt_word(s,e,"u32"){return 3;}
+    if dt_word(s,e,"usize"){return 4;}
+    if dt_word(s,e,"bool"){return 5;}
+    if dt_word(s,e,"i8")||dt_word(s,e,"i16")||dt_word(s,e,"i64")
+        ||dt_word(s,e,"u16")||dt_word(s,e,"u64"){return 255;}
+    return 0;
+}
+fn pk_punct(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,p:u8) bool {
+    return dt_symbol(s,e,p)&&dt_pop(s,c,e);
+}
+fn pk_word(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,w:&[u8]) bool {
+    return dt_word(s,e,w)&&dt_pop(s,c,e);
+}
+struct SBNum { bits:usize }
+fn sb_lit(s:&[u8],e:&LexEvent,k:u32,neg:bool,n:&mut SBNum) bool {
+    if e.tag!=2||e.len==0||e.len>20||(neg&&k!=2){return false;}
+    let hi:usize=4294967295;
+    var max:usize=(hi<<32)|hi;
+    if k==1{max=255;}if k==3{max=hi;}
+    if k==2{max=2147483647;if neg{max=max+1;}}
+    var i:usize=0;var rad:usize=10;
+    if e.len>=2&&s[e.start]==48&&(s[e.start+1]==120||s[e.start+1]==88){
+        i=2;rad=16;
+    }
+    if i==e.len{return false;}
+    var v:usize=0;
+    while i<e.len{
+        let b:u8=s[e.start+i];var d:usize=16;
+        if b>=48&&b<=57{d=(b-48) as usize;}
+        if b>=65&&b<=70{d=(b-55) as usize;}
+        if b>=97&&b<=102{d=(b-87) as usize;}
+        if d>=rad||v>(max-d)/rad{return false;}
+        v=v*rad+d;i=i+1;
+    }
+    if neg{v=(4294967296-v)&hi;}
+    n.bits=v;return true;
+}
+// Bounded generic record/byte-slice updater from typed LDT1 declarations.
+fn hx_nibble(c:u8) u8 {
+    if c>=97{return c-87;}return c-48;
+}
+fn hx_hex(out:&mut [u8],at:usize,s:&[u8]) {
+    var i:usize=0;while i<s.len/2{out[at+i]=hx_nibble(s[i*2])*16+hx_nibble(s[i*2+1]);i=i+1;}
+}
+fn hx_phdr(out:&mut [u8],at:usize,file:u32,va:u32,flag:u32,size:u32) {
+    lex_store_word(out,at,1);lex_store_word(out,at+4,flag);
+    lex_store_word(out,at+8,file);lex_store_word(out,at+16,va);lex_store_word(out,at+24,va);
+    lex_store_word(out,at+32,size);lex_store_word(out,at+40,size);lex_store_word(out,at+48,4096);
+}
+fn gd_m(m:usize) usize {return 64+m*4096;}
+fn gd_im(m:usize,i:usize) usize {return gd_m(m)+64+i*120;}
+fn gd_fn(m:usize,i:usize) usize {return gd_m(m)+1024+i*144;}
+fn gd_w(t:&[u8],p:usize) usize {return dt_u32(t,p) as usize;}
+fn gd_id(s:&[u8],e:&LexEvent) bool{
+    return e.tag==0&&e.len>0&&e.len<=32&&dt_primitive(s,e)==0
+        &&!dt_word(s,e,"module")&&!dt_word(s,e,"as");
+}
+fn gd_put(t:&mut [u8],p:usize,s:&[u8],e:&LexEvent) {
+    lex_store_word(t,p,e.len as u32);
+    var i:usize=0;while i<e.len{t[p+4+i]=s[e.start+i];i=i+1;}
+}
+fn gd_cmp(t:&[u8],a:usize,b:usize) i32 {
+    let x:usize=gd_w(t,a);let y:usize=gd_w(t,b);
+    var i:usize=0;
+    while i<x&&i<y{
+        let l:u8=t[a+4+i];let r:u8=t[b+4+i];
+        if l<r{return -1;}if l>r{return 1;}i=i+1;
+    }
+    if x<y{return -1;}if x>y{return 1;}return 0;
+}
+fn gd_match(t:&[u8],p:usize,k:&[u8]) bool{
+    if gd_w(t,p)!=k.len{return false;}
+    var i:usize=0;while i<k.len{if t[p+4+i]!=k[i]{return false;}i=i+1;}
+    return true;
+}
+fn gd_copy(t:&[u8],p:usize,out:&mut [u8],q:usize){
+    let n:usize=gd_w(t,p);lex_store_word(out,q,n as u32);
+    var i:usize=0;
+    while i<32{if i<n{out[q+4+i]=t[p+4+i];}else{out[q+4+i]=0;}i=i+1;}
+}
+fn gd_tok(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],p:usize) bool{
+    if !gd_id(s,e){return false;}
+    gd_put(t,p,s,e);return dt_pop(s,c,e);
+}
+fn gd_import(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],p:usize) bool {
+    if !pk_word(s,c,e,"use")||!gd_tok(s,c,e,t,p)||e.tag!=4||e.len!=2
+        ||s[e.start]!=58||s[e.start+1]!=58||!dt_pop(s,c,e)||!gd_id(s,e){return false;}
+    gd_put(t,p+36,s,e);gd_put(t,p+72,s,e);
+    if !dt_pop(s,c,e){return false;}
+    if dt_word(s,e,"as"){
+        if !dt_pop(s,c,e)||!gd_tok(s,c,e,t,p+72){return false;}
+    }
+    return pk_punct(s,c,e,59);
+}
+fn gd_ref(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],p:usize) bool {
+    return gd_tok(s,c,e,t,p)&&pk_punct(s,c,e,40)&&pk_punct(s,c,e,41);
+}
+fn gd_def(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],p:usize) bool {
+    var export:u32=0;
+    if dt_word(s,e,"pub"){if !dt_pop(s,c,e){return false;}export=1;}
+    if !pk_word(s,c,e,"fn")||!gd_tok(s,c,e,t,p)
+        ||!pk_punct(s,c,e,40)||!pk_punct(s,c,e,41)||!pk_word(s,c,e,"i32")
+        ||!pk_punct(s,c,e,123)||!pk_word(s,c,e,"return"){return false;}
+    lex_store_word(t,p+36,export);
+    if gd_id(s,e){
+        if !gd_ref(s,c,e,t,p+60){return false;}
+        var shape:u32=2;
+        if dt_symbol(s,e,43){
+            if !dt_pop(s,c,e)||!gd_ref(s,c,e,t,p+96){return false;}
+            shape=3;
+        }
+        lex_store_word(t,p+40,shape);
+    }else{
+        let neg:bool=dt_symbol(s,e,45);
+        if neg&&!dt_pop(s,c,e){return false;}
+        var bits:SBNum=SBNum{bits:0};
+        if !sb_lit(s,e,2,neg,&mut bits)||!dt_pop(s,c,e){return false;}
+        lex_store_word(t,p+40,1);lex_store_word(t,p+44,bits.bits as u32);
+    }
+    return pk_punct(s,c,e,59)&&pk_punct(s,c,e,125);
+}
+fn gd_parse(s:&[u8],t:&mut [u8],m:usize) i32 {
+    if s.len==0||s.len>65536{return -1;}
+    let b:usize=gd_m(m);
+    var c:LexCursor=LexCursor{next:0,line:1,col:1};
+    var e:LexEvent=LexEvent{tag:0,start:0,len:0,line:0,col:0};
+    if !dt_pop(s,&mut c,&mut e)||!pk_word(s,&mut c,&mut e,"module")
+        ||!gd_tok(s,&mut c,&mut e,t,b)||!pk_punct(s,&mut c,&mut e,59){return -1;}
+    var n:usize=0;
+    while dt_word(s,&e,"use"){
+        if n==8||!gd_import(s,&mut c,&mut e,t,gd_im(m,n)){return -1;}
+        n=n+1;
+    }
+    lex_store_word(t,b+36,n as u32);
+    n=0;
+    while e.tag!=5{
+        let p:usize=gd_fn(m,n);
+        if n==16||!gd_def(s,&mut c,&mut e,t,p){return -1;}
+        var i:usize=0;
+        while i<n{if gd_cmp(t,p,gd_fn(m,i))==0{return -3;}i=i+1;}
+        n=n+1;
+    }
+    if n==0{return -1;}
+    lex_store_word(t,b+40,n as u32);return 0;
+}
+fn gd_named_module(t:&[u8],p:usize) i32 {
+    var m:usize=0;while m<3{if gd_cmp(t,p,gd_m(m))==0{return m as i32;}m=m+1;}return -1;
+}
+fn gd_named_fn(t:&[u8],m:usize,p:usize) i32 {
+    var i:usize=0;while i<gd_w(t,gd_m(m)+40){
+        if gd_cmp(t,p,gd_fn(m,i))==0{return i as i32;}i=i+1;
+    }
+    return -1;
+}
+fn gd_imports(t:&mut [u8],m:usize) i32 {
+    let row:usize=gd_m(m);
+    var i:usize=0;var mask:usize=0;
+    let n:usize=gd_w(t,row+36);
+    while i<n{
+        let p:usize=gd_im(m,i);
+        let target:i32=gd_named_module(t,p);
+        if target<0{return -5;}
+        let v:usize=target as usize;
+        let sym:i32=gd_named_fn(t,v,p+36);
+        if sym<0||gd_w(t,gd_fn(v,sym as usize)+36)!=1{return -5;}
+        var j:usize=0;
+        while j<i{
+            let prior:usize=gd_im(m,j);
+            if gd_cmp(t,p,prior)==0&&gd_cmp(t,p+36,prior+36)==0{return -3;}
+            if gd_cmp(t,p+72,prior+72)==0{return -4;}
+            j=j+1;
+        }
+        if gd_named_fn(t,m,p+72)>=0{return -4;}
+        lex_store_word(t,p+108,v as u32);lex_store_word(t,p+112,sym as u32);
+        mask=mask|(1<<v);i=i+1;
+    }
+    lex_store_word(t,row+44,mask as u32);
+    return 0;
+}
+fn gd_topology(t:&mut [u8]) i32 {
+    // Edges are dependent -> prerequisite. Remove one ready module,
+    // choosing smallest raw name at each tie. A residual edge cycle
+    // has no ready module, including a self-bound existing export.
+    var done:usize=0;var rank:usize=0;var ordinal:usize=0;
+    while rank<3{
+        var best:usize=3;var v:usize=0;
+        while v<3{
+            if (done&(1<<v))==0&&(gd_w(t,gd_m(v)+44)&done)==gd_w(t,gd_m(v)+44){
+                if best==3||gd_cmp(t,gd_m(v),gd_m(best))<0{best=v;}
+            }
+            v=v+1;
+        }
+        if best==3{return -6;}
+        lex_store_word(t,rank*4,best as u32);lex_store_word(t,gd_m(best)+48,rank as u32);
+        lex_store_word(t,gd_m(best)+52,ordinal as u32);
+        var j:usize=0;
+        while j<gd_w(t,gd_m(best)+40){
+            lex_store_word(t,gd_fn(best,j)+132,ordinal as u32);
+            ordinal=ordinal+1;j=j+1;
+        }
+        done=done|(1<<best);rank=rank+1;
+    }
+    lex_store_word(t,12,ordinal as u32);
+    return 0;
+}
+fn gd_bind_call(t:&[u8],m:usize,q:usize) i32 {
+    var i:usize=0;
+    while i<gd_w(t,gd_m(m)+36){
+        let row:usize=gd_im(m,i);
+        if gd_cmp(t,q,row+72)==0{
+            let owner:usize=gd_w(t,row+108);let local:usize=gd_w(t,row+112);
+            if owner>=3||local>=gd_w(t,gd_m(owner)+40){return -1;}
+            return gd_w(t,gd_fn(owner,local)+132) as i32;
+        }
+        i=i+1;
+    }
+    return -1;
+}
+fn gd_bodies(t:&mut [u8]) i32 {
+    var m:usize=0;var main:usize=100;
+    while m<3{
+        var i:usize=0;
+        while i<gd_w(t,gd_m(m)+40){
+            let d:usize=gd_fn(m,i);let shape:usize=gd_w(t,d+40);
+            let id:usize=gd_w(t,d+132);
+            if gd_match(t,d,"main"){
+                if m!=0||gd_w(t,d+36)!=0{return -1;}main=id;
+            }
+            if shape>=2{
+                let a:i32=gd_bind_call(t,m,d+60);
+                if a<0||(a as usize)>=id{return -5;}
+                lex_store_word(t,d+48,a as u32);
+                if shape==3{
+                    let b:i32=gd_bind_call(t,m,d+96);
+                    if b<0||(b as usize)>=id{return -5;}
+                    lex_store_word(t,d+52,b as u32);
+                }
+            }
+            i=i+1;
+        }
+        m=m+1;
+    }
+    if main>=gd_w(t,12){return -1;}
+    lex_store_word(t,16,main as u32);return 0;
+}
+fn gd_plan(root:&[u8],a:&[u8],b:&[u8],t:&mut [u8]) i32 {
+    if t.len<12352{return -7;}
+    let q:i32=gd_parse(root,t,0);if q!=0{return q;}
+    let r:i32=gd_parse(a,t,1);if r!=0{return r;}
+    let z:i32=gd_parse(b,t,2);if z!=0{return z;}
+    if gd_cmp(t,gd_m(0),gd_m(1))==0||gd_cmp(t,gd_m(0),gd_m(2))==0
+        ||gd_cmp(t,gd_m(1),gd_m(2))==0{return -2;}
+    var m:usize=0;
+    while m<3{let w:i32=gd_imports(t,m);if w!=0{return w;}m=m+1;}
+    let order:i32=gd_topology(t);if order!=0{return order;}
+    return gd_bodies(t);
+}
+fn gd_ledger(t:&[u8],out:&mut [u8]) i32 {
+    var ni:usize=0;var i:usize=0;
+    while i<3{ni=ni+gd_w(t,gd_m(i)+36);i=i+1;}
+    let nf:usize=gd_w(t,12);let size:usize=24+3*52+nf*60+ni*48;
+    if out.len<size{return -7;}
+    lex_store_word(out,0,0x314c4447);lex_store_word(out,4,1);lex_store_word(out,8,3);
+    lex_store_word(out,12,gd_w(t,gd_m(0)+48) as u32);lex_store_word(out,16,nf as u32);
+    lex_store_word(out,20,ni as u32);
+    var at:usize=24;var fa:usize=180;var ia:usize=180+nf*60;
+    i=0;
+    while i<3{
+        let m:usize=gd_w(t,i*4);let mb:usize=gd_m(m);
+        gd_copy(t,mb,out,at);lex_store_word(out,at+36,gd_w(t,mb+52) as u32);
+        let fnn:usize=gd_w(t,mb+40);let inn:usize=gd_w(t,mb+36);
+        lex_store_word(out,at+40,fnn as u32);lex_store_word(out,at+44,inn as u32);
+        var j:usize=0;var mask:usize=0;
+        while j<inn{
+            let ir:usize=gd_im(m,j);
+            let owner:usize=gd_w(t,ir+108);let dest:usize=gd_w(t,ir+112);
+            let rank:usize=gd_w(t,gd_m(owner)+48);
+            mask=mask|(1<<rank);
+            gd_copy(t,ir+72,out,ia);lex_store_word(out,ia+36,i as u32);
+            lex_store_word(out,ia+40,rank as u32);
+            lex_store_word(out,ia+44,gd_w(t,gd_fn(owner,dest)+132) as u32);
+            ia=ia+48;j=j+1;
+        }
+        lex_store_word(out,at+48,mask as u32);
+        j=0;
+        while j<fnn{
+            let dr:usize=gd_fn(m,j);let shape:usize=gd_w(t,dr+40);
+            gd_copy(t,dr,out,fa);lex_store_word(out,fa+36,i as u32);
+            lex_store_word(out,fa+40,gd_w(t,dr+36) as u32);lex_store_word(out,fa+44,shape as u32);
+            var literal:u32=0;if shape==1{literal=dt_u32(t,dr+44);}
+            lex_store_word(out,fa+48,literal);
+            var callee:u32=4294967295;var right:u32=4294967295;
+            if shape>=2{callee=dt_u32(t,dr+48);}
+            if shape==3{right=dt_u32(t,dr+52);}
+            lex_store_word(out,fa+52,callee);lex_store_word(out,fa+56,right);fa=fa+60;j=j+1;
+        }
+        at=at+52;i=i+1;
+    }
+    return size as i32;
+}
+fn gd_disp(dst:usize,field:usize) u32 {
+    // Fixed 48-byte cells, maximum 48 functions and two ELF segments:
+    // all differences here are within signed i32 by construction.
+    return (((dst as i64)-((field+4) as i64)) as i32) as u32;
+}
+fn gd_target(id:usize) usize {return 224+id*48;}
+fn gd_emit(t:&[u8],o:&mut [u8]) i32 {
+    let size:usize=gd_target(gd_w(t,12));
+    if o.len<size{return -7;}
+    var k:usize=0;while k<size{o[k]=0;k=k+1;}
+    hx_hex(o,0,"7f454c4602010100");hx_hex(o,16,"02003e0001000000");
+    lex_store_word(o,24,0x4000b0);lex_store_word(o,32,64);hx_hex(o,52,"400038000200");
+    hx_phdr(o,64,0,0x400000,5,size as u32);
+    lex_store_word(o,120,0x6474e551);lex_store_word(o,124,6);lex_store_word(o,168,16);
+    // _start: call main. Preserve valid uint8 Linux exit values, reject
+    // negative/too large results as status 101. All cells have NX stack.
+    hx_hex(o,176,"4883e4f0e8000000003dff000000770b89c7b83c0000000f");
+    hx_hex(o,200,"050f0bbf65000000b83c0000000f050f0b");
+    lex_store_word(o,181,gd_disp(gd_target(gd_w(t,16)),181));
+    var i:usize=176+41;while i<224{o[i]=144;i=i+1;}
+    i=0;
+    while i<3{
+        let m:usize=gd_w(t,i*4);var j:usize=0;
+        while j<gd_w(t,gd_m(m)+40){
+            let p:usize=gd_fn(m,j);let shape:usize=gd_w(t,p+40);
+            let pos:usize=gd_target(gd_w(t,p+132));
+            var b:usize=0;while b<48{o[pos+b]=144;b=b+1;}
+            if shape==1{
+                o[pos]=184;lex_store_word(o,pos+1,dt_u32(t,p+44));o[pos+5]=195;
+            }else{
+                if shape==2{
+                    o[pos]=233;
+                    lex_store_word(o,pos+1,gd_disp(gd_target(gd_w(t,p+48)),pos+1));
+                }else{
+                    // RBX saved; two aligned SysV calls; JO to the real
+                    // bounded overflow syscall. No nested generated
+                    // recursion: a resolved callee is strictly earlier.
+                    hx_hex(o,pos,"53e80000000089c3e80000000001d870035bc390bf650000");
+                    hx_hex(o,pos+24,"00b83c0000000f050f0b");
+                    lex_store_word(o,pos+2,gd_disp(gd_target(gd_w(t,p+48)),pos+2));
+                    lex_store_word(o,pos+9,gd_disp(gd_target(gd_w(t,p+52)),pos+9));
+                }
+            }
+            j=j+1;
+        }
+        i=i+1;
+    }
+    return size as i32;
+}
+
+
+// Pure byte-slice entry. All slices in the designated caller are disjoint.
+// Ledger and ELF capacities are the maximum of the old bounded GDL1 profile.
+// Nonnegative packed lengths: ledger_count * 8192 + candidate_count.
+fn lower_project_once(r:&[u8],a:&[u8],b:&[u8],t:&mut [u8],g:&mut [u8],o:&mut [u8]) i32 {
+    if t.len<12352 || g.len<4212 || o.len<2528{return -7;}
+    let state:i32=gd_plan(r,a,b,t);
+    if state!=0{return state;}
+    let ledger:i32=gd_ledger(t,g);
+    let candidate:i32=gd_emit(t,o);
+    return ledger*8192+candidate;
+}
+
+// Binding-only entry for the unchanged private seed stdio construction ABI.
+// Its dummy sources are empty and cannot produce data. The actual checked
+// framed transport calls lower_project_once with six distinct slices.
+pub fn compile_standalone(s:&[u8],t:&mut [u8],o:&mut [u8]) i32 {
+    if s.len==0{return lower_project_once(s,s,s,t,o,o);}
+    return -1;
+}
