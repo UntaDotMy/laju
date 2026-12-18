@@ -1,0 +1,90 @@
+// Real native witness using shared buffer, string and i32 token writers.
+fn jo_put(at:i32,x:i32) i32 {return std::bootstrap_workspace_write(at,x);}
+fn put_demo_word(at:i32,n:i32) i32 {
+    var v:i32=n;
+    var i:i32=0;
+    var s:i32=0;
+    while i<4 {
+        s=jo_put(at+i,v-(v/256)*256);
+        v=v/256;
+        i=i+1;
+    }
+    return s;
+}
+fn jo_lens(used:i32,n:i32) i32 {
+    var s:i32=put_demo_word(36,used);
+    s=put_demo_word(48,n);
+    return s;
+}
+fn jo_punct(c:i32,used:i32) i32 {
+    var s:i32=if used>=0 {jo_put(650,c)} else {0};
+    s=if used>=0 {jo_lens(used,1)} else {s};
+    return if used>=0 {utf8_append(32)} else {used};
+}
+fn jo_key(which:i32,used:i32) i32 {
+    var s:i32=0;
+    var n:i32=3;
+    var k:i32=0;
+    while (if which==1 {if k==0 {1} else {0}} else {0})==1 {
+        s=jo_put(650,109);s=jo_put(651,105);s=jo_put(652,110);
+        k=1;
+    }
+    while (if which==2 {if k==0 {1} else {0}} else {0})==1 {
+        s=jo_put(650,109);s=jo_put(651,97);s=jo_put(652,120);
+        k=1;
+    }
+    while (if which==3 {if k==0 {1} else {0}} else {0})==1 {
+        s=jo_put(650,122);s=jo_put(651,101);s=jo_put(652,114);s=jo_put(653,111);
+        n=4;
+        k=1;
+    }
+    while k==0 {
+        s=jo_put(650,110);s=jo_put(651,111);s=jo_put(652,116);s=jo_put(653,101);
+        n=4;
+        k=1;
+    }
+    s=if used>=0 {jo_lens(used,n)} else {0};
+    return if used>=0 {json_append_string(32)} else {used};
+}
+fn jo_number(value:i32,used:i32) i32 {
+    var s:i32=if used>=0 {jo_lens(used,0)} else {0};
+    return if used>=0 {json_append_i32(32,value)} else {used};
+}
+fn jo_note(used:i32) i32 {
+    var s:i32=jo_put(650,107);s=jo_put(651,111);s=jo_put(652,112);s=jo_put(653,105);
+    s=jo_put(654,32);s=jo_put(655,226);s=jo_put(656,152);s=jo_put(657,149);s=jo_put(658,10);
+    s=if used>=0 {jo_lens(used,9)} else {s};
+    return if used>=0 {json_append_string(32)} else {used};
+}
+fn main() i32 {
+    var p:i32=put_demo_word(32,256);
+    var used:i32=0;
+    var i:i32=0;
+    var s:i32=0;
+    p=put_demo_word(40,160);
+    p=put_demo_word(44,650);
+    used=jo_punct(123,used);
+    used=jo_key(1,used);
+    used=jo_punct(58,used);
+    used=jo_number(0-2147483647-1,used);
+    used=jo_punct(44,used);
+    used=jo_key(2,used);
+    used=jo_punct(58,used);
+    used=jo_number(2147483647,used);
+    used=jo_punct(44,used);
+    used=jo_key(3,used);
+    used=jo_punct(58,used);
+    used=jo_number(0,used);
+    used=jo_punct(44,used);
+    used=jo_key(4,used);
+    used=jo_punct(58,used);
+    used=jo_note(used);
+    used=jo_punct(125,used);
+    s=if used<0 {65} else {0};
+    while i<used {
+        s=if s==0 {std::write_stdout_byte_buffered(std::bootstrap_workspace_read(256+i))} else {s};
+        i=i+1;
+    }
+    s=if s==0 {std::flush_stdout()} else {s};
+    return if s==0 {0} else {74};
+}
