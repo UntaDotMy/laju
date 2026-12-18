@@ -1,0 +1,1006 @@
+fn ws_read(at:i32) i32 { return std::bootstrap_workspace_read(at); }
+fn ws_write(at:i32, value:i32) i32 { return std::bootstrap_workspace_write(at,value); }
+fn low_byte(value:i32) i32 { return value - (value / 256) * 256; }
+fn read16(at:i32) i32 { return ws_read(at) + ws_read(at + 1) * 256; }
+fn read32(at:i32) i32 { return read16(at) + read16(at + 2) * 65536; }
+fn store16(at:i32, value:i32) i32 {
+    var result:i32=ws_write(at,low_byte(value));
+    return ws_write(at+1,value/256);
+}
+fn store32(at:i32, value:i32) i32 {
+    var result:i32=store16(at,value-(value/65536)*65536);
+    return store16(at+2,value/65536);
+}
+fn collect() i32 {
+    var n:i32=0;
+    var b:i32=std::read_stdin_byte_buffered();
+    var status:i32=0;
+    while b >= 0 {
+        status=if n<65536 {ws_write(n,b)} else {65};
+        n=if status==0 {n+1} else {n};
+        b=if status==0 {std::read_stdin_byte_buffered()} else {0-3};
+    }
+    return if b==(0-1) { n } else { 0-1 };
+}
+fn source_byte(p:i32) i32 {
+    return if p>=0 { if p<read32(126016) {ws_read(p)} else {0-1} } else {0-1};
+}
+fn alpha(c:i32) i32 {
+    return if c<65 {0} else {
+        if c<=90 {1} else {if c==95 {1} else {if c<97 {0} else {if c<=122 {1} else {0}}}}
+    };
+}
+fn digit(c:i32) i32 { return if c<48 {0} else {if c<=57 {1} else {0}}; }
+fn hexdigit(c:i32) i32 {
+    return if digit(c)==1 {1} else {
+        if c<65 {0} else {if c<=70 {1} else {if c<97 {0} else {if c<=102 {1} else {0}}}}
+    };
+}
+fn line_end(start:i32) i32 {
+    var i:i32=start;
+    var c:i32=source_byte(i);
+    while c>=0 {
+        i=if c==10 {i} else {i+1};
+        c=if c==10 {0-1} else {source_byte(i)};
+    }
+    return i;
+}
+fn block_end(start:i32) i32 {
+    var i:i32=start;
+    var live:i32=1;
+    var c:i32=0;
+    while live==1 {
+        c=source_byte(i);
+        live=if c<0 {0-1} else {if c==42 {if source_byte(i+1)==47 {0} else {1}} else {1}};
+        i=if live==0 {i+2} else {i+1};
+    }
+    return if live==0 {i} else {0-1};
+}
+fn skip_trivia(start:i32) i32 {
+    var p:i32=start;
+    var c:i32=source_byte(p);
+    var k:i32=1;
+    while k>0 {
+        k=if c==32 {1} else {if c==9 {1} else {if c==10 {1} else {
+            if c==13 {1} else {if c==47 {
+                if source_byte(p+1)==47 {2} else {if source_byte(p+1)==42 {3} else {0}}
+            } else {0}}
+        }}};
+        p=if k==1 {p+1} else {if k==2 {line_end(p+2)} else {if k==3 {block_end(p+2)} else {p}}};
+        c=if k>0 {source_byte(p)} else {0-1};
+        k=if c<0 {0} else {k};
+    }
+    return p;
+}
+fn name_end(start:i32) i32 {
+    var p:i32=start;
+    var c:i32=source_byte(p);
+    while c>=0 {
+        c=if alpha(c)==1 {1} else {digit(c)};
+        p=if c==1 {p+1} else {p};
+        c=if c==1 {source_byte(p)} else {0-1};
+    }
+    return p;
+}
+fn num_char(c:i32, hexmode:i32) i32 {
+    return if c==95 {1} else {if hexmode==1 {hexdigit(c)} else {digit(c)}};
+}
+fn number_end(start:i32) i32 {
+    var m:i32=if source_byte(start)==48 {
+       if source_byte(start+1)==120 {1} else {if source_byte(start+1)==88 {1} else {0}}
+    } else {0};
+    var p:i32=start+m*2;
+    while num_char(source_byte(p),m)==1 {p=p+1;}
+    return if m==1 {p} else {name_end(p)};
+}
+fn string_end(start:i32) i32 {
+    var p:i32=start+1;
+    var live:i32=1;
+    var c:i32=0;
+    while live==1 {
+        c=source_byte(p);
+        live=if c==34 {0} else {if c==10 {0-1} else {if c<0 {0-1} else {1}}};
+        p=if live==1 {if c==92 {p+2} else {p+1}} else {p+1};
+    }
+    return if live==0 {p} else {0-1};
+}
+fn word_bits(start:i32, len:i32) i32 {
+    var i:i32=0;
+    var w:i32=0;
+    while i<len {
+        w=w*128+source_byte(start+i);
+        i=i+1;
+    }
+    return w;
+}
+fn name_kind(p:i32,n:i32) i32 {
+    var w:i32=if n<4 {n} else {4};
+    var first:i32=if n<=8 {word_bits(p,w)} else {0};
+    var tail:i32=if n>4 {if n<=8 {word_bits(p+4,n-4)} else {0}} else {0};
+    return if n==2 { if first==15032 { 10 } else { if first==13550 { 9 } else { if first==13542 { 9 } else { if first==13496 { 15 } else { if first==13166 { 6 } else { if first==12531 { 9 } else { 1 } } } } } } } else { if n==3 { if first==1945842 { 9 } else { if first==1931749 { 9 } else { if first==1923892 { 15 } else { if first==1923506 { 12 } else { if first==1923254 { 15 } else { if first==1850082 { 5 } else { if first==1800948 { 8 } else { if first==1782516 { 9 } else { if first==1727284 { 15 } else { if first==1726898 { 11 } else { if first==1726646 { 15 } else { if first==1685490 { 9 } else { 1 } } } } } } } } } } } } } else { if n==4 { if first==245152485 { 9 } else { if first==213629677 { 9 } else { if first==213596645 { 9 } else { if first==207353836 { 14 } else { 1 } } } } } else { if n==5 { if first==251278572 { if tail==101 { 9 } else { 1 } } else { if first==247264506 { if tail==101 { 13 } else { 1 } } else { if first==230193763 { if tail==104 { 9 } else { 1 } } else { if first==215512691 { if tail==101 { 9 } else { 1 } } else { if first==209450867 { if tail==116 { 9 } else { 1 } } else { if first==207401697 { if tail==107 { 9 } else { 1 } } else { 1 } } } } } } } else { if n==6 { if first==247183841 { if tail==13157 { 9 } else { 1 } } else { if first==243087733 { if tail==12788 { 7 } else { 1 } } else { if first==240745077 { if tail==14702 { 9 } else { 1 } } else { 1 } } } } else { if n==8 { if first==209450868 { if tail==222018277 { 9 } else { 1 } } else { 1 } } else { 1 } } } } } };
+}
+fn symbol(c:i32) i32 {
+    return if c==40 { 1 } else { if c==41 { 1 } else { if c==123 { 1 } else { if c==125 { 1 } else { if c==91 { 1 } else { if c==93 { 1 } else { if c==60 { 1 } else { if c==62 { 1 } else { if c==58 { 1 } else { if c==59 { 1 } else { if c==44 { 1 } else { if c==46 { 1 } else { if c==61 { 1 } else { if c==43 { 1 } else { if c==45 { 1 } else { if c==42 { 1 } else { if c==47 { 1 } else { if c==37 { 1 } else { if c==33 { 1 } else { if c==38 { 1 } else { if c==124 { 1 } else { if c==94 { 1 } else { if c==126 { 1 } else { if c==63 { 1 } else { 0 } } } } } } } } } } } } } } } } } } } } } } } };
+}
+fn pair(a:i32,b:i32) i32 {
+    // Two-character punctuation is ASCII. Without this bound, a high
+    // right-hand byte carries into the left digit of the packed key.
+    var key:i32=if b<0 {0-1} else {if b<128 {a*128+b} else {0-1}};
+    return if key==7869 { 1 } else { if key==7870 { 1 } else { if key==4285 { 1 } else { if key==7741 { 1 } else { if key==7997 { 1 } else { if key==4902 { 1 } else { if key==15996 { 1 } else { if key==5822 { 1 } else { if key==5821 { 1 } else { if key==7482 { 1 } else { if key==5934 { 1 } else { if key==5565 { 1 } else { if key==5437 { 1 } else { if key==6077 { 1 } else { 0 } } } } } } } } } } } } } };
+}
+fn scan_at(p:i32) i32 {
+    // Private token tags: name=1, number=2, string=3, multi-char symbol=4,
+    // pub/fn/struct/mut=5..8, other keyword=9, primitive codes=10..15.
+    // Single-character punctuation is its own ASCII byte code.
+    var c:i32=source_byte(p);
+    var end0:i32=p+1;
+    var tag:i32=0;
+    tag=if alpha(c)==1 {1} else {
+        if digit(c)==1 {2} else {if c==34 {3} else {if symbol(c)==1 {c} else {0}}}
+    };
+    end0=if tag==1 {name_end(p)} else {
+        if tag==2 {number_end(p)} else {if tag==3 {string_end(p)} else {p+1}}
+    };
+    tag=if tag==1 {name_kind(p,end0-p)} else {tag};
+    tag=if tag>=32 {if pair(c,source_byte(p+1))==1 {4} else {tag}} else {tag};
+    end0=if tag==4 {p+2} else {end0};
+    return if tag==0 {0-1} else {if end0<0 {0-1} else {tag*131072+end0}};
+}
+fn tokenize(len:i32) i32 {
+    var p:i32=skip_trivia(0);
+    var n:i32=0;
+    var packed:i32=0;
+    var tag:i32=0;
+    var end0:i32=0;
+    var at:i32=0;
+    var ok:i32=0;
+    var status:i32=0;
+    while p<len {
+        packed=if p<0 {0-1} else {scan_at(p)};
+        tag=if packed<0 {0} else {packed/131072};
+        end0=if tag==0 {p} else {packed-tag*131072};
+        ok=if tag==0 {0} else {
+            if n>=12096 {0} else {if end0-p>65535 {0} else {if end0>p {1} else {0}}}
+        };
+        at=65536+n*5;
+        status=if ok==1 {ws_write(at,tag)} else {0};
+        status=if ok==1 {store16(at+1,p)} else {0};
+        status=if ok==1 {store16(at+3,end0-p)} else {0};
+        n=if ok==1 {n+1} else {n};
+        p=if ok==1 {skip_trivia(end0)} else {len+1};
+    }
+    status=if p==len {store32(126020,n)} else {0};
+    return if p==len {n} else {0-1};
+}
+fn tk(i:i32) i32 {
+    return if i<0 {0} else {if i<read32(126020) {ws_read(65536+i*5)} else {0}};
+}
+fn tp(i:i32) i32 {return read16(65537+i*5);}
+fn tn(i:i32) i32 {return read16(65539+i*5);}
+fn cursor() i32 {return read32(126024);}
+fn advance() i32 {return store32(126024,cursor()+1);}
+fn eat(want:i32) i32 {
+    var status:i32=0;
+    return if tk(cursor())==want {if advance()==0 {1} else {0}} else {0};
+}
+fn named(code:i32) i32 {
+    return if code==1 {1} else {if code>=10 {if code<=15 {1} else {0}} else {0}};
+}
+fn same_tok(a:i32,b:i32) i32 {
+    var n:i32=tn(a);
+    var p:i32=tp(a);
+    var q:i32=tp(b);
+    var i:i32=0;
+    var same:i32=if n==tn(b) {1} else {0};
+    while i<n {
+        same=if same==1 {if ws_read(p+i)==ws_read(q+i) {1} else {0}} else {0};
+        i=if same==1 {i+1} else {n};
+    }
+    return same;
+}
+fn row_name(tok:i32,row:i32) i32 {
+    var at:i32=126976+row*32;
+    var n:i32=tn(tok);
+    var p:i32=tp(tok);
+    var q:i32=read32(at+4);
+    var i:i32=0;
+    var same:i32=if n==read32(at+8) {1} else {0};
+    while i<n {
+        same=if same==1 {if ws_read(p+i)==ws_read(q+i) {1} else {0}} else {0};
+        i=if same==1 {i+1} else {n};
+    }
+    return same;
+}
+fn duplicate_global(tok:i32,n:i32) i32 {
+    var i:i32=0;
+    var found:i32=0;
+    while i<n {
+        found=row_name(tok,i);
+        i=if found==1 {n} else {i+1};
+    }
+    return found;
+}
+fn record_type(tok:i32,n:i32) i32 {
+    var i:i32=0;
+    var found:i32=0;
+    while i<n {
+        found=if read32(126976+i*32)==1 {if row_name(tok,i)==1 {16+i*2} else {0}} else {0};
+        i=if found==0 {i+1} else {n};
+    }
+    return found;
+}
+fn ref_type(n:i32) i32 {
+    var ignored:i32=advance();
+    var m:i32=if tk(cursor())==8 {1} else {0};
+    var result:i32=0;
+    var status:i32=0;
+    ignored=if m==1 {advance()} else {0};
+    status=if tk(cursor())==91 {1} else {0};
+    result=if status==1 {
+        if eat(91)==1 {if eat(10)==1 {if eat(93)==1 {6+m} else {0}} else {0}} else {0}
+    } else {
+        if named(tk(cursor()))==1 {record_type(cursor(),n)} else {0}
+    };
+    ignored=if status==0 {if result>0 {advance()} else {0}} else {0};
+    return if status==1 {result} else {if result>0 {result+m} else {0}};
+}
+fn read_type(n:i32) i32 {
+    var code:i32=tk(cursor());
+    var ignored:i32=0;
+    var primitive:i32=if code>=10 {if code<=14 {1} else {0}} else {0};
+    ignored=if primitive==1 {advance()} else {0};
+    return if primitive==1 {code-9} else {if code==38 {ref_type(n)} else {0}};
+}
+fn unique_child(tok:i32,count:i32) i32 {
+    var i:i32=0;
+    var found:i32=0;
+    while i<count {
+        found=same_tok(tok,read16(126064+2*i));
+        i=if found==1 {count} else {i+1};
+    }
+    return if found==0 {1} else {0};
+}
+fn read_children(kind:i32,decl_count:i32) i32 {
+    var closing:i32=if kind==1 {125} else {41};
+    var live:i32=1;
+    var count:i32=0;
+    var a:i32=0;
+    var ok:i32=0;
+    var type_code:i32=0;
+    var p:i32=0;
+    var type_start:i32=0;
+    var row:i32=0;
+    while live==1 {
+        a=cursor();
+        p=tk(a);
+        ok=if p==closing {2} else {
+            if count>=32 {0} else {if named(p)==1 {if tn(a)<=128 {unique_child(a,count)} else {0}} else {0}}
+        };
+        p=if ok==1 {if advance()==0 {eat(58)} else {0}} else {0};
+        type_start=if p==1 {if tk(cursor())>0 {tp(cursor())} else {0}} else {0};
+        type_code=if p==1 {read_type(decl_count)} else {0};
+        ok=if ok==1 {
+            if type_code>0 {if kind==1 {if type_code<=5 {1} else {0}} else {1}} else {0}
+        } else {ok};
+        p=if ok==1 {store16(126064+2*count,a)} else {0};
+        // Per-declaration staging: 32 children * 16 bytes, at most 512.
+        row=126192+count*16;
+        p=if ok==1 {store32(row,tp(a))} else {0};
+        p=if ok==1 {store32(row+4,tn(a))} else {0};
+        p=if ok==1 {store32(row+8,type_code)} else {0};
+        p=if ok==1 {store32(row+12,type_start)} else {0};
+        count=if ok==1 {count+1} else {count};
+        live=if ok==2 {if advance()==0 {2} else {0}} else {
+            if ok==1 {if tk(cursor())==closing {1} else {eat(44)}} else {0}
+        };
+    }
+    return if live==2 {count} else {0-1};
+}
+fn close_for(code:i32) i32 {
+    return if code==40 {41} else {if code==91 {93} else {if code==123 {125} else {0}}};
+}
+fn close_token(code:i32) i32 {
+    return if code==41 {1} else {if code==93 {1} else {if code==125 {1} else {0}}};
+}
+fn skip_body() i32 {
+    var ok:i32=eat(123);
+    var depth:i32=if ok==1 {1} else {0};
+    var code:i32=0;
+    var close0:i32=0;
+    var status:i32=if ok==1 {ws_write(126128,125)} else {0};
+    var old:i32=0;
+    while depth>0 {
+        code=tk(cursor());
+        close0=close_for(code);
+        old=depth;
+        ok=if code==0 {0} else {
+            if close0>0 {if depth<64 {1} else {0}} else {
+                if close_token(code)==1 {if ws_read(126128+depth-1)==code {1} else {0}} else {1}
+            }
+        };
+        status=if ok==1 {if close0>0 {ws_write(126128+old,close0)} else {0}} else {0};
+        depth=if ok==1 {if close0>0 {old+1} else {old-close_token(code)}} else {0};
+        status=if ok==1 {advance()} else {0};
+    }
+    return ok;
+}
+fn parse_decl(n:i32,functions:i32) i32 {
+    var start:i32=tp(cursor());
+    var exported:i32=if tk(cursor())==5 {1} else {0};
+    var status:i32=0;
+    var code:i32=0;
+    var kind:i32=0;
+    var name:i32=0;
+    var valid:i32=0;
+    var head:i32=0;
+    var size:i32=0;
+    var result:i32=0;
+    var annotated:i32=0;
+    var end0:i32=0;
+    var at:i32=126976+n*32;
+    status=if exported==1 {advance()} else {0};
+    code=tk(cursor());
+    kind=if code==7 {if exported+functions==0 {1} else {0}} else {if code==6 {2} else {0}};
+    status=if kind>0 {advance()} else {0};
+    name=cursor();
+    valid=if kind==0 {0} else {
+        if named(tk(name))==0 {0} else {
+            if tn(name)>128 {0} else {
+                if kind==1 {if tk(name)==1 {1} else {0}} else {1}
+            }
+        }
+    };
+    valid=if valid==1 {if duplicate_global(name,n)==0 {1} else {0}} else {0};
+    status=if valid==1 {advance()} else {0};
+    head=if tk(cursor())>0 {tp(cursor())} else {0};
+    valid=if valid==1 {if kind==1 {eat(123)} else {eat(40)}} else {0};
+    size=if valid==1 {read_children(kind,n)} else {0-1};
+    valid=if size<0 {0} else {if kind==1 {if size==0 {0} else {1}} else {1}};
+    annotated=if valid==1 {if kind==2 {if tk(cursor())==123 {0} else {1}} else {0}} else {0};
+    result=if annotated==1 {read_type(n)} else {0};
+    // Void is an omitted result, never a failed explicit annotation.
+    valid=if annotated==1 {if result>0 {if result<=5 {1} else {0}} else {0}} else {valid};
+    head=if valid==1 {if kind==2 {if tk(cursor())==123 {tp(cursor())} else {0}} else {head}} else {0};
+    valid=if valid==1 {if kind==2 {skip_body()} else {1}} else {0};
+    end0=if valid==1 {tp(cursor()-1)+tn(cursor()-1)} else {0};
+    status=if valid==1 {store32(at,kind)} else {0};
+    status=if valid==1 {store32(at+4,tp(name))} else {0};
+    status=if valid==1 {store32(at+8,tn(name))} else {0};
+    status=if valid==1 {store32(at+12,start)} else {0};
+    status=if valid==1 {store32(at+16,head)} else {0};
+    status=if valid==1 {store32(at+20,end0)} else {0};
+    status=if valid==1 {store32(at+24,size)} else {0};
+    status=if valid==1 {store32(at+28,result+exported*256)} else {0};
+    return if valid==1 {kind} else {0};
+}
+fn parse_unit(tokens:i32) i32 {
+    var ignored:i32=store32(126024,0);
+    var n:i32=0;
+    var k:i32=0;
+    var fn_seen:i32=0;
+    var run:i32=if tokens>0 {1} else {0};
+    while run==1 {
+        k=if n<128 {parse_decl(n,fn_seen)} else {0};
+        n=if k>0 {n+1} else {n};
+        fn_seen=if k==2 {1} else {fn_seen};
+        run=if k==0 {0} else {if cursor()<tokens {1} else {2}};
+    }
+    return if run==2 {n} else {0-1};
+}
+fn out_region(at:i32,len:i32) i32 {
+    var i:i32=0;
+    var status:i32=0;
+    while i<len {
+        status=std::write_stdout_byte_buffered(ws_read(at+i));
+        i=if status==0 {i+1} else {len};
+    }
+    return status;
+}
+fn child_bytes(decls:i32) i32 {
+    var i:i32=0;
+    var total:i32=0;
+    while i<decls {
+        total=total+16*read32(126976+i*32+24);
+        i=i+1;
+    }
+    return total;
+}
+fn choose_arena(tokens:i32, decls:i32) i32 {
+    var n:i32=child_bytes(decls);
+    var source_end:i32=read32(126016);
+    var token_end:i32=65536+tokens*5;
+    // Do not overlap live source, live token spans, scratch or header rows.
+    return if source_end+n<=65536 {source_end} else {
+        if token_end+n<=126016 {token_end} else {0-1}
+    };
+}
+fn materialize(decls:i32, arena:i32) i32 {
+    var n:i32=0;
+    var i:i32=0;
+    var kind:i32=0;
+    var width:i32=0;
+    var row:i32=0;
+    var at:i32=arena;
+    var seen:i32=0;
+    var limit:i32=arena+child_bytes(decls);
+    var token_end:i32=65536+read32(126020)*5;
+    var ok:i32=if arena>=read32(126016) {
+        if limit<=65536 {1} else {if arena>=token_end {if limit<=126016 {1} else {0}} else {0}}
+    } else {0};
+    var ignored:i32=store32(126024,0);
+    // Rewalk immutable input/tokens with stdout entirely unopened. Keep a
+    // preflight header canary and compare all 32 bytes of every rebuilt row.
+    while n<decls {
+        row=126976+n*32;
+        i=0;
+        while i<32 {
+            ignored=if ok==1 {store32(126704+i,read32(row+i))} else {0};
+            i=i+4;
+        }
+        kind=if ok==1 {parse_decl(n,seen)} else {0};
+        ok=if kind>0 {ok} else {0};
+        i=0;
+        while i<32 {
+            ok=if ok==1 {if read32(row+i)==read32(126704+i) {1} else {0}} else {0};
+            i=i+4;
+        }
+        seen=if kind==2 {1} else {seen};
+        width=16*read32(row+24);
+        ok=if ok==1 {if width<=512 {if at+width<=limit {1} else {0}} else {0}} else {0};
+        i=0;
+        while i<width {
+            ignored=if ok==1 {ws_write(at+i,ws_read(126192+i))} else {0};
+            i=i+1;
+        }
+        at=if ok==1 {at+width} else {at};
+        n=if ok==1 {n+1} else {decls};
+    }
+    return if ok==1 {if at==limit {if cursor()==read32(126020) {1} else {0}} else {0}} else {0};
+}
+// Experimental staged Linux x86-64 SysV readonly scalar leaf lowerer.
+// The token tape and fully materialized LDT1 children are authoritative.
+fn token_at(start:i32) i32 {
+    var lo:i32=0;
+    var hi:i32=read32(126020);
+    var mid:i32=0;
+    var high:i32=0;
+    while lo<hi {
+        mid=lo+(hi-lo)/2;
+        high=if tp(mid)<start {0} else {1};
+        lo=if high==0 {mid+1} else {lo};
+        hi=if high==1 {mid} else {hi};
+    }
+    return if lo<read32(126020) {if tp(lo)==start {lo} else {0-1}} else {0-1};
+}
+fn scalar_width(kind:i32) i32 {
+    return if kind==1 {1} else {if kind==5 {1} else {
+        if kind==2 {4} else {if kind==3 {4} else {if kind==4 {8} else {0}}}
+    }};
+}
+fn code_leaf(at:i32, plan:i32) i32 {
+    var offset:i32=plan/8;
+    var kind:i32=plan-offset*8;
+    var wide:i32=if scalar_width(kind)==4 {0} else {1};
+    var ignored:i32=0;
+    ignored=ws_write(at,if wide==0 {139} else {if kind==4 {72} else {15}});
+    ignored=ws_write(at+1,if wide==0 {135} else {if kind==4 {139} else {182}});
+    ignored=if wide==1 {ws_write(at+2,135)} else {0};
+    ignored=store32(at+2+wide,offset);
+    ignored=if wide==0 {ws_write(at+6,144)} else {0};
+    return ws_write(at+7,195);
+}
+fn resolve_read(row:i32, arena:i32) i32 {
+    var ordinal:i32=(row-126976)/32;
+    var arg:i32=arena+child_bytes(ordinal);
+    var exported:i32=read32(row+28);
+    var ret:i32=low_byte(exported);
+    var sig:i32=if read32(row+24)==1 {read32(arg+8)} else {0};
+    var rid:i32=if sig>=16 {if sig/2*2==sig {(sig-16)/2} else {0-1}} else {0-1};
+    var rec:i32=if rid>=0 {if rid<ordinal {126976+rid*32} else {0}} else {0};
+    var members:i32=if rec>0 {if read32(rec)==1 {read32(rec+24)} else {0}} else {0};
+    var field:i32=if members>0 {arena+child_bytes(rid)} else {0};
+    var t:i32=token_at(read32(row+16));
+    var formal:i32=if sig>0 {token_at(read32(arg))} else {0-1};
+    var i:i32=0;
+    var position:i32=0;
+    var width:i32=0;
+    var valid:i32=0;
+    var result:i32=0-1;
+    // Check the complete seven-token body and exact binding before reading a field.
+    valid=if members>0 {if scalar_width(ret)>0 {if t>=0 {
+        if formal>=0 {if t+6<read32(126020) {1} else {0}} else {0}
+    } else {0}} else {0}} else {0};
+    valid=if valid==1 {if tk(t)==123 {if tk(t+1)==9 {
+        if tn(t+1)==6 {if word_bits(tp(t+1),4)==240745077 {
+            if word_bits(tp(t+1)+4,2)==14702 {1} else {0}
+        } else {0}} else {0}
+    } else {0}} else {0}} else {0};
+    valid=if valid==1 {if named(tk(t+2))==1 {
+        if same_tok(t+2,formal)==1 {if tk(t+3)==46 {
+            if named(tk(t+4))==1 {if tk(t+5)==59 {
+                if tk(t+6)==125 {if tp(t+6)+1==read32(row+20) {1} else {0}} else {0}
+            } else {0}} else {0}
+        } else {0}} else {0}
+    } else {0}} else {0};
+    i=if valid==1 {0} else {members};
+    while i<members {
+        width=scalar_width(read32(field+8));
+        position=((position+width-1)/width)*width;
+        valid=token_at(read32(field));
+        valid=if valid>=0 {same_tok(t+4,valid)} else {0};
+        result=if valid==1 {if read32(field+8)==ret {position*8+ret} else {0-1}} else {result};
+        position=position+width;
+        field=field+16;
+        i=if valid==1 {members} else {i+1};
+    }
+    return result;
+}
+// Experimental typed main plus linked readonly readers. Headers remain live
+// through typing, then the exhausted source prefix is reused for ELF output.
+// After materialize: [126192,126448) literal blob, [126448,126480) seen,
+// [126480,126488) limb accumulator, [126496,126624) staged input offsets,
+// [126736,126864) reader code, [126864,126896) plan state, [126976,131072) headers.
+fn field_find(rid:i32,tok:i32) i32 {
+    var field:i32=read32(126864)+child_bytes(rid);
+    var count:i32=read32(126976+rid*32+24);
+    var i:i32=0;
+    var kind:i32=0;
+    var width:i32=0;
+    var align:i32=1;
+    var pos:i32=0;
+    var name:i32=0;
+    var found:i32=0;
+    var result:i32=0-1;
+    while i<count {
+        kind=read32(field+8);
+        width=scalar_width(kind);
+        align=if align<width {width} else {align};
+        pos=((pos+width-1)/width)*width;
+        name=if tok>=0 {token_at(read32(field))} else {0-1};
+        found=if name>=0 {same_tok(tok,name)} else {0};
+        result=if found==1 {2048*i+8*pos+kind} else {result};
+        pos=pos+width;
+        field=field+16;
+        i=if found==1 {count} else {i+1};
+    }
+    return if tok<0 {((pos+align-1)/align)*align} else {result};
+}
+fn magnitude(t:i32) i32 {
+    var p:i32=tp(t);
+    var n:i32=tn(t);
+    var rad:i32=if n>=2 {if source_byte(p)==48 {
+        if source_byte(p+1)==120 {16} else {if source_byte(p+1)==88 {16} else {10}}
+    } else {10}} else {10};
+    var i:i32=if rad==16 {2} else {0};
+    var j:i32=0;
+    var ch:i32=0;
+    var digit0:i32=0;
+    var carry:i32=0;
+    var tmp:i32=0;
+    var ok:i32=if i<n {if n<=20 {1} else {0}} else {0};
+    var ignored:i32=0;
+    while j<8 {
+        ignored=ws_write(126480+j,0);
+        j=j+1;
+    }
+    i=if ok==1 {i} else {n};
+    while i<n {
+        ch=source_byte(p+i);
+        digit0=if digit(ch)==1 {ch-48} else {
+            if ch>=65 {if ch<=70 {ch-55} else {
+                if ch>=97 {if ch<=102 {ch-87} else {16}} else {16}
+            }} else {16}
+        };
+        ok=if digit0<rad {1} else {0};
+        carry=digit0;
+        j=if ok==1 {0} else {8};
+        while j<8 {
+            tmp=ws_read(126480+j)*rad+carry;
+            ignored=ws_write(126480+j,low_byte(tmp));
+            carry=tmp/256;
+            j=j+1;
+        }
+        ok=if ok==1 {if carry==0 {1} else {0}} else {0};
+        i=if ok==1 {i+1} else {n};
+    }
+    return ok;
+}
+fn stage_stdio(offset:i32) i32 {
+    var count:i32=read32(126892);
+    var t:i32=cursor();
+    var p:i32=0;
+    var ok:i32=if count<32 {if offset>=0 {if offset<=252 {if offset/4*4==offset {1} else {0}} else {0}} else {0}} else {0};
+    var ignored:i32=0;
+    // init_value proved token "std", with an i32 destination.
+    ignored=if ok==1 {advance()} else {0};
+    t=cursor();
+    ok=if ok==1 {if tk(t)==4 {if tn(t)==2 {if word_bits(tp(t),2)==7482 {1} else {0}} else {0}} else {0}} else {0};
+    ignored=if ok==1 {advance()} else {0};
+    t=cursor();
+    p=if ok==1 {if tk(t)==1 {if tn(t)==15 {tp(t)} else {0-1}} else {0-1}} else {0-1};
+    ok=if p>=0 {if word_bits(p,4)==240742628 {if word_bits(p+4,4)==201128548 {
+        if word_bits(p+8,4)==222015458 {if word_bits(p+12,3)==1997413 {1} else {0}} else {0}
+    } else {0}} else {0}} else {0};
+    ignored=if ok==1 {advance()} else {0};
+    ok=if ok==1 {if eat(40)==1 {eat(41)} else {0}} else {0};
+    ignored=if ok==1 {store32(126496+count*4,offset)} else {0};
+    ignored=if ok==1 {store32(126892,count+1)} else {0};
+    return ok;
+}
+fn init_value(kind:i32, at:i32) i32 {
+    var width:i32=scalar_width(kind);
+    var t:i32=cursor();
+    var negative:i32=if tk(t)==45 {1} else {0};
+    var ok:i32=0;
+    var ignored:i32=0;
+    var signed_hi:i32=0;
+    var b:i32=0;
+    var carry:i32=1;
+    var j:i32=0;
+    var flag:i32=0-1;
+    var dynamic:i32=if kind==2 {if tk(t)==1 {
+        if tn(t)==3 {if word_bits(tp(t),3)==1899108 {1} else {0}} else {0}
+    } else {0}} else {0};
+    // Bool keywords are checked exactly; no other numeric/bool coercions.
+    flag=if kind==5 {if tk(t)==9 {
+        if tn(t)==4 {if word_bits(tp(t),4)==245152485 {1} else {0-1}} else {
+            if tn(t)==5 {if word_bits(tp(t),4)==215512691 {if source_byte(tp(t)+4)==101 {0} else {0-1}} else {0-1}} else {0-1}
+        }
+    } else {0-1}} else {0-1};
+    ignored=if negative==1 {if kind==2 {advance()} else {0}} else {0};
+    t=cursor();
+    ok=if dynamic==1 {stage_stdio(at-126192)} else {
+        if kind==5 {if flag>=0 {1} else {0}} else {
+            if width>0 {if tk(t)==2 {magnitude(t)} else {0}} else {0}
+        }
+    };
+    j=if ok==1 {if kind==5 {8} else {if dynamic==1 {8} else {width}}} else {8};
+    while j<8 {
+        ok=if ws_read(126480+j)==0 {ok} else {0};
+        j=j+1;
+    }
+    signed_hi=if ok==1 {if kind==2 {if dynamic==0 {ws_read(126483)} else {0}} else {0}} else {0};
+    ok=if ok==1 {if kind==2 {
+        if signed_hi<128 {1} else {
+            if signed_hi==128 {if negative==1 {if read16(126480)==0 {if ws_read(126482)==0 {1} else {0}} else {0}} else {0}} else {0}
+        }
+    } else {1}} else {0};
+    j=if ok==1 {if dynamic==0 {0} else {width}} else {width};
+    while j<width {
+        b=if kind==5 {flag} else {ws_read(126480+j)};
+        b=if negative==1 {255-b+carry} else {b};
+        carry=if negative==1 {b/256} else {0};
+        ignored=ws_write(at+j,low_byte(b));
+        j=j+1;
+    }
+    ignored=if ok==1 {if dynamic==0 {advance()} else {0}} else {0};
+    return ok;
+}
+fn init_fields(rid:i32,bytes:i32) i32 {
+    var n:i32=read32(126976+rid*32+24);
+    var i:i32=0;
+    var ok:i32=1;
+    var plan:i32=0;
+    var slot:i32=0;
+    var off:i32=0;
+    var kind:i32=0;
+    var ignored:i32=0;
+    ignored=store32(126892,0);
+    while i<288 {
+        ignored=ws_write(126192+i,0);
+        i=i+1;
+    }
+    i=0;
+    while i<n {
+        plan=if named(tk(cursor()))==1 {field_find(rid,cursor())} else {0-1};
+        slot=if plan>=0 {plan/2048} else {0};
+        plan=if plan>=0 {plan-slot*2048} else {0-1};
+        off=if plan>=0 {plan/8} else {0};
+        kind=if plan>=0 {plan-off*8} else {0};
+        ok=if kind>0 {if slot<n {if ws_read(126448+slot)==0 {
+            if off+scalar_width(kind)<=bytes {1} else {0}
+        } else {0}} else {0}} else {0};
+        ignored=if ok==1 {advance()} else {0};
+        ok=if ok==1 {eat(58)} else {0};
+        ok=if ok==1 {init_value(kind,126192+off)} else {0};
+        ignored=if ok==1 {ws_write(126448+slot,1)} else {0};
+        i=if ok==1 {i+1} else {n};
+        ok=if ok==1 {if i<n {eat(44)} else {1}} else {0};
+        i=if ok==1 {i} else {n};
+    }
+    return if ok==1 {if eat(125)==1 {eat(59)} else {0}} else {0};
+}
+fn entry_binding(row:i32,decls:i32) i32 {
+    var t:i32=token_at(read32(row+16));
+    var local:i32=0;
+    var annotation:i32=0;
+    var rid:i32=0;
+    var bytes:i32=0;
+    var ok:i32=0;
+    var ignored:i32=0;
+    ignored=if t>=0 {store32(126024,t)} else {0};
+    ok=if t>=0 {eat(123)} else {0};
+    t=cursor();
+    ok=if ok==1 {if tk(t)==9 {if tn(t)==3 {if word_bits(tp(t),3)==1782516 {1} else {0}} else {0}} else {0}} else {0};
+    ignored=if ok==1 {advance()} else {0};
+    local=cursor();
+    ok=if ok==1 {named(tk(local))} else {0};
+    ignored=if ok==1 {advance()} else {0};
+    ok=if ok==1 {eat(58)} else {0};
+    annotation=if ok==1 {if named(tk(cursor()))==1 {record_type(cursor(),decls)} else {0}} else {0};
+    ignored=if annotation>0 {advance()} else {0};
+    ok=if annotation>0 {eat(61)} else {0};
+    ok=if ok==1 {if named(tk(cursor()))==1 {if record_type(cursor(),decls)==annotation {1} else {0}} else {0}} else {0};
+    ignored=if ok==1 {advance()} else {0};
+    ok=if ok==1 {eat(123)} else {0};
+    rid=if annotation>0 {(annotation-16)/2} else {0};
+    bytes=if ok==1 {field_find(rid,0-1)} else {0};
+    ok=if bytes>0 {if bytes<=256 {init_fields(rid,bytes)} else {0}} else {0};
+    ignored=if ok==1 {store32(126872,local)} else {0};
+    ignored=if ok==1 {store32(126876,rid)} else {0};
+    ignored=if ok==1 {store32(126880,bytes)} else {0};
+    return ok;
+}
+fn entry_call(entry:i32,decls:i32) i32 {
+    var t:i32=cursor();
+    var local:i32=read32(126872);
+    var rid:i32=read32(126876);
+    var arena:i32=read32(126864);
+    var callee:i32=0;
+    var ok:i32=0;
+    var i:i32=0;
+    var row:i32=0;
+    var slot:i32=0;
+    var result:i32=0-1;
+    var arg:i32=0;
+    var found:i32=0;
+    var ignored:i32=0;
+    ok=if tk(t)==9 {if tn(t)==6 {if word_bits(tp(t),4)==240745077 {
+        if word_bits(tp(t)+4,2)==14702 {1} else {0}
+    } else {0}} else {0}} else {0};
+    ignored=if ok==1 {advance()} else {0};
+    callee=cursor();
+    ok=if ok==1 {if named(tk(callee))==1 {
+        if same_tok(callee,local)==0 {1} else {0}
+    } else {0}} else {0};
+    ignored=if ok==1 {advance()} else {0};
+    ok=if ok==1 {if eat(40)==1 {eat(38)} else {0}} else {0};
+    t=cursor();
+    ok=if ok==1 {if named(tk(t))==1 {same_tok(t,local)} else {0}} else {0};
+    ignored=if ok==1 {advance()} else {0};
+    ok=if ok==1 {if eat(41)==1 {if eat(59)==1 {
+        if eat(125)==1 {if tp(cursor()-1)+1==read32(entry+20) {1} else {0}} else {0}
+    } else {0}} else {0}} else {0};
+    i=if ok==1 {0} else {decls};
+    while i<decls {
+        row=126976+i*32;
+        found=if row==entry {0} else {if read32(row)==2 {row_name(callee,i)} else {0}};
+        arg=if found==1 {arena+child_bytes(i)} else {0};
+        result=if found==1 {if low_byte(read32(row+28))==2 {
+            if read32(arg+8)==16+2*rid {slot} else {0-1}
+        } else {0-1}} else {result};
+        slot=if row!=entry {if read32(row)==2 {slot+1} else {slot}} else {slot};
+        i=if found==1 {decls} else {i+1};
+    }
+    return result;
+}
+fn copy_part(from:i32,to:i32) i32 {
+    var n:i32=read32(126884);
+    var i:i32=0;
+    var ignored:i32=0;
+    while i<n {
+        ignored=ws_write(to+i,ws_read(from+i));
+        i=i+1;
+    }
+    return 0;
+}
+fn io_startup(bytes:i32,packed:i32) i32 {
+    var reads:i32=packed/16;
+    var target:i32=packed-16*reads;
+    var frame:i32=((bytes+15)/16)*16;
+    var ignored:i32=0;
+    // Same binding and stack record; runtime SYS_read and source-order stores.
+    ignored=store16(232,33608);
+    ignored=store16(234,61668);
+    ignored=store16(236,33096);
+    ignored=store16(238,236);
+    ignored=store16(242,18432);
+    ignored=store16(244,59273);
+    ignored=store16(246,36168);
+    ignored=store16(248,53);
+    ignored=store16(252,47360);
+    ignored=store16(258,62460);
+    ignored=store16(260,19620);
+    ignored=store16(262,9613);
+    ignored=store16(268,48449);
+    ignored=store16(274,48705);
+    ignored=store16(280,49201);
+    ignored=store16(282,65329);
+    ignored=store16(284,36170);
+    ignored=store16(286,13364);
+    ignored=store16(288,442);
+    ignored=store16(292,3840);
+    ignored=store16(294,18437);
+    ignored=store16(296,63619);
+    ignored=store16(298,29948);
+    ignored=store16(300,18667);
+    ignored=store16(302,63619);
+    ignored=store16(304,29697);
+    ignored=store16(306,18446);
+    ignored=store16(308,49285);
+    ignored=store16(310,65464);
+    ignored=store16(312,65535);
+    ignored=store16(314,29951);
+    ignored=store16(316,65289);
+    ignored=store16(318,60360);
+    ignored=store16(320,16901);
+    ignored=store16(322,46607);
+    ignored=store16(324,13316);
+    ignored=store16(326,35649);
+    ignored=store16(328,9244);
+    ignored=store16(330,1161);
+    ignored=store16(332,18716);
+    ignored=store16(334,50307);
+    ignored=store16(336,16644);
+    ignored=store16(338,52735);
+    ignored=store16(340,49781);
+    ignored=store16(342,35144);
+    ignored=store16(344,59623);
+    ignored=store16(350,65341);
+    ignored=store16(354,30208);
+    ignored=store16(356,47109);
+    ignored=store16(358,101);
+    ignored=store16(362,51081);
+    ignored=store16(364,15544);
+    ignored=store16(368,3840);
+    ignored=store16(370,3845);
+    ignored=ws_write(372,11);
+    ignored=store32(239,frame+16);
+    ignored=store32(249,3843);
+    ignored=store32(254,bytes);
+    ignored=store32(264,3828+bytes);
+    ignored=store32(270,reads);
+    ignored=store32(276,frame);
+    return store32(346,23+target*8);
+}
+fn package(bytes:i32, target:i32) i32 {
+    var text:i32=read32(126888)*8;
+    var reads:i32=read32(126892);
+    var readers_at:i32=if reads>0 {373} else {280};
+    var data_size:i32=bytes+4*reads;
+    var size:i32=4096+data_size;
+    var i:i32=0;
+    var ignored:i32=0;
+    // Source and token lookups are finished. The source arena is now dead.
+    while i<size {
+        ignored=ws_write(i,0);
+        i=i+1;
+    }
+    // ELF64 ET_EXEC, machine x86-64, _start=0x4000e8, three PHDRs.
+    ignored=store16(0,17791);
+    ignored=store16(2,17996);
+    ignored=store16(4,258);
+    ignored=store16(6,1);
+    ignored=store16(16,2);
+    ignored=store16(18,62);
+    ignored=store16(20,1);
+    ignored=store16(52,64);
+    ignored=store16(54,56);
+    ignored=store16(56,3);
+    // Linux _start: align stack, reserve local, copy R-- literal, restore RDI.
+    ignored=store16(232,33608);
+    ignored=store16(234,61668);
+    ignored=store16(236,33096);
+    ignored=store16(238,236);
+    ignored=store16(242,18432);
+    ignored=store16(244,59273);
+    ignored=store16(246,36168);
+    ignored=store16(248,53);
+    ignored=store16(252,47360);
+    ignored=store16(258,62460);
+    ignored=store16(260,18596);
+    ignored=store16(262,59273);
+    // CALL rel32 and forward the actual EAX return value to Linux exit.
+    ignored=store16(264,232);
+    ignored=store16(268,35072);
+    ignored=store16(270,47303);
+    ignored=store16(272,60);
+    ignored=store16(276,1295);
+    ignored=store16(278,2831);
+    ignored=store32(24,4194536);
+    ignored=store32(32,64);
+    // RX LOAD [0,280+text), R-- LOAD [4096,4096+bytes), non-X GNU stack.
+    ignored=ws_write(64,1);
+    ignored=ws_write(68,5);
+    ignored=store32(80,4194304);
+    ignored=store32(88,4194304);
+    ignored=store32(96,readers_at+text);
+    ignored=store32(104,readers_at+text);
+    ignored=store32(112,4096);
+    ignored=ws_write(120,1);
+    ignored=ws_write(124,4);
+    ignored=store32(128,4096);
+    ignored=store32(136,4198400);
+    ignored=store32(144,4198400);
+    ignored=store32(152,data_size);
+    ignored=store32(160,data_size);
+    ignored=store32(168,4096);
+    ignored=store32(176,1685382481);
+    ignored=ws_write(180,6);
+    ignored=ws_write(224,16);
+    ignored=store32(239,((bytes+15)/16)*16);
+    // RIP-relative source at 4096-253; CALL target at 280+slot*8-269.
+    ignored=store32(249,3843);
+    ignored=store32(254,bytes);
+    ignored=store32(265,11+target*8);
+    ignored=store32(126884,text);
+    ignored=if reads>0 {io_startup(bytes,16*reads+target)} else {0};
+    ignored=copy_part(126736,readers_at);
+    ignored=store32(126884,bytes);
+    ignored=copy_part(126192,4096);
+    ignored=if reads>0 {store32(126884,4*reads)} else {0};
+    ignored=if reads>0 {copy_part(126496,4096+bytes)} else {0};
+    return size;
+}
+fn prepare_executable(decls:i32, arena:i32) i32 {
+    var i:i32=0;
+    var row:i32=126976;
+    var records:i32=0;
+    var fields:i32=0;
+    var functions:i32=0;
+    var kind:i32=0;
+    var plan:i32=0;
+    var ok:i32=1;
+    var ignored:i32=store32(126864,arena);
+    var entry:i32=0;
+    var is_main:i32=0;
+    var target:i32=0-1;
+    var bytes:i32=0;
+    var wit:i32=0;
+    var off:i32=0;
+    while i<decls {
+        kind=read32(row);
+        is_main=if kind==2 {if read32(row+8)==4 {if word_bits(read32(row+4),4)==230192366 {1} else {0}} else {0}} else {0};
+        records=if kind==1 {records+1} else {records};
+        fields=if kind==1 {fields+read32(row+24)} else {fields};
+        ok=if records<=16 {if fields<=128 {1} else {0}} else {0};
+        ok=if ok==1 {if is_main==1 {if entry==0 {if read32(row+24)==0 {
+            if low_byte(read32(row+28))==2 {1} else {0}
+        } else {0}} else {0}} else {1}} else {0};
+        entry=if ok==1 {if is_main==1 {row} else {entry}} else {entry};
+        plan=if ok==1 {if kind==2 {if is_main==0 {
+            if functions<16 {resolve_read(row,arena)} else {0-1}
+        } else {0}} else {0}} else {0-1};
+        ignored=if plan>=0 {if kind==2 {if is_main==0 {code_leaf(126736+8*functions,plan)} else {0}} else {0}} else {0};
+        functions=if plan>=0 {if kind==2 {if is_main==0 {functions+1} else {functions}} else {functions}} else {functions};
+        i=if plan>=0 {i+1} else {decls};
+        row=row+32;
+    }
+    ok=if plan>=0 {if entry>0 {if functions>0 {entry_binding(entry,decls)} else {0}} else {0}} else {0};
+    target=if ok==1 {entry_call(entry,decls)} else {0-1};
+    bytes=if target>=0 {read32(126880)} else {0};
+    ok=if target>=0 {if target<functions {1} else {0}} else {0};
+    wit=if ok==1 {126736+8*target} else {0};
+    ok=if ok==1 {if ws_read(wit)==139 {if ws_read(wit+1)==135 {
+        if ws_read(wit+6)==144 {if ws_read(wit+7)==195 {1} else {0}} else {0}
+    } else {0}} else {0}} else {0};
+    off=if ok==1 {read32(wit+2)} else {0};
+    // Linux status cannot retain the upper 24 bits of the selected i32.
+    ok=if ok==1 {if off+4<=bytes {if ws_read(126193+off)==0 {
+        if ws_read(126194+off)==0 {if ws_read(126195+off)==0 {1} else {0}} else {0}
+    } else {0}} else {0}} else {0};
+    ignored=if ok==1 {store32(126888,functions)} else {0};
+    return if ok==1 {package(bytes,target)} else {0-1};
+}
+fn main() i32 {
+    var size:i32=collect();
+    var ignored:i32=if size>=0 {store32(126016,size)} else {0};
+    var tokens:i32=if size>=0 {tokenize(size)} else {0-1};
+    var decls:i32=if tokens>=0 {parse_unit(tokens)} else {0-1};
+    var arena:i32=if decls>0 {choose_arena(tokens,decls)} else {0-1};
+    var ok:i32=if arena>=0 {materialize(decls,arena)} else {0};
+    var code:i32=if ok==1 {prepare_executable(decls,arena)} else {0-1};
+    var status:i32=if code>0 {out_region(0,code)} else {65};
+    status=if status==0 {std::flush_stdout()} else {status};
+    return if code>0 {if status==0 {0} else {74}} else {65};
+}
