@@ -1,0 +1,98 @@
+// Experimental Stage0 scalar-grammar consumer of the workspace.
+// Bytes [0,65536) are immutable received source after pass one.
+// Bytes [65536,131072) are fixed 8-byte {start,width} records in pass two.
+fn letter(c:i32) i32 {
+    return if c < 65 { 0 } else {
+        if c <= 90 { 1 } else {
+            if c == 95 { 1 } else { if c < 97 { 0 } else { if c <= 122 { 1 } else { 0 } } }
+        }
+    };
+}
+fn word_tail(c:i32) i32 {
+    return if letter(c) == 1 { 1 } else {
+        if c < 48 { 0 } else { if c <= 57 { 1 } else { 0 } }
+    };
+}
+fn low_byte(value:i32) i32 { return value - (value / 256) * 256; }
+fn write_word(at:i32, value:i32) i32 {
+    var i:i32 = 0;
+    var bits:i32 = value;
+    var status:i32 = 0;
+    while i < 4 {
+        status = std::bootstrap_workspace_write(at + i, low_byte(bits));
+        bits = bits / 256;
+        i = i + 1;
+    }
+    return status;
+}
+fn read_word(at:i32) i32 {
+    var i:i32 = 3;
+    var word:i32 = 0;
+    while i >= 0 {
+        word = word * 256 + std::bootstrap_workspace_read(at + i);
+        i = i - 1;
+    }
+    return word;
+}
+fn collect() i32 {
+    var n:i32 = 0;
+    var c:i32 = std::read_stdin_byte_buffered();
+    var status:i32 = 0;
+    while c >= 0 {
+        status = if n < 65536 { std::bootstrap_workspace_write(n,c) } else { 65 };
+        n = if status == 0 { n + 1 } else { n };
+        c = if status == 0 { std::read_stdin_byte_buffered() } else { 0 - 3 };
+    }
+    return if c == (0 - 1) { n } else { 0 - 1 };
+}
+fn index_words(len:i32) i32 {
+    var pos:i32 = 0;
+    var count:i32 = 0;
+    var start:i32 = 0;
+    var scanning:i32 = 0;
+    var status:i32 = 0;
+    while pos < len {
+        start = pos;
+        scanning = letter(std::bootstrap_workspace_read(pos));
+        while scanning == 1 {
+            pos = pos + 1;
+            scanning = if pos < len { word_tail(std::bootstrap_workspace_read(pos)) } else { 0 };
+        }
+        status = if pos > start {
+            if count < 8192 { write_word(65536 + count * 8,start) } else { 65 }
+        } else { 0 };
+        status = if status == 0 {
+            if pos > start { write_word(65540 + count * 8,pos - start) } else { 0 }
+        } else { status };
+        count = if status == 0 { if pos > start { count + 1 } else { count } } else { count };
+        pos = if status == 0 { if pos == start { pos + 1 } else { pos } } else { len };
+    }
+    return if status == 0 { count } else { 0 - 1 };
+}
+fn render_reverse(count:i32) i32 {
+    var row:i32 = count - 1;
+    var start:i32 = 0;
+    var width:i32 = 0;
+    var i:i32 = 0;
+    var status:i32 = 0;
+    while row >= 0 {
+        start = read_word(65536 + row * 8);
+        width = read_word(65540 + row * 8);
+        i = 0;
+        while i < width {
+            status = if status == 0 {
+                std::write_stdout_byte_buffered(std::bootstrap_workspace_read(start + i))
+            } else { status };
+            i = i + 1;
+        }
+        status = if status == 0 { std::write_stdout_byte_buffered(10) } else { status };
+        row = row - 1;
+    }
+    return if status == 0 { std::flush_stdout() } else { status };
+}
+fn main() i32 {
+    var size:i32 = collect();
+    var count:i32 = if size < 0 { 0 - 1 } else { index_words(size) };
+    var status:i32 = if count < 0 { 65 } else { render_reverse(count) };
+    return if status < 0 { 74 } else { status };
+}

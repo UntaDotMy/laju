@@ -1,0 +1,132 @@
+--- a/bootstrap/stage0.laju
++++ b/bootstrap/stage0.laju
+@@ -20,6 +20,7 @@
+     locals: usize,
+     mutable_locals: u32,
+     buffered_stdio: bool,
++    bootstrap_workspace: bool,
+ }
+ 
+ struct Comparison {
+@@ -739,8 +740,73 @@
+     patch_here(build, scratch, done);
+ }
+ 
++// Bootstrap-only experimental byte workspace. This is not a language-wide
++// pointer/array extension. The zero-filled region is disjoint from I/O:
++// [0x804000,0x824000). All three operands/results use the old i32 ABI.
++fn workspace_capacity() u32 { return 131072; }
++
++fn emit_workspace_access(build: &mut Build, scratch: &mut [u8], writing: bool) {
++    if writing {
++        emit(build, scratch, 0x59); // pop rcx: index evaluated before value
++        build.stack = build.stack - 1;
++        emit(build, scratch, 0x81); emit(build, scratch, 0xF9);
++        immediate(build, scratch, workspace_capacity()); // cmp ecx, unsigned capacity
++    } else {
++        emit(build, scratch, 0x3D);
++        immediate(build, scratch, workspace_capacity()); // cmp eax, unsigned capacity
++    }
++    emit(build, scratch, 0x72); emit(build, scratch, 12); // jb valid
++    exit_code(build, scratch, 101);
++    if writing {
++        guard_byte(build, scratch);
++        emit(build, scratch, 0x89); emit(build, scratch, 0xC9); // zero-extend RCX
++        emit(build, scratch, 0x88); emit(build, scratch, 0x81);
++        immediate(build, scratch, 0x804000); // mov byte [rcx+0x804000],al
++        emit(build, scratch, 0x31); emit(build, scratch, 0xC0); // return 0
++    } else {
++        emit(build, scratch, 0x89); emit(build, scratch, 0xC0); // zero-extend RAX
++        emit(build, scratch, 0x0F); emit(build, scratch, 0xB6); emit(build, scratch, 0x80);
++        immediate(build, scratch, 0x804000); // movzx eax,byte [rax+0x804000]
++    }
++}
++
++fn workspace_atom(source: &[u8], build: &mut Build, scratch: &mut [u8], writing: bool, capacity: bool) {
++    expect(source, build, 40);
++    if build.bad { return; }
++    if capacity {
++        expect(source, build, 41);
++        if build.bad { return; }
++        emit(build, scratch, 0xB8); immediate(build, scratch, workspace_capacity());
++        build.known_i32 = false;
++        return;
++    }
++    if build.depth == 32 { build.bad = true; return; }
++    build.depth = build.depth + 1;
++    expression(source, build, scratch);
++    if !build.bad && writing {
++        expect(source, build, 44);
++        if !build.bad {
++            save_left(build, scratch);
++            expression(source, build, scratch);
++        }
++    }
++    build.depth = build.depth - 1;
++    expect(source, build, 41);
++    if build.bad { return; }
++    build.bootstrap_workspace = true;
++    emit_workspace_access(build, scratch, writing);
++    build.known_i32 = false;
++}
++
+ fn stdio_atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
+     if !word(source, build) { build.bad = true; return; }
++    let ws_read: bool = word_is(source, build, "bootstrap_workspace_read");
++    let ws_write: bool = word_is(source, build, "bootstrap_workspace_write");
++    let ws_capacity: bool = word_is(source, build, "bootstrap_workspace_capacity");
++    if ws_read || ws_write || ws_capacity {
++        workspace_atom(source, build, scratch, ws_write, ws_capacity);
++        return;
++    }
+     let buffered_read: bool = word_is(source, build, "read_stdin_byte_buffered");
+     let buffered_write: bool = word_is(source, build, "write_stdout_byte_buffered");
+     let flush: bool = word_is(source, build, "flush_stdout");
+@@ -1108,7 +1174,7 @@
+ 
+ // An opt-in ELF places its two program headers after the code. Its second
+ // load segment is zero-filled memory only, at a separate writable address.
+-fn buffered_elf(scratch: &mut [u8], table: usize) {
++fn buffered_elf(scratch: &mut [u8], table: usize, workspace: bool) {
+     var index: usize = 0;
+     while index < 56 {
+         scratch[table + index] = scratch[832 + index];
+@@ -1122,7 +1188,9 @@
+     put32(scratch, state + 4, 6);     // PF_R | PF_W; never executable
+     put32(scratch, state + 16, 0x800000);
+     put32(scratch, state + 24, 0x800000);
+-    put32(scratch, state + 40, 16384); // p_filesz is zero; p_memsz
++    var state_memsz: u32 = 16384;
++    if workspace { state_memsz = state_memsz + workspace_capacity(); }
++    put32(scratch, state + 40, state_memsz); // p_filesz is zero; p_memsz
+     put32(scratch, state + 48, 4096);
+ }
+ 
+@@ -1133,6 +1201,7 @@
+     var build: Build = Build {
+         cursor: 0, word_start: 0, word_size: 0, next: 888,
+         limit: scratch.len, locals: 0, mutable_locals: 0, buffered_stdio: false,
++        bootstrap_workspace: false,
+         functions: 0, stack: 0, depth: 0, bad: false,
+         known_i32: false, known_value: 0,
+         parameters: 0,
+@@ -1201,7 +1270,7 @@
+     if !literal_exit && build.known_i32
+         && (build.known_value < 0 || build.known_value > 255) { return -1; }
+     let table: usize = build.next;
+-    if build.buffered_stdio {
++    if build.buffered_stdio || build.bootstrap_workspace {
+         // No source names or locals are consulted after this point.
+         build.limit = scratch.len;
+         var padding: usize = 0;
+@@ -1213,7 +1282,9 @@
+     let length: usize = build.next - 768;
+     if build.bad || output.len < length { return -1; }
+     elf(scratch, length as u32, entry as u32, literal_exit && length == 132);
+-    if build.buffered_stdio { buffered_elf(scratch, table); }
++    if build.buffered_stdio || build.bootstrap_workspace {
++        buffered_elf(scratch, table, build.bootstrap_workspace);
++    }
+     var index: usize = 0;
+     while index < length {
+         output[index] = scratch[768 + index];
