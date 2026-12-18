@@ -1753,3 +1753,90 @@ fn lc_hex_copy(out:&mut [u8],start:usize,hex:&[u8]) {
         at=at+1;i=i+2;
     }
 }
+
+// Typed direct calls from a bounded source unit, Linux x86-64 SysV.
+// RCF1: 16-byte header, each (id, code offset, code length) row, then text.
+// Source, scratch and output buffers must be separate. A unit contains 1..32
+// i32(i32) definitions; each is fully checked before any linked output.
+fn rc_lit(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,n:&mut SBNum) bool {
+    let neg:bool=dt_symbol(s,e,45);
+    if neg&&!dt_pop(s,c,e){return false;}
+    return sb_lit(s,e,2,neg,n)&&dt_pop(s,c,e);
+}
+fn rc_parse(s:&[u8],t:&mut [u8],d:usize,pos:usize,id:usize,n:usize) bool {
+    var c:LexCursor=LexCursor{next:dt_u32(t,d+16) as usize,line:1,col:1};
+    var e:LexEvent=LexEvent{tag:0,start:0,len:0,line:0,col:0};
+    if !dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,123)
+       ||!pk_word(s,&mut c,&mut e,"if")||!te_arg(s,&mut c,&mut e,t,d+32){return false;}
+    let cc:u8=sx_cc(s,&e);
+    if cc==0||!dt_pop(s,&mut c,&mut e){return false;}
+    var cmp:SBNum=SBNum{bits:0};
+    var ret:SBNum=SBNum{bits:0};
+    var step:SBNum=SBNum{bits:0};
+    if !rc_lit(s,&mut c,&mut e,&mut cmp)||!pk_punct(s,&mut c,&mut e,123)
+       ||!pk_word(s,&mut c,&mut e,"return")||!rc_lit(s,&mut c,&mut e,&mut ret)
+       ||!pk_punct(s,&mut c,&mut e,59)||!pk_punct(s,&mut c,&mut e,125)
+       ||!pk_word(s,&mut c,&mut e,"return"){return false;}
+    let target:i32=te_bind(s,t,&e);
+    if target<0||(target as usize)>=n||pk_name(s,&e,t,d+32){return false;}
+    if !dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,40)
+       ||!te_arg(s,&mut c,&mut e,t,d+32)||!pk_punct(s,&mut c,&mut e,45)
+       ||!rc_lit(s,&mut c,&mut e,&mut step)||!pk_punct(s,&mut c,&mut e,41)
+       ||!pk_punct(s,&mut c,&mut e,59)||!dt_symbol(s,&e,125)
+       ||e.start+1!=(dt_u32(t,d+20) as usize){return false;}
+    // Full unit signature validation precedes body resolution. The owner
+    // and target slots and next instruction are layout-derived, not input.
+    var rel:i64=(target as i64)*38-((id as i64)*38+33);
+    if rel < -2147483647-1||rel>2147483647{return false;}
+    if rel<0{rel=rel+4294967296;}
+    // sb_cc selects signed SETcc on i32. Convert to inverted short Jcc.
+    var j:u8=sb_cc(cc,2)-32;
+    if j%2==0{j=j+1;}else{j=j-1;}
+    lex_store_word(t,pos,j as u32);
+    lex_store_word(t,pos+4,cmp.bits as u32);
+    lex_store_word(t,pos+8,ret.bits as u32);
+    lex_store_word(t,pos+12,step.bits as u32);
+    lex_store_word(t,pos+16,rel as u32);
+    return true;
+}
+
+pub fn compile_recursive_unit(s:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
+    let used:i32=dt_scan(s,scratch);
+    if used<0{return -1;}
+    let n:usize=dt_u32(scratch,4) as usize;
+    let base:usize=used as usize;
+    if n==0||n>32||scratch.len-base<n*20||out.len<16+n*50{return -1;}
+    var i:usize=0;var d:usize=8;
+    while i<n{
+        if dt_u32(scratch,d)!=2||dt_u32(scratch,d+24)!=1||
+            (dt_u32(scratch,d+28)&255)!=2||dt_u32(scratch,d+40)!=2{return -1;}
+        d=te_next(scratch,d);i=i+1;
+    }
+    i=0;d=8;
+    while i<n{
+        let next:usize=te_next(scratch,d);
+        if !rc_parse(s,scratch,d,base+i*20,i,n){return -1;}
+        d=next;i=i+1;
+    }
+    // Commit complete output only after all bodies, signatures and calls pass.
+    lex_store_word(out,0,0x31464352);lex_store_word(out,4,n as u32);
+    lex_store_word(out,8,(n*38) as u32);lex_store_word(out,12,0);
+    i=0;
+    while i<n{
+        let row:usize=16+i*12;
+        let code:usize=16+n*12+i*38;
+        let pos:usize=base+i*20;
+        lex_store_word(out,row,i as u32);lex_store_word(out,row+4,(i*38) as u32);lex_store_word(out,row+8,38);
+        // cmp edi,imm32; inverted jcc+6; mov eax,imm32; ret;
+        // sub edi,imm32; jno+2; ud2; sub rsp,8; call rel32; add rsp,8; ret.
+        lc_hex_copy(out,code,"81ff000000007500b800000000c381ef0000000071020f0b");
+        lc_hex_copy(out,code+24,"4883ec08e8000000004883c408c3");
+        out[code+6]=dt_u32(scratch,pos) as u8;out[code+7]=6;
+        lex_store_word(out,code+2,dt_u32(scratch,pos+4));
+        lex_store_word(out,code+9,dt_u32(scratch,pos+8));
+        lex_store_word(out,code+16,dt_u32(scratch,pos+12));
+        lex_store_word(out,code+29,dt_u32(scratch,pos+16));
+        i=i+1;
+    }
+    return (16+n*50) as i32;
+}

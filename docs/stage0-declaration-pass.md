@@ -330,3 +330,35 @@ compiler. Neither generated executable nor the private build tool is
 part of this branch. The totals are development artifact sizes, not a
 release or a speed benchmark. Canonical Stage1, Windows-host and phone
 qualification remain separate work.
+
+## Bounded typed recursion from source
+
+`compile_recursive_unit` reads a small Laju source unit, not hand-packed
+code or external relocations. There may be 1 to 32 named `i32(i32)`
+functions. Each accepts one signed comparison guard with a literal
+return, followed by returning a direct call with the formal minus a
+typed literal. The resolver checks actual declared names, scopes and
+signatures; a positional or hard-coded name convention is not used.
+It accepts forward calls, backward calls, and self-calls. Unsupported
+bodies or declarations reject.
+
+The `RCF1` packet contains a 16-byte header, a 12-byte entry per
+declaration, and a 38-byte text block per function, in source order.
+It is not an ELF or standalone program. Checked signed subtraction
+traps before a call if it overflows. Private layout records resolve
+the direct call from the next instruction; all bodies and targets
+must pass before writing output. Source, scratch and output must be
+disjoint. Runtime termination and stack depth are not proven.
+
+Independent Linux x86-64 replay matched six whole GNU assembler/linker
+images, 805 finite native results and 19 expected overflow traps.
+It verified 153 rejected inputs and three output canaries. The
+unchanged canonical declaration output still matches exactly. The
+development unit fits the original seed limit without changing the
+seed: 259,803-byte default ELF and 260,010-byte test dispatcher.
+These are private build measurements, not downloadable binaries.
+
+This verifies a bounded *source* subset, separate from fixed binary
+fixture relocation. It does not compile the canonical compiler's
+recursive components, prove general Laju recursion, or qualify
+Stage1, other platforms, or a production release.
