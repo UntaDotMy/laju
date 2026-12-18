@@ -1,0 +1,963 @@
+fn ws_read(at:i32) i32 { return std::bootstrap_workspace_read(at); }
+fn ws_write(at:i32, value:i32) i32 { return std::bootstrap_workspace_write(at,value); }
+fn read32(at:i32) i32 { return if ws_read(at+3)<128 {(ws_read(at)+ws_read(at+1)*256)+(ws_read(at+2)+ws_read(at+2+1)*256)*65536} else {0-1}; }
+fn store16(at:i32, value:i32) i32 {
+var result:i32=ws_write(at,(value-(value/256)*256));
+return ws_write(at+1,value/256);
+}
+fn store32(at:i32, value:i32) i32 {
+var result:i32=store16(at,value-(value/65536)*65536);
+return store16(at+2,value/65536);
+}
+fn collect() i32 {
+var n:i32=0;
+var b:i32=std::read_stdin_byte_buffered();
+var status:i32=0;
+while b >= 0 {
+status=if n<65536 {ws_write(n,b)} else {65};
+n=if status==0 {n+1} else {n};
+b=if status==0 {std::read_stdin_byte_buffered()} else {0-3};
+}
+return if b==(0-1) { n } else { 0-1 };
+}
+fn guard_info(tag:i32,addr:i32) i32 {
+var op:i32=tag-256*(tag/256);
+var marker:i32=if tag<256 {1} else {tag/256-2*(tag/512)};
+var ok:i32=if tag>=128 {if tag<1048576 {if marker==1 {
+if op==132 {1} else {if op==133 {1} else {if op>=140 {if op<=143 {1} else {0}} else {0}}}
+} else {0}} else {0}} else {0};
+return if ok==1 {if tag>=256 {tag/8192} else {read32(addr+4)/256}} else {0-1};
+}
+fn call_ok(arg:i32, state:i32) i32 {
+var target:i32=arg/256;
+var current:i32=read32(126664);
+var is_literal:i32=state/32;
+var initialized:i32=state-32*is_literal;
+var ord_ok:i32=if target<read32(126656) {if current==0 {1} else {if target+1<current {1} else {0}}} else {0};
+var arity:i32=if ord_ok==1 {read32(32768+20*target+4)} else {0-1};
+var slots:i32=arg-256*target;
+var first:i32=slots-16*(slots/16);
+var second:i32=slots/16;
+var first_ok:i32=if is_literal==1 {if first==0 {1} else {0}} else {if first<initialized {1} else {0}};
+return if arg>=0 {if ord_ok==1 {if arity==0 {if is_literal==0 {if slots==0 {1} else {0}} else {0}} else {
+if first_ok==1 {if arity==1 {if second==0 {1} else {0}} else {if second<initialized {1} else {0}}} else {0}
+}} else {0}} else {0};
+}
+fn runtime_atom(i:i32,n:i32) i32 {
+var a:i32=read32(126908)+8*i;
+var init:i32=read32(126732);
+var tag:i32=read32(a);
+var arg:i32=read32(a+4);
+var next:i32=if i+1<n {read32(a+8)} else {0-1};
+var flags:i32=read32(126776);
+var k:i32=if tag==88 {1} else {if tag==104 {4} else {if tag==6 {if next==96 {2} else {0}} else {0}}};
+var after:i32=i+(if k==2 {2} else {1});
+var consume:i32=if after<n {read32(a+8*(after-i))} else {4};
+var ok:i32=if k>0 {if i<n {if after<=n {if consume==4 {1} else {if consume==40 {1} else {if consume==48 {1} else {0}}}} else {0}} else {0}} else {0};
+var ignored:i32=0;
+ok=if ok==1 {if k==1 {if arg>=0 {if arg<init {1} else {0}} else {0}} else {if k==4 {if arg==0 {1} else {0}} else {
+if call_ok(arg,init)==1 {if read32(32768+20*(arg/256)+4)==1 {if read32(a+12)==0 {1} else {0}} else {0}} else {0}
+}}} else {0};
+ignored=if ok==1 {store32(126776,flags+k*(1-(flags/k-2*(flags/(2*k)))))} else {0};
+ignored=if ok==1 {if k==2 {ws_write(126256+i+1,2)} else {0}} else {0};
+return if ok==1 {after} else {0-1};
+}
+fn capsule_size(flags:i32) i32 {
+return 44*(flags-2*(flags/2))+181*(flags/2-2*(flags/4))+106*(flags/4);
+}
+fn verify_product(start:i32,n:i32) i32 {
+var i0:i32=start-128*(start/128);
+var after_group:i32=start/256;
+var was_live:i32=start/128-2*after_group;
+var factors:i32=if after_group>0 {1} else {0};
+var i:i32=if after_group>0 {after_group} else {i0+1};
+var base:i32=read32(126908);
+var initialized:i32=read32(126732);
+var pending:i32=read32(base+8*i0+4);
+var at:i32=0;
+var tag:i32=0;
+var mode:i32=0;
+var kind:i32=0;
+var arg:i32=0;
+var end0:i32=0-1;
+var ignored:i32=0;
+var ok:i32=if read32(126728)>=3 {if read32(126756)==0 {if pending>=0 {if pending<=2 {
+if pending==0 {if was_live==0 {1} else {0}} else {if was_live==1 {1} else {0}}
+} else {0}} else {0}} else {0}} else {0};
+i=if ok==1 {i} else {n};
+while i<n {
+at=base+8*i;
+tag=read32(at);
+mode=if tag>=1048576 {tag-8*(tag/8)} else {tag/8};
+kind=if tag>=1048576 {if tag<2097152 {6} else {0}} else {if tag>=0 {if tag<32 {tag-8*mode} else {0}} else {0}};
+arg=if kind==6 {if tag>=1048576 {tag-1048576-mode} else {read32(at+4)}} else {if kind==2 {read32(at+4)} else {0}};
+ok=if tag==64 {if factors>=2 {if read32(at+4)==pending {1} else {0}} else {0}} else {
+if (if factors==0 {if mode==0 {1} else {0}} else {if mode==3 {1} else {0}})==1 {
+if kind==2 {if arg>=0 {if arg<initialized {1} else {0}} else {0}} else {
+if kind==3 {1} else {if kind==6 {call_ok(arg,initialized+(if tag>=1048576 {32} else {0}))} else {0}}
+}} else {0}
+};
+ignored=if ok==1 {ws_write(126256+i,2)} else {0};
+end0=if ok==1 {if tag==64 {i+1} else {end0}} else {end0};
+factors=if ok==1 {if tag!=64 {factors+1} else {factors}} else {factors};
+i=if ok==1 {if tag==64 {n} else {i+1}} else {n};
+}
+ignored=if end0>i0 {store32(126740,1)} else {0};
+return end0;
+}
+fn verify_arm(i0:i32,n:i32) i32 {
+var i:i32=i0;
+var base:i32=read32(126908);
+var initialized:i32=read32(126732);
+var live:i32=0;
+var phase:i32=0;
+var at:i32=0;
+var tag:i32=0;
+var mode:i32=0;
+var kind:i32=0;
+var arg:i32=0;
+var ok:i32=1;
+var ignored:i32=0;
+while i<n {
+at=base+8*i;
+tag=read32(at);
+phase=0;
+while tag==56 {
+ignored=ws_write(126256+i,2);
+arg=verify_product(i+128*live,n);
+ok=if arg>i {1} else {0};
+live=if ok==1 {1} else {0};
+i=if ok==1 {arg} else {n};
+tag=0;
+phase=1;
+}
+while phase==0 {
+mode=if tag>=1048576 {tag-8*(tag/8)} else {tag/8};
+kind=if tag>=1048576 {if tag<2097152 {6} else {0}} else {if tag>=0 {if tag<24 {tag-8*mode} else {0}} else {0}};
+arg=if kind==6 {if tag>=1048576 {tag-1048576-mode} else {read32(at+4)}} else {if kind==2 {read32(at+4)} else {0}};
+ok=if live==0 {if mode==0 {1} else {0}} else {if mode>=1 {if mode<=2 {1} else {0}} else {0}};
+ok=if ok==1 {if kind==2 {if arg>=0 {if arg<initialized {1} else {0}} else {0}} else {
+if kind==3 {1} else {if kind==6 {call_ok(arg,initialized+(if tag>=1048576 {32} else {0}))} else {0}}
+}} else {0};
+ignored=if ok==1 {ws_write(126256+i,2)} else {0};
+live=if ok==1 {1} else {0};
+i=if ok==1 {i+1} else {n};
+phase=1;
+}
+}
+return if i0<n {if live==1 {ok} else {0}} else {0};
+}
+fn computed_start(i:i32,n:i32) i32 {
+var base:i32=read32(126908);
+var a:i32=base+8*i;
+var tag:i32=if i<n {read32(a)} else {0-1};
+var bare:i32=if tag>=2097152 {if tag<3145728 {1} else {0}} else {0};
+var next:i32=if bare==0 {if i+1<n {read32(a+8)} else {0-1}} else {0-1};
+var literal:i32=if tag>=1048576 {if tag<2097152 {if tag-8*(tag/8)==0 {1} else {0}} else {0}} else {0};
+var arg:i32=if tag==6 {read32(a+4)} else {if literal==1 {tag-1048576} else {0-1}};
+var ok:i32=if next>=6291456 {if next<7340032 {if read32(126728)>=6 {1} else {0}} else {0}} else {0};
+var ignored:i32=0;
+ok=if ok==1 {if arg>=0 {call_ok(arg,read32(126732)+32*literal)} else {0}} else {0};
+ignored=if ok==1 {ws_write(126256+i+1,2)} else {0};
+return if bare==1 {i} else {if ok==1 {i+1} else {0-1}};
+}
+fn verify_choice(i:i32,n:i32) i32 {
+var base:i32=read32(126908);
+var a:i32=base+8*i;
+var computed:i32=if read32(a)>=6291456 {1} else {0};
+var tag:i32=read32(a)-2097152-4194304*computed;
+var initialized:i32=read32(126732);
+var f:i32=guard_info(tag,a);
+var raw:i32=0;
+var left:i32=0;
+var right:i32=0;
+var join:i32=0;
+var end0:i32=0;
+var op:i32=0;
+var ok:i32=if f>=0 {1} else {0};
+var ignored:i32=0;
+raw=if ok==1 {if tag<256 {read32(a+4)} else {0}} else {0};
+left=if ok==1 {if tag>=256 {tag/512-16*f} else {raw-16*(raw/16)}} else {0};
+right=if ok==1 {if tag>=256 {left} else {raw/16-16*f}} else {0};
+ok=if ok==1 {if raw>=0 {if (if computed==1 {if left==0 {1} else {0}} else {if left<initialized {1} else {0}})==1 {if (if computed==1 {if tag>=256 {1} else {if right<initialized {1} else {0}}} else {if right<initialized {1} else {0}})==1 {if f>i+2 {if f<n {1} else {0}} else {0}} else {0}} else {0}} else {0}} else {0};
+join=if ok==1 {base+8*(f-1)} else {0};
+ok=if ok==1 {if read32(join)==24 {1} else {0}} else {0};
+end0=if ok==1 {read32(join+4)} else {0};
+ok=if ok==1 {if end0>f {if end0<=n {1} else {0}} else {0}} else {0};
+op=if ok==1 {if end0<n {read32(base+8*end0)} else {4}} else {0};
+ok=if ok==1 {if op==4 {1} else {if op==40 {1} else {if op==48 {1} else {0}}}} else {0};
+ok=if ok==1 {verify_arm(i+1,f-1)} else {0};
+ok=if ok==1 {verify_arm(f,end0)} else {0};
+ignored=if ok==1 {ws_write(126256+f-1,2)} else {0};
+return if ok==1 {end0} else {0-1};
+}
+fn verify_group(start:i32,n:i32) i32 {
+var i:i32=start-128*(start/128);
+var base:i32=read32(126908);
+var begin:i32=base+8*i;
+var arg:i32=read32(begin+4);
+var end0:i32=arg/8;
+var mode:i32=arg-8*end0;
+var checked:i32=0-1;
+var ignored:i32=0;
+var ok:i32=if read32(126728)>=4 {if arg>=0 {if mode<=2 {if end0>i+4 {if end0<n {1} else {0}} else {0}} else {0}} else {0}} else {0};
+ok=if ok==1 {if mode==0 {if start/128==0 {1} else {0}} else {if start/128==1 {1} else {0}}} else {0};
+ok=if ok==1 {if read32(base+8*end0)==80 {if read32(base+8*end0+4)==mode {1} else {0}} else {0}} else {0};
+ignored=if ok==1 {store32(126756,1)} else {0};
+checked=if ok==1 {computed_start(i+1,end0)} else {0-1};
+checked=if checked>=0 {verify_choice(checked,end0)} else {0-1};
+ignored=store32(126756,0);
+ok=if ok==1 {if checked==end0 {1} else {0}} else {0};
+ignored=if ok==1 {ws_write(126256+i+1,2)} else {0};
+ignored=if ok==1 {ws_write(126256+end0,2)} else {0};
+ignored=if ok==1 {store32(126752,1)} else {0};
+return if ok==1 {end0+1} else {0-1};
+}
+fn verify_outer_product(start:i32,n:i32) i32 {
+var i:i32=start-128*(start/128);
+var base:i32=read32(126908);
+var a:i32=base+8*(i+1);
+var next_is_group:i32=if i+1<n {if read32(a)==72 {1} else {0}} else {0};
+var next:i32=0;
+var ignored:i32=0;
+ignored=if next_is_group==1 {ws_write(126256+i+1,2)} else {0};
+next=if next_is_group==1 {verify_group(i+1,n)} else {0};
+return if next>=0 {verify_product(start+256*next,n)} else {0-1};
+}
+fn verify_outer_arm(i0:i32,n:i32) i32 {
+var i:i32=i0;
+var base:i32=read32(126908);
+var initialized:i32=read32(126732);
+var live:i32=0;
+var phase:i32=0;
+var at:i32=0;
+var tag:i32=0;
+var mode:i32=0;
+var kind:i32=0;
+var arg:i32=0;
+var ok:i32=1;
+var ignored:i32=0;
+arg=if read32(126728)>=8 {runtime_atom(i,n)} else {0-1};
+while arg>=0 {
+ok=if arg==n {1} else {0};
+ignored=if ok==1 {ws_write(126256+i,2)} else {0};
+live=ok;
+i=n;
+arg=0-1;
+}
+arg=if i<n {if read32(126728)>=7 {computed_start(i,n)} else {0-1}} else {0-1};
+while arg>=0 {
+ok=if verify_choice(arg,n)==n {1} else {0};
+ignored=if ok==1 {ws_write(126256+i,2)} else {0};
+live=ok;
+i=n;
+arg=0-1;
+}
+while i<n {
+at=base+8*i;
+tag=read32(at);
+phase=0;
+while tag==72 {
+ignored=ws_write(126256+i,2);
+arg=verify_group(i+128*live,n);
+ok=if arg>i {1} else {0};
+live=if ok==1 {1} else {0};
+i=if ok==1 {arg} else {n};
+tag=0;
+phase=1;
+}
+while tag==56 {
+ignored=ws_write(126256+i,2);
+arg=verify_outer_product(i+128*live,n);
+ok=if arg>i {1} else {0};
+live=if ok==1 {1} else {0};
+i=if ok==1 {arg} else {n};
+tag=0;
+phase=1;
+}
+while phase==0 {
+mode=if tag>=1048576 {tag-8*(tag/8)} else {tag/8};
+kind=if tag>=1048576 {if tag<2097152 {6} else {0}} else {if tag>=0 {if tag<24 {tag-8*mode} else {0}} else {0}};
+arg=if kind==6 {if tag>=1048576 {tag-1048576-mode} else {read32(at+4)}} else {if kind==2 {read32(at+4)} else {0}};
+ok=if live==0 {if mode==0 {1} else {0}} else {if mode>=1 {if mode<=2 {1} else {0}} else {0}};
+ok=if ok==1 {if kind==2 {if arg>=0 {if arg<initialized {1} else {0}} else {0}} else {
+if kind==3 {1} else {if kind==6 {call_ok(arg,initialized+(if tag>=1048576 {32} else {0}))} else {0}}
+}} else {0};
+ignored=if ok==1 {ws_write(126256+i,2)} else {0};
+live=if ok==1 {1} else {0};
+i=if ok==1 {i+1} else {n};
+phase=1;
+}
+}
+return if i0<n {if live==1 {ok} else {0}} else {0};
+}
+fn verify_outer_choice(i:i32,n:i32) i32 {
+var base:i32=read32(126908);
+var a:i32=base+8*i;
+var computed:i32=if read32(a)>=6291456 {1} else {0};
+var tag:i32=read32(a)-2097152-4194304*computed;
+var initialized:i32=read32(126732);
+var f:i32=guard_info(tag,a);
+var raw:i32=0;
+var left:i32=0;
+var right:i32=0;
+var join:i32=0;
+var end0:i32=0;
+var op:i32=0;
+var ok:i32=if f>=0 {1} else {0};
+var ignored:i32=0;
+raw=if ok==1 {if tag<256 {read32(a+4)} else {0}} else {0};
+left=if ok==1 {if tag>=256 {tag/512-16*f} else {raw-16*(raw/16)}} else {0};
+right=if ok==1 {if tag>=256 {left} else {raw/16-16*f}} else {0};
+ok=if ok==1 {if raw>=0 {if (if computed==1 {if left==0 {1} else {0}} else {if left<initialized {1} else {0}})==1 {if (if computed==1 {if tag>=256 {1} else {if right<initialized {1} else {0}}} else {if right<initialized {1} else {0}})==1 {if f>i+2 {if f<n {1} else {0}} else {0}} else {0}} else {0}} else {0}} else {0};
+join=if ok==1 {base+8*(f-1)} else {0};
+ok=if ok==1 {if read32(join)==24 {1} else {0}} else {0};
+end0=if ok==1 {read32(join+4)} else {0};
+ok=if ok==1 {if end0>f {if end0<=n {1} else {0}} else {0}} else {0};
+op=if ok==1 {if end0<n {read32(base+8*end0)} else {4}} else {0};
+ok=if ok==1 {if op==4 {1} else {if op==40 {1} else {if op==48 {1} else {0}}}} else {0};
+ok=if ok==1 {verify_outer_arm(i+1,f-1)} else {0};
+ok=if ok==1 {verify_outer_arm(f,end0)} else {0};
+ignored=if ok==1 {ws_write(126256+f-1,2)} else {0};
+return if ok==1 {end0} else {0-1};
+}
+fn verify_values(n:i32, cap:i32) i32 {
+var i:i32=0;
+var base:i32=read32(126908);
+var initialized:i32=read32(126660);
+var value_done:i32=0;
+var phase:i32=1;
+var live:i32=0;
+var at:i32=0;
+var tag:i32=0;
+var kind:i32=0;
+var mode:i32=0;
+var arg:i32=0;
+var ctl:i32=0;
+var tmp:i32=0;
+var ok:i32=1;
+var ignored:i32=0;
+while i<16 {
+ignored=ws_write(126352+i,0);
+i=i+1;
+}
+i=0;
+while i<n {
+at=base+8*i;
+tag=read32(at);
+value_done=0;
+ignored=if read32(126728)>=8 {if live==0 {store32(126732,initialized)} else {0}} else {0};
+tmp=if live==0 {if read32(126728)>=8 {runtime_atom(i,n)} else {0-1}} else {0-1};
+while tmp>i {
+ignored=ws_write(126256+i,0);
+live=1;
+i=tmp;
+tag=0;
+value_done=1;
+}
+ctl=if value_done==0 {if i+1<n {read32(at+8)} else {0}} else {0};
+ctl=if ctl>=6291456 {if ctl<7340032 {1} else {0}} else {0};
+while (if tag>=2097152 {1} else {ctl})==1 {
+ignored=ws_write(126256+i,live);
+ignored=store32(126732,initialized);
+tmp=if live==0 {if read32(126728)>=2 {computed_start(i,n)} else {0-1}} else {0-1};
+tmp=if tmp>=0 {verify_outer_choice(tmp,n)} else {0-1};
+ok=if tmp>i {1} else {0};
+live=if ok==1 {1} else {0};
+i=if ok==1 {tmp} else {n};
+tag=0;
+ctl=0;
+value_done=1;
+}
+while tag==72 {
+ignored=ws_write(126256+i,live);
+ignored=store32(126732,initialized);
+tmp=verify_group(i+128*live,n);
+ok=if tmp>i {1} else {0};
+live=if ok==1 {1} else {0};
+i=if ok==1 {tmp} else {n};
+tag=0;
+value_done=1;
+}
+while tag==56 {
+ignored=ws_write(126256+i,live);
+ignored=store32(126732,initialized);
+tmp=verify_outer_product(i+128*live,n);
+ok=if tmp>i {1} else {0};
+live=if ok==1 {1} else {0};
+i=if ok==1 {tmp} else {n};
+tag=0;
+value_done=1;
+}
+while value_done==0 {
+mode=if tag>=1048576 {tag-8*(tag/8)} else {tag/8};
+kind=if tag>=1048576 {6} else {if tag>=0 {if tag<24 {tag-8*mode} else {0}} else {0}};
+arg=if tag>=1048576 {tag-1048576-mode} else {if tag>=256 {0} else {if kind==3 {0} else {read32(at+4)}}};
+ctl=if tag==5 {1} else {if guard_info(tag,at)>=0 {1} else {0}};
+ignored=ws_write(126256+i,live);
+tmp=if kind==2 {if arg>=0 {if arg<initialized {1} else {0}} else {0}} else {
+if kind==3 {1} else {if kind==6 {call_ok(arg,initialized+(if tag>=1048576 {32} else {0}))} else {0}}
+};
+ok=if ctl==1 {if live==0 {if initialized==cap {1} else {0}} else {0}} else {if tag==40 {if phase==1 {if live==1 {if arg==initialized {if initialized<cap {1} else {0}} else {0}} else {0}} else {0}} else {
+if tag==48 {if phase==1 {if live==1 {if arg==initialized {if initialized<cap {1} else {0}} else {0}} else {0}} else {0}} else {
+if tag==4 {if initialized==cap {if live==1 {if arg>=0 {if arg<initialized {ws_read(126352+arg)} else {0}} else {0}} else {0}} else {0}} else {
+if tmp==1 {if mode<=2 {if mode==0 {if live==0 {1} else {0}} else {live}} else {0}} else {0}}
+}}};
+tmp=if tag==40 {1} else {if tag==48 {1} else {0}};
+ignored=if ok==1 {if tmp==1 {ws_write(126352+initialized,if tag==48 {1} else {0})} else {0}} else {0};
+initialized=if ok==1 {initialized+tmp} else {initialized};
+live=if ok==1 {if tmp==1 {0} else {if tag==4 {0} else {if ctl==1 {0} else {1}}}} else {live};
+phase=if tag==4 {0} else {if ctl==1 {0} else {phase}};
+i=if ok==1 {i+1} else {n};
+value_done=1;
+}
+}
+return if ok==1 {if live==1 {if initialized==cap {1} else {0}} else {0}} else {0};
+}
+fn verify_edges(n:i32,cap:i32) i32 {
+var i:i32=0;
+var base:i32=read32(126908);
+var a:i32=0;
+var b:i32=0;
+var op:i32=0;
+var arg:i32=0;
+var dst:i32=0;
+var test:i32=0;
+var left:i32=0;
+var right:i32=0;
+var ok:i32=1;
+while i<n {
+a=base+8*i;
+op=read32(a);
+dst=guard_info(op,a);
+test=if dst>=0 {1} else {0};
+arg=if test==1 {if op<256 {read32(a+4)} else {0}} else {0};
+dst=if test==1 {dst} else {if op==5 {read32(a+4)} else {0}};
+left=if test==1 {if op>=256 {op/512-16*dst} else {arg-16*(arg/16)}} else {0};
+right=if test==1 {if op>=256 {left} else {arg/16-16*dst}} else {0};
+ok=if test==1 {if dst>i {if dst<n {if left<cap {if right<cap {if arg>=0 {
+if ws_read(126256+dst)==0 {1} else {0}
+} else {0}} else {0}} else {0}} else {0}} else {0}} else {
+if op==5 {if dst>=0 {if dst<i {
+if guard_info(read32(base+8*dst),base+8*dst)==i+1 {if ws_read(126256+dst)==0 {1} else {0}} else {0}
+} else {0}} else {0}} else {1}
+};
+i=if ok==1 {i+1} else {n};
+}
+return ok;
+}
+fn body_tape_base(helpers:i32) i32 {
+return if read32(126728)>=5 {32768+((20*helpers+15)/16)*16} else {33088};
+}
+fn wire(size:i32) i32 {
+var bodies:i32=0;
+var total:i32=0;
+var from:i32=0;
+var to:i32=33088;
+var ord:i32=0;
+var d:i32=0;
+var n:i32=0;
+var cap:i32=0;
+var arity:i32=0;
+var at:i32=0;
+var expected:i32=0;
+var ignored:i32=0;
+var ok:i32=if size>=40 {1} else {0};
+ok=if ok==1 {if read32(0)==827736659 {if read32(4)==1 {1} else {0}} else {
+if read32(0)==844513875 {if read32(4)==2 {1} else {0}} else {if read32(0)==861291091 {if read32(4)==3 {1} else {0}} else {if read32(0)==878068307 {if read32(4)==4 {1} else {0}} else {if read32(0)==894845523 {if read32(4)==5 {1} else {0}} else {if read32(0)==911622739 {if read32(4)==6 {1} else {0}} else {if read32(0)==928399955 {if read32(4)==7 {1} else {0}} else {if read32(0)==945177171 {if read32(4)==8 {1} else {0}} else {0}}}}}}}
+}} else {0};
+ignored=if ok==1 {store32(126728,read32(4))} else {0};
+ignored=store32(126776,0);
+bodies=if ok==1 {read32(8)} else {0};
+total=if ok==1 {read32(12)} else {0};
+ok=if bodies>=1 {if bodies<=(if read32(126728)>=5 {65} else {17}) {if total>=bodies {if total<=1000 {1} else {0}} else {0}} else {0}} else {0};
+bodies=if ok==1 {bodies} else {0};
+total=if ok==1 {total} else {0};
+from=16+16*bodies;
+to=if ok==1 {body_tape_base(bodies-1)} else {33088};
+ok=if ok==1 {if size==from+8*total {
+if size<=32768 {if to>=32768+20*(bodies-1) {if to+8*total<=65536 {1} else {0}} else {0}} else {0}
+} else {0}} else {0};
+ok=if ok==1 {if read32(126728)>=5 {
+if 373+37*(bodies-1)+(if bodies>1 {32} else {20})*total<=32768 {1} else {0}
+} else {1}} else {0};
+ignored=if ok==1 {store32(126656,bodies-1)} else {0};
+ignored=if ok==1 {store32(126700,32768)} else {0};
+ord=if ok==1 {0} else {bodies};
+while ord<bodies {
+at=16+16*ord;
+arity=read32(at);
+cap=read32(at+4);
+n=read32(at+8);
+ok=if arity>=0 {if arity<=2 {if cap>=arity {if cap<=16 {if n>0 {if n<=80 {
+if read32(at+12)==expected {if expected+n<=total {
+if ord==0 {if arity==0 {1} else {0}} else {1}
+} else {0}} else {0}
+} else {0}} else {0}} else {0}} else {0}} else {0}} else {0};
+d=32768+20*(ord-1);
+ignored=if ok==1 {if ord>0 {store32(d,cap)} else {store32(126724,cap)}} else {0};
+ignored=if ok==1 {if ord>0 {store32(d+4,arity)} else {0}} else {0};
+ignored=if ok==1 {if ord>0 {store32(d+8,n)} else {store32(126668,n)}} else {0};
+ignored=if ok==1 {if ord>0 {store32(d+16,to+8*expected)} else {0}} else {0};
+expected=if ok==1 {expected+n} else {expected};
+ord=if ok==1 {ord+1} else {bodies};
+}
+ok=if ok==1 {if expected==total {1} else {0}} else {0};
+at=0;
+while at<8*total {
+ignored=if ok==1 {ws_write(to+at,ws_read(from+at))} else {0};
+at=if ok==1 {at+1} else {8*total};
+}
+ord=if ok==1 {0} else {bodies};
+while ord<bodies {
+d=32768+20*(ord-1);
+cap=if ord>0 {read32(d)} else {read32(126724)};
+arity=if ord>0 {read32(d+4)} else {0};
+n=if ord>0 {read32(d+8)} else {read32(126668)};
+ignored=store32(126664,ord);
+ignored=store32(126660,arity);
+ignored=store32(126908,if ord>0 {read32(d+16)} else {to});
+ignored=store32(126740,0);
+ignored=store32(126752,0);
+ignored=store32(126756,0);
+ok=verify_values(n,cap);
+ok=if ok==1 {verify_edges(n,cap)} else {0};
+ignored=if ok==1 {if ord>0 {store32(d,cap+32*read32(126740)+64*read32(126752))} else {store32(126724,cap+32*read32(126740)+64*read32(126752))}} else {0};
+ord=if ok==1 {ord+1} else {bodies};
+}
+ok=if ok==1 {if read32(126728)>=8 {
+if 373+37*(bodies-1)+(if bodies>1 {32} else {20})*total+capsule_size(read32(126776))<=32768 {1} else {0}
+} else {1}} else {0};
+return if ok==1 {total} else {0-1};
+}
+fn emit_body(bytes:i32,n:i32) i32 {
+var frame:i32=if read32(126664)>0 {0} else {((bytes+15)/16)*16+16};
+var width:i32=if read32(126656)>0 {32} else {20};
+var at:i32=if read32(126664)>0 {read32(126680)+(if read32(126688)>0 {16} else {13})} else {347};
+var end0:i32=at+width*n;
+var readers:i32=read32(126684);
+var i:i32=0;
+var j:i32=0;
+var tag:i32=0;
+var mode:i32=0;
+var kind:i32=0;
+var arg:i32=0;
+var argpos:i32=0;
+var slot:i32=0;
+var branch:i32=0;
+var op_at:i32=0;
+var ignored:i32=0;
+while i<n {
+j=0;
+while j<width {
+ignored=ws_write(at+j,144);
+j=j+1;
+}
+argpos=read32(126908)+4+8*i;
+tag=read32(argpos-4);
+tag=if tag>=6291456 {tag-4194304} else {tag};
+tag=if tag>=2097152 {tag-2097152} else {tag};
+op_at=if width==32 {at+20} else {at+8};
+mode=if tag>=1048576 {tag-8*(tag/8)} else {tag/8};
+kind=if tag<128 {tag-8*mode} else {if tag>=1048576 {6} else {0}};
+arg=if tag>=1048576 {tag-1048576-mode} else {if tag>=256 {0} else {if kind!=3 {read32(argpos)} else {0}}};
+j=kind;
+while j==1 {
+ignored=store16(at,35144);
+ignored=store16(at+2,59623);
+ignored=store32(at+4,readers+8*arg-(at+8));
+j=0;
+}
+j=kind;
+while j==2 {
+ignored=store16(at,33931);
+ignored=ws_write(at+2,36);
+ignored=store32(at+3,frame+4*arg);
+j=0;
+}
+j=kind;
+while j==3 {
+ignored=ws_write(at,184);
+ignored=store16(at+1,(ws_read(argpos)+ws_read(argpos+1)*256));
+ignored=store16(at+3,(ws_read(argpos+2)+ws_read(argpos+2+1)*256));
+j=0;
+}
+branch=if kind==6 {read32(126700)+20*(arg/256)} else {0};
+arg=if kind==6 {arg-(arg/256)*256} else {arg};
+j=kind;
+while j==6 {
+slot=read32(branch+4);
+while slot>0 {
+ignored=if tag>=1048576 {ws_write(at,191)} else {store16(at,if read32(126688)>0 {36168} else {48267})};
+ignored=if tag>=1048576 {store16(at+1,(ws_read(argpos)+ws_read(argpos+1)*256))} else {ws_write(at+2,if read32(126688)>0 {60} else {36})};
+ignored=if tag>=1048576 {store16(at+3,(ws_read(argpos+2)+ws_read(argpos+2+1)*256))} else {if read32(126688)>0 {store16(at+3,36900)} else {store32(at+3,frame+4*(arg-16*(arg/16)))}};
+slot=0;
+}
+ignored=if read32(126688)>0 {store16(at+5,37008)} else {0};
+slot=read32(branch+4);
+while slot==2 {
+ignored=store16(at+7,46219);
+ignored=ws_write(at+9,36);
+ignored=store32(at+10,frame+4*(arg/16));
+slot=0;
+}
+ignored=ws_write(at+14,232);
+ignored=store32(at+15,read32(branch+12)-(at+19));
+j=0;
+}
+j=kind;
+while j==7 {
+ignored=store32(at,611617608);
+ignored=ws_write(at+4,32);
+ignored=store16(at+5,34443);
+ignored=store32(at+7,arg);
+j=0;
+}
+j=tag;
+while j==32 {
+ignored=store32(at,611617608);
+ignored=ws_write(at+4,32);
+ignored=store16(at+5,35140);
+ignored=ws_write(at+7,190);
+ignored=store32(at+8,arg);
+j=0;
+}
+j=if kind>=6 {1} else {if kind>=1 {if kind<=3 {1} else {0}} else {0}};
+while j==1 {
+ignored=if mode==3 {store16(op_at,3908)} else {store16(op_at,if mode==0 {35137} else {if mode==1 {321} else {10561}})};
+ignored=if mode==3 {store16(op_at+2,63663)} else {ws_write(op_at+2,199)};
+branch=if mode==3 {op_at+4} else {op_at+3};
+ignored=if mode>0 {store16(branch,32783)} else {0};
+ignored=if mode>0 {store32(branch+2,end0+10-(branch+6))} else {0};
+j=0;
+}
+j=if tag==40 {4} else {if tag==48 {4} else {kind}};
+while j==4 {
+ignored=store32(at,616335684);
+ignored=store32(at+4,frame+4*arg);
+j=0;
+}
+j=tag;
+while j==5 {
+ignored=ws_write(at,233);
+ignored=store16(at+1,65536+width*(arg-i)-5);
+ignored=store16(at+3,65535);
+j=0;
+}
+j=tag;
+while j==24 {
+ignored=ws_write(at,233);
+ignored=store32(at+1,width*(arg-i)-5);
+j=0;
+}
+j=if tag==56 {arg} else {if tag==72 {arg-8*(arg/8)} else {0}};
+while j>0 {
+ignored=store32(at,616335684);
+ignored=store32(at+4,read32(if tag==72 {126760} else {126744}));
+j=0;
+}
+j=if tag==64 {arg} else {if tag==80 {arg} else {0}};
+while j>0 {
+ignored=store16(at,35140);
+ignored=ws_write(at+2,248);
+ignored=store32(at+3,616336196);
+ignored=store32(at+7,read32(if tag==80 {126760} else {126744}));
+ignored=store16(at+11,if arg==1 {321} else {10561});
+ignored=ws_write(at+13,199);
+ignored=store16(at+14,32783);
+ignored=store32(at+16,end0+10-(at+20));
+j=0;
+}
+j=if tag==88 {1} else {if tag==96 {2} else {if tag==104 {3} else {0}}};
+while j>0 {
+slot=if j==1 {7} else {if j==2 {3} else {0}};
+ignored=if j==1 {store16(at,48267)} else {if j==2 {store16(at,35140)} else {0}};
+ignored=if j==1 {ws_write(at+2,36)} else {if j==2 {ws_write(at+2,255)} else {0}};
+ignored=if j==1 {store32(at+3,frame+4*arg)} else {0};
+branch=read32(126760+4*j);
+ignored=ws_write(at+slot,232);
+ignored=store32(at+slot+1,branch-(at+slot+5));
+ignored=store16(at+slot+5,35137);
+ignored=ws_write(at+slot+7,199);
+j=0;
+}
+branch=if tag>=256 {tag/8192} else {if tag>=128 {arg/256} else {0}};
+slot=if tag>=256 {tag/512-16*branch} else {if tag>=128 {arg-256*branch} else {0}};
+j=if tag<1048576 {tag} else {0};
+while j>=128 {
+ignored=if read32(argpos-4)>=6291456 {store16(at,35140)} else {store16(at,33931)};
+ignored=if read32(argpos-4)>=6291456 {ws_write(at+2,248)} else {ws_write(at+2,36)};
+ignored=if read32(argpos-4)<6291456 {store32(at+3,frame+4*(slot-(slot/16)*16))} else {0};
+ignored=if tag>=256 {ws_write(at+7,61)} else {store16(at+7,33851)};
+ignored=if tag>=256 {store16(at+8,(ws_read(argpos)+ws_read(argpos+1)*256))} else {ws_write(at+9,36)};
+ignored=if tag>=256 {store16(at+10,(ws_read(argpos+2)+ws_read(argpos+2+1)*256))} else {store32(at+10,frame+4*(slot/16))};
+ignored=store16(at+14,15+256*(tag-256*(tag/256)));
+ignored=store32(at+16,width*(branch-i)-20);
+j=0;
+}
+at=at+width;
+i=i+1;
+}
+j=read32(126664);
+while j==0 {
+ignored=store32(end0+0,1039698244);
+ignored=store32(end0+4,255);
+ignored=store32(end0+8,1706558838);
+ignored=store16(end0+12,0);
+ignored=store16(end0+14,35072);
+ignored=store32(end0+16,3979463);
+ignored=store32(end0+20,84869120);
+ignored=store16(end0+24,2831);
+j=1;
+}
+j=read32(126664);
+while j>0 {
+ignored=store32(end0+0,1224247620);
+ignored=store32(end0+4,1092666499);
+ignored=store32(end0+8,1707066207);
+ignored=store32(end0+14,3979264);
+ignored=store32(end0+20,185533711);
+ignored=ws_write(end0+6,read32(126748));
+j=0;
+}
+return 0;
+}
+fn install_runtime(base:i32, raw:i32) i32 {
+var at:i32=base;
+var flags:i32=if raw>=0 {if raw<=7 {raw} else {0}} else {0};
+var bit:i32=0;
+var ignored:i32=0;
+bit=(flags/1)-2*(flags/2);
+while bit==1 {
+ignored=store16(at,18517);
+ignored=store16(at+2,58761);
+ignored=store32(at+4,283935560);
+ignored=store16(at+8,32137);
+ignored=store16(at+10,35836);
+ignored=store32(at+12,4062277);
+ignored=store32(at+16,1912603136);
+ignored=store32(at+20,3979276);
+ignored=store32(at+24,1707016192);
+ignored=store32(at+28,251658240);
+ignored=store32(at+32,264276229);
+ignored=store32(at+36,1073774774);
+ignored=store16(at+40,128);
+ignored=store16(at+42,50121);
+at=at+44;
+bit=0;
+}
+bit=(flags/2)-2*(flags/4);
+while bit==1 {
+ignored=store16(at,18517);
+ignored=store16(at+2,58761);
+ignored=store32(at+4,283935560);
+ignored=store16(at+8,32137);
+ignored=store16(at+10,35836);
+ignored=store16(at+12,64581);
+ignored=store32(at+14,65341);
+ignored=store16(at+18,30208);
+ignored=store32(at+20,3979276);
+ignored=store32(at+24,1707016192);
+ignored=store32(at+28,251658240);
+ignored=store32(at+32,12075269);
+ignored=store32(at+36,1090551808);
+ignored=store16(at+40,49801);
+ignored=store32(at+42,209224001);
+ignored=store32(at+46,8192);
+ignored=store32(at+50,6717967);
+ignored=store16(at+54,0);
+ignored=store32(at+56,138971973);
+ignored=store32(at+60,206605121);
+ignored=store32(at+64,264907076);
+ignored=store32(at+68,14724);
+ignored=store32(at+72,536919552);
+ignored=store32(at+76,21233792);
+ignored=store32(at+80,112846);
+ignored=store32(at+84,29294592);
+ignored=store32(at+88,251658240);
+ignored=store16(at+92,18437);
+ignored=store32(at+94,268236931);
+ignored=store16(at+98,53636);
+ignored=store32(at+100,1224736767);
+ignored=store16(at+104,49285);
+ignored=store32(at+106,2199055);
+ignored=store32(at+110,961019904);
+ignored=store32(at+114,411504592);
+ignored=store32(at+118,1090519040);
+ignored=store16(at+122,16385);
+ignored=store16(at+124,59656);
+ignored=store16(at+126,65462);
+ignored=store16(at+128,65535);
+ignored=store16(at+130,49201);
+ignored=store32(at+132,138447169);
+ignored=store32(at+136,205556033);
+ignored=store32(at+140,1513);
+ignored=store16(at+144,47104);
+ignored=store16(at+146,65534);
+ignored=store16(at+148,65535);
+ignored=store16(at+150,49285);
+ignored=store32(at+152,1410319);
+ignored=store16(at+156,0);
+ignored=store32(at+158,205556545);
+ignored=store16(at+162,190);
+ignored=store32(at+164,1140883488);
+ignored=store16(at+168,5256);
+ignored=store32(at+170,1103167238);
+ignored=store32(at+174,822886537);
+ignored=store16(at+178,51648);
+ignored=ws_write(at+180,195);
+at=at+181;
+bit=0;
+}
+bit=(flags/4)-2*(flags/8);
+while bit==1 {
+ignored=store16(at,18517);
+ignored=store16(at+2,58761);
+ignored=store32(at+4,47169);
+ignored=store16(at+8,128);
+ignored=store32(at+10,138971973);
+ignored=store32(at+14,206605121);
+ignored=store32(at+18,264907076);
+ignored=store32(at+22,14724);
+ignored=store32(at+26,536919552);
+ignored=store32(at+30,21233792);
+ignored=store32(at+34,112846);
+ignored=store32(at+38,29294592);
+ignored=store32(at+42,251658240);
+ignored=store16(at+46,18437);
+ignored=store32(at+48,268236931);
+ignored=store16(at+52,53636);
+ignored=store32(at+54,1224736767);
+ignored=store16(at+58,49285);
+ignored=store32(at+60,2199055);
+ignored=store32(at+64,961019904);
+ignored=store32(at+68,411504592);
+ignored=store32(at+72,1090519040);
+ignored=store16(at+76,16385);
+ignored=store16(at+78,59656);
+ignored=store16(at+80,65462);
+ignored=store16(at+82,65535);
+ignored=store16(at+84,49201);
+ignored=store32(at+86,138447169);
+ignored=store32(at+90,205556033);
+ignored=store32(at+94,1513);
+ignored=store16(at+98,47104);
+ignored=store16(at+100,65534);
+ignored=store16(at+102,65535);
+ignored=store16(at+104,50013);
+at=at+106;
+bit=0;
+}
+return if raw>=0 {if raw<=7 {at} else {0-1}} else {0-1};
+}
+fn package(total:i32) i32 {
+var helpers:i32=read32(126656);
+var n:i32=read32(126668);
+var width:i32=if helpers>0 {32} else {20};
+var base:i32=373+37*helpers+width*total;
+var flags:i32=read32(126776);
+var first:i32=flags-2*(flags/2);
+var second:i32=flags/2-2*(flags/4);
+var size:i32=base+capsule_size(flags);
+var i:i32=helpers;
+var d:i32=0;
+var start:i32=373+width*n;
+var frame:i32=0;
+var ignored:i32=0;
+while i>0 {
+d=32768+20*(i-1);
+ignored=store32(d+12,start);
+start=start+37+32*read32(d+8);
+i=i-1;
+}
+i=0;
+while i<size {
+ignored=ws_write(i,0);
+i=i+1;
+}
+ignored=store32(0,1179403647);
+ignored=store32(4,65794);
+ignored=store32(16,4063234);
+ignored=store32(20,1);
+ignored=store32(24,4194536);
+ignored=store32(32,64);
+ignored=store32(52,3670080);
+ignored=store32(56,3);
+ignored=store32(64,1);
+ignored=store32(68,5);
+ignored=store32(80,4194304);
+ignored=store32(88,4194304);
+ignored=store32(96,size);
+ignored=store32(104,size);
+ignored=store32(112,4096);
+ignored=if flags>0 {store32(120,1)} else {0};
+ignored=if flags>0 {store32(124,6)} else {0};
+ignored=if flags>0 {store32(136,if flags==1 {8404992} else {8388608})} else {0};
+ignored=if flags>0 {store32(144,if flags==1 {8404992} else {8388608})} else {0};
+ignored=if flags>0 {store32(160,131072*first+(if flags>1 {16384} else {0}))} else {0};
+ignored=if flags>0 {store32(168,4096)} else {0};
+ignored=store32(126764,base);
+ignored=store32(126768,base+44*first);
+ignored=store32(126772,base+44*first+181*second);
+ignored=store32(176,1685382481);
+ignored=ws_write(180,6);
+ignored=ws_write(224,16);
+ignored=store16(232,33608);
+ignored=store16(234,61668);
+ignored=store16(236,33096);
+ignored=ws_write(238,236);
+frame=read32(126724)-32*(read32(126724)/32);
+frame=if frame<=8 {48} else {((4*frame+31)/16)*16};
+ignored=store32(239,frame);
+i=243;
+while i<347 {
+ignored=ws_write(i,144);
+i=i+1;
+}
+ignored=store32(126664,0);
+ignored=store32(126908,body_tape_base(helpers));
+ignored=store32(126744,0);
+ignored=store32(126760,4);
+ignored=emit_body(0,n);
+i=helpers;
+while i>0 {
+d=32768+20*(i-1);
+start=read32(d+12);
+ignored=store32(126680,start);
+ignored=store32(126660,read32(d+4));
+frame=read32(d)-32*(read32(d)/32);
+ignored=store32(126744,4*frame);
+frame=frame+read32(d)/32-2*(read32(d)/64);
+ignored=store32(126760,4*frame);
+frame=4*(frame+read32(d)/64);
+frame=if frame<=32 {32} else {((frame+15)/16)*16};
+ignored=store32(126748,frame);
+ignored=store16(start,22337);
+ignored=store32(start+2,552371016);
+ignored=ws_write(start+5,frame);
+ignored=store16(start+6,if read32(126660)>0 {15497} else {37008});
+ignored=ws_write(start+8,if read32(126660)>0 {36} else {144});
+ignored=store16(start+9,if read32(126660)==2 {29833} else {37008});
+ignored=store16(start+11,if read32(126660)==2 {1060} else {37008});
+ignored=store32(126664,i);
+ignored=store32(126908,read32(d+16));
+ignored=emit_body(0,read32(d+8));
+i=i-1;
+}
+ignored=if flags>0 {install_runtime(base,flags)} else {base};
+return if ignored==size {size} else {0-1};
+}
+fn main() i32 {
+var size:i32=collect();
+var rows:i32=wire(size);
+var cap:i32=if rows>0 {373+37*read32(126656)+(if read32(126656)>0 {32} else {20})*rows} else {0};
+var code:i32=if cap>0 {if cap<=32768 {package(rows)} else {0-1}} else {0-1};
+var status:i32=if code>0 {0} else {65};
+var at:i32=0;
+while at<code {
+status=std::write_stdout_byte_buffered(ws_read(at));
+at=if status==0 {at+1} else {code};
+}
+status=if status==0 {std::flush_stdout()} else {status};
+return if code>0 {if status==0 {0} else {74}} else {65};
+}

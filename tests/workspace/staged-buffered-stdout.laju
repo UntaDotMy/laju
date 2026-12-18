@@ -1,0 +1,11 @@
+fn sample(at:i32) i32 {
+    let value:i32=std::bootstrap_workspace_read(at);
+    return value+65;
+}
+fn main() i32 {
+    let at:i32=131071;
+    var status:i32=0;
+    status=std::write_stdout_byte_buffered(sample(at));
+    status=if status==0 {std::flush_stdout()} else {status};
+    return if status==0 {42} else {74};
+}
