@@ -1,0 +1,145 @@
+// Experimental single open top-level scalar array. First five i32 match the
+// exact token-writer descriptor. At +20 phase (0 fresh,1 open,2 ended),
+// +24 element count. Caller may set +12/+16 for raw UTF-8 string input.
+fn aw_word(at:i32,value:i32) i32 {
+    var at0:i32=at;
+    var n:i32=value;
+    var s:i32=0;
+    while at0<at+4 {
+        s=std::bootstrap_workspace_write(at0,n-(n/256)*256);
+        n=n/256;
+        at0=at0+1;
+    }
+    return s;
+}
+fn aw_bounds(desc:i32) i32 {
+    let ok:i32=tb_bounds(desc,28);
+    let dst:i32=if ok==1 {tb_i32(desc)} else {0};
+    let cap:i32=if ok==1 {tb_i32(desc+8)} else {0};
+    return if ok==0 {0-1} else {if tb_bounds(dst,cap)==0 {0-2} else {
+        if cap>0 {if dst<desc+28 {if desc<dst+cap {0-3} else {0}} else {0}} else {0}
+    }};
+}
+// Minimal signed-i32 lexical parser for existing state only. No public
+// number-parsing or numeric-result promise. Reject signs, excess digits,
+// overflow, leading zero or negative zero before using existing state.
+fn aw_number(start:i32,end:i32) i32 {
+    let neg:i32=if jbyte(start,end)==45 {1} else {0};
+    let first:i32=start+neg;
+    var at:i32=first;
+    var c:i32=jbyte(at,end);
+    var v:i32=0;
+    var failed:i32=0;
+    var digit:i32=0;
+    let zero:i32=if c==48 {1} else {0};
+    while (if failed==0 {if zero==0 {jdigit(c)} else {0}} else {0})==1 {
+        digit=c-48;
+        failed=if v<(0-214748364) {1} else {
+            if v==(0-214748364) {if digit>7+neg {1} else {0}} else {0}
+        };
+        v=if failed==0 {10*v-digit} else {v};
+        at=if failed==0 {at+1} else {at};
+        c=if failed==0 {jbyte(at,end)} else {256};
+    }
+    return if zero==1 {if neg==0 {first+1} else {0-1}} else {
+        if failed==1 {0-1} else {if at==first {0-1} else {at}}
+    };
+}
+// Recompute element count and verify open-prefix language before operations.
+// No raw token acceptance and no trust in writable state as a proof.
+fn aw_content(dst:i32,end:i32) i32 {
+    var at:i32=dst+1;
+    var seen:i32=0;
+    var q:i32=0;
+    var s:i32=if jbyte(dst,end)==91 {0} else {1};
+    while (if s==0 {if at<end {1} else {0}} else {0})==1 {
+        q=if jbyte(at,end)==34 {jstring(at,end)} else {aw_number(at,end)};
+        s=if q<=at {1} else {
+            if q==end {0} else {if jbyte(q,end)==44 {if q+1<end {0} else {1}} else {1}}
+        };
+        at=if s==0 {if q==end {q} else {q+1}} else {end};
+        seen=if s==0 {seen+1} else {seen};
+    }
+    return if s==0 {seen} else {0-1};
+}
+fn aw_open(desc:i32) i32 {
+    let s:i32=aw_bounds(desc);
+    let cap:i32=if s==0 {tb_i32(desc+8)} else {0};
+    let used:i32=if s==0 {tb_i32(desc+4)} else {0};
+    let dst:i32=if s==0 {tb_i32(desc)} else {0};
+    let n:i32=if s==0 {tb_i32(desc+24)} else {0};
+    let exact:i32=if s==0 {if tb_i32(desc+20)==1 {if used>=1 {if used<cap {
+        aw_content(dst,dst+used)
+    } else {0-1}} else {0-1}} else {0-1}} else {0-1};
+    return if s!=0 {s} else {if exact<0 {0-5} else {if exact==n {0} else {0-5}}};
+}
+fn aw_source(desc:i32) i32 {
+    let src:i32=tb_i32(desc+12);
+    let n:i32=tb_i32(desc+16);
+    let dst:i32=tb_i32(desc);
+    let cap:i32=tb_i32(desc+8);
+    var s:i32=if tb_bounds(src,n)==0 {0-2} else {0};
+    var bad:i32=0-1;
+    s=if s==0 {if n>0 {
+        if src<desc+28 {if desc<src+n {0-3} else {0}} else {0}
+    } else {0}} else {s};
+    s=if s==0 {if n>0 {if src<dst+cap {if dst<src+n {0-3} else {0}} else {0}} else {0}} else {s};
+    bad=if s==0 {utf8_first_error(src,n)} else {0-1};
+    return if bad>=0 {0-bad-6} else {s};
+}
+fn aw_room(desc:i32,needed:i32) i32 {
+    let comma:i32=if tb_i32(desc+24)>0 {1} else {0};
+    return if needed>tb_i32(desc+8)-tb_i32(desc+4)-comma-1 {0-4} else {0};
+}
+fn aw_separator(desc:i32) i32 {
+    let used:i32=tb_i32(desc+4);
+    let dst:i32=tb_i32(desc);
+    let comma:i32=if tb_i32(desc+24)>0 {1} else {0};
+    var s:i32=if comma==1 {std::bootstrap_workspace_write(dst+used,44)} else {0};
+    s=if comma==1 {aw_word(desc+4,used+1)} else {s};
+    return s;
+}
+fn aw_record(desc:i32,new_used:i32) i32 {
+    var s:i32=aw_word(desc+4,new_used);
+    s=aw_word(desc+24,tb_i32(desc+24)+1);
+    return new_used;
+}
+// -1 metadata bounds, -2 bad span, -3 overlap, -4 capacity,
+// -5 invalid phase/state, <= -6 malformed new string offset encoding.
+// Success returns current used count; these APIs update used/phase/count.
+fn json_array_begin(desc:i32) i32 {
+    var s:i32=aw_bounds(desc);
+    s=if s==0 {if tb_i32(desc+20)==0 {if tb_i32(desc+4)==0 {
+        if tb_i32(desc+24)==0 {0} else {0-5}
+    } else {0-5}} else {0-5}} else {s};
+    s=if s==0 {if tb_i32(desc+8)<2 {0-4} else {0}} else {s};
+    s=if s==0 {std::bootstrap_workspace_write(tb_i32(desc),91)} else {s};
+    s=if s==0 {aw_word(desc+4,1)} else {s};
+    s=if s==0 {aw_word(desc+20,1)} else {s};
+    return if s==0 {1} else {s};
+}
+fn json_array_add_i32(desc:i32,value:i32) i32 {
+    var s:i32=aw_open(desc);
+    var n:i32=0;
+    s=if s==0 {aw_room(desc,ji_size(value))} else {s};
+    n=if s==0 {aw_separator(desc)} else {0};
+    n=if s==0 {ji_emit(desc,value)} else {0};
+    return if s==0 {aw_record(desc,n)} else {s};
+}
+fn json_array_add_string(desc:i32) i32 {
+    var s:i32=aw_open(desc);
+    var n:i32=0;
+    s=if s==0 {aw_source(desc)} else {s};
+    s=if s==0 {aw_room(desc,jw_required(tb_i32(desc+12),tb_i32(desc+16)))} else {s};
+    n=if s==0 {aw_separator(desc)} else {0};
+    n=if s==0 {jw_commit(desc)} else {0};
+    return if s==0 {aw_record(desc,n)} else {s};
+}
+fn json_array_end(desc:i32) i32 {
+    var s:i32=aw_open(desc);
+    let n:i32=if s==0 {tb_i32(desc+4)} else {0};
+    s=if s==0 {std::bootstrap_workspace_write(tb_i32(desc)+n,93)} else {s};
+    s=if s==0 {aw_word(desc+4,n+1)} else {s};
+    s=if s==0 {aw_word(desc+20,2)} else {s};
+    return if s==0 {n+1} else {s};
+}
