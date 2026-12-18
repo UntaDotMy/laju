@@ -1,0 +1,5 @@
+use stock::total;
+fn main() i32 {
+    let got: i32 = stock::total(7);
+    return got;
+}
