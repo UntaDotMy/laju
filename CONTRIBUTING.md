@@ -22,6 +22,12 @@ Before submitting a change:
 4. Add a changelog entry under `Unreleased`.
 5. Include benchmark methodology and raw results for any performance claim.
 
+
+Use the [evidence-based development and release gates](docs/release-gates.md).
+Run the [offline documentation check](docs/documentation-checks.md) and update
+the [coverage matrix](docs/documentation-coverage.md) when accepted behavior
+or proof changes. A passing source audit does not replace native execution.
+
 ## Benchmark contributions
 
 Benchmarks must pin tool versions, target, flags, input data, and output checks. Report clean and incremental compile time separately from runtime, peak memory, and executable size. Comparative claims must follow [docs/benchmarks.md](docs/benchmarks.md).
