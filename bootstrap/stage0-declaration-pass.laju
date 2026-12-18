@@ -1506,3 +1506,118 @@ pub fn compile_scalar_branch(s:&[u8],wanted:&[u8],t:&mut [u8],out:&mut [u8]) i32
     i=0;while i<size{out[i]=t[base+i];i=i+1;}
     return size as i32;
 }
+
+
+// Bounded direct AMD64 lowering of ordered constant-index byte stores in a
+// caller-selected LDT1 unit function. Source/name/scratch/output must be disjoint.
+struct BSStore { delta:usize, shift:u8, mask:u32 }
+fn bs_number(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,k:u32,n:&mut SBNum) bool {
+    return sb_lit(s,e,k,false,n)&&dt_pop(s,c,e);
+}
+fn bs_shift(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,p:&mut BSStore) bool {
+    var amount:SBNum=SBNum{bits:0};
+    // The pinned lexer splits >>; only adjacent characters form the operator.
+    if sx_op(s,e,62,62){if !dt_pop(s,c,e){return false;}}
+    else{
+        let pos:usize=e.start;
+        if !pk_punct(s,c,e,62)||e.start!=pos+1||!pk_punct(s,c,e,62){return false;}
+    }
+    if !bs_number(s,c,e,3,&mut amount)||amount.bits>31{return false;}
+    p.shift=amount.bits as u8;return true;
+}
+fn bs_mask(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,p:&mut BSStore) bool {
+    var mask:SBNum=SBNum{bits:0};
+    if !pk_punct(s,c,e,38)||!bs_number(s,c,e,3,&mut mask){return false;}
+    p.mask=mask.bits as u32;return true;
+}
+fn bs_value(s:&[u8],t:&[u8],c:&mut LexCursor,e:&mut LexEvent,formal:usize,p:&mut BSStore) bool {
+    if dt_symbol(s,e,40){
+        if !dt_pop(s,c,e){return false;}
+        if dt_symbol(s,e,40){
+            // ((value >> shift) & mask) as u8
+            if !dt_pop(s,c,e)||!te_arg(s,c,e,t,formal)||!bs_shift(s,c,e,p)
+                ||!pk_punct(s,c,e,41)||!bs_mask(s,c,e,p){return false;}
+        }else{
+            // (value >> shift) as u8, or (value & mask) as u8
+            if !te_arg(s,c,e,t,formal){return false;}
+            if dt_symbol(s,e,38){if !bs_mask(s,c,e,p){return false;}}
+            else{if !bs_shift(s,c,e,p){return false;}}
+        }
+        if !pk_punct(s,c,e,41){return false;}
+    }else{
+        // value as u8
+        if !te_arg(s,c,e,t,formal){return false;}
+    }
+    return pk_word(s,c,e,"as")&&pk_word(s,c,e,"u8");
+}
+fn bs_stmt(s:&[u8],t:&[u8],c:&mut LexCursor,e:&mut LexEvent,decl:usize,p:&mut BSStore) bool {
+    if !te_arg(s,c,e,t,decl+32)||!pk_punct(s,c,e,91)||!te_arg(s,c,e,t,decl+48){return false;}
+    if dt_symbol(s,e,43){
+        var add:SBNum=SBNum{bits:0};
+        // Bound accepted constant spellings to the frozen seed's positive literal range.
+        if !dt_pop(s,c,e)||!bs_number(s,c,e,4,&mut add)||add.bits>9223372036854775807{return false;}
+        p.delta=add.bits;
+    }
+    return pk_punct(s,c,e,93)&&pk_punct(s,c,e,61)&&bs_value(s,t,c,e,decl+64,p)&&pk_punct(s,c,e,59);
+}
+fn bs_le(t:&mut [u8],q:&mut SXCode,v:usize,n:usize) {
+    var i:usize=0;
+    while i<n{sx_byte(t,q,((v>>(8*i))&255) as u8);i=i+1;}
+}
+fn bs_emit(t:&mut [u8],q:&mut SXCode,p:&BSStore) {
+    if p.delta<=127{
+        sx_byte(t,q,73);sx_byte(t,q,137);sx_byte(t,q,208); // mov r8,rdx
+        if p.delta!=0{
+            sx_byte(t,q,73);sx_byte(t,q,131);sx_byte(t,q,192);sx_byte(t,q,p.delta as u8); // add r8,imm8
+        }
+    }else{
+        sx_byte(t,q,73);sx_byte(t,q,184);bs_le(t,q,p.delta,8); // movabs r8,imm64
+        sx_byte(t,q,73);sx_byte(t,q,1);sx_byte(t,q,208); // add r8,rdx
+    }
+    if p.delta!=0{
+        sx_byte(t,q,115);sx_byte(t,q,2);sx_byte(t,q,15);sx_byte(t,q,11); // jnc +2; ud2
+    }
+    sx_byte(t,q,73);sx_byte(t,q,57);sx_byte(t,q,240); // cmp r8,rsi
+    sx_byte(t,q,114);sx_byte(t,q,2);sx_byte(t,q,15);sx_byte(t,q,11); // jb +2; ud2
+    sx_byte(t,q,137);sx_byte(t,q,200); // mov eax,ecx; intentionally zero upper bits
+    if p.shift!=0{
+        if p.shift==1{sx_byte(t,q,209);sx_byte(t,q,232);} // shr eax,1
+        else{sx_byte(t,q,193);sx_byte(t,q,232);sx_byte(t,q,p.shift);} // shr eax,imm8
+    }
+    if p.mask!=4294967295{
+        if p.mask<=127||p.mask>=4294967168{
+            sx_byte(t,q,131);sx_byte(t,q,224);sx_byte(t,q,(p.mask&255) as u8); // and eax,sign-extended imm8
+        }else{sx_byte(t,q,37);bs_le(t,q,p.mask as usize,4);} // and eax,imm32
+    }
+    sx_byte(t,q,66);sx_byte(t,q,136);sx_byte(t,q,4);sx_byte(t,q,7); // mov [rdi+r8],al (explicit truncation)
+}
+pub fn compile_byte_stores(s:&[u8],wanted:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
+    if wanted.len==0||wanted.len>128{return -1;}
+    let used:i32=dt_scan(s,scratch);
+    if used<0{return -1;}
+    let id:i32=te_root(s,scratch,wanted);
+    if id<0{return -1;}
+    let decl:usize=te_decl_at(scratch,id as u32);
+    if dt_u32(scratch,decl+24)!=3||(dt_u32(scratch,decl+28)&255)!=0
+        ||dt_u32(scratch,decl+40)!=7||dt_u32(scratch,decl+56)!=4||dt_u32(scratch,decl+72)!=3{return -1;}
+    let base:usize=used as usize;
+    // All code is staged beyond the validated declaration tape until the unit succeeds.
+    var q:SXCode=SXCode{next:base,limit:scratch.len,formal:decl+32,typ:3,depth:0,bad:false};
+    var c:LexCursor=LexCursor{next:dt_u32(scratch,decl+16) as usize,line:1,col:1};
+    var e:LexEvent=LexEvent{tag:0,start:0,len:0,line:0,col:0};
+    if !dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,123){return -1;}
+    var count:usize=0;
+    while !dt_symbol(s,&e,125){
+        var stmt:BSStore=BSStore{delta:0,shift:0,mask:4294967295};
+        if count==16||!bs_stmt(s,scratch,&mut c,&mut e,decl,&mut stmt){return -1;}
+        bs_emit(scratch,&mut q,&stmt);
+        if q.bad{return -1;}
+        count=count+1;
+    }
+    if count==0||e.start+1!=(dt_u32(scratch,decl+20) as usize){return -1;}
+    sx_byte(scratch,&mut q,195);
+    let n:usize=q.next-base;
+    if q.bad||n>out.len{return -1;}
+    var i:usize=0;while i<n{out[i]=scratch[base+i];i=i+1;}
+    return n as i32;
+}

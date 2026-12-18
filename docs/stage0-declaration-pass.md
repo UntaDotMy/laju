@@ -246,3 +246,32 @@ and branches are staged before the output is committed. Source,
 scratch and output must be disjoint. This is a bounded Linux proof,
 not general control flow, a qualified Windows build, or a runnable
 Stage1.
+
+## Experimental checked byte stores
+
+`compile_byte_stores` selects a declaration with a mutable byte slice,
+a `usize` offset and a `u32` value, with no result. It lowers a bounded
+list of up to 16 stores. Names, offsets, masks, shifts and ordering are
+taken from actual source. The supported shape uses the offset or
+offset plus a nonnegative literal, and a value with an optional
+constant logical right shift and mask, explicitly cast to `u8`.
+It rejects other statement and expression forms.
+
+Each store checks offset addition and the actual slice length before
+writing. A trap on a later store intentionally does not roll back
+earlier successful stores, matching the unchanged source. In
+contrast, malformed compilation or insufficient capacity leaves
+the destination code buffer untouched. Source, selector, scratch
+and output must be disjoint. Runtime slices must name live writable
+memory. This is Linux SysV x86-64 raw leaf output, not a binary
+distribution or an arbitrary memory-write compiler.
+
+The unchanged canonical `put32` generated 118 bytes, SHA-256
+`ddeebb23fdd02101df2e5c2d9120f791e06628b8a25fab94a11475985716a9df`.
+Independent replay matched seven complete GNU assembler images,
+14,045 native state checks, 48 unchanged-source seed comparisons,
+9 expected guard-page traps, and 293 rejected units. Four output
+sentinels verified compile-time atomicity. The profile is published
+separately from the scalar-loop extension: the unchanged development
+seed rejects their direct combined source at its code-size limit.
+No self-hosting, benchmark, or cross-platform qualification follows.
