@@ -1,0 +1,2 @@
+fn even(n:i32) i32{if n<=0{return 20;}return odd(n - 1);}
+fn odd(n:i32) i32{if n<=0{return 21;}return even(n - 1);}
