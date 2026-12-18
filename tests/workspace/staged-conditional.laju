@@ -1,0 +1,6 @@
+fn main()i32{var i:i32=0;
+var total:i32=0;
+let n:i32=4;
+while i < n {total=if i < 2 { total + 5 } else { total - 2 };
+i=i + 1;}
+return total;}
