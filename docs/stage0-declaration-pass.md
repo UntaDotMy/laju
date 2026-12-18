@@ -246,3 +246,33 @@ and branches are staged before the output is committed. Source,
 scratch and output must be disjoint. This is a bounded Linux proof,
 not general control flow, a qualified Windows build, or a runnable
 Stage1.
+
+## Experimental scalar locals and loops
+
+`compile_scalar_loop` selects a declaration with up to three immutable
+`usize` formals and a `usize` return. It supports up to three mutable
+`usize` locals declared before statements, assignments, unsigned
+comparisons, and checked addition and subtraction. Initializers can
+see only formals and earlier locals. Scope and type errors reject.
+Its reusable grammar generates forward loop exits and backward jumps
+for up to eight levels of nesting. There is no generated runtime
+iteration cap. This is a narrow profile, not all Laju statements,
+expressions, or loops.
+
+The emitter stages raw Linux SysV x86-64 leaf code in scratch, with
+a 2,048-byte output limit, and commits only on success. Source,
+selector, scratch and output must be disjoint. A carry or borrow
+traps before committing the affected assignment or return value.
+
+Independent replay matched 42 complete GNU assembler code images,
+1,346 native results, 105 expected arithmetic traps, 30 invalid
+inputs with untouched output, 42 successful output canaries and two
+short capacities. A separate test ran 200,000 iterations with no
+injected limit. The 82-byte summation fixture was appended to the
+unchanged canonical compiler source; it is a synthetic function,
+not proof that the compiler's own loop bodies are handled.
+
+This profile is separate from the experimental byte-store extension:
+the unchanged development seed rejects their direct combination
+at its code-size limit. This is not a general compiler, a full
+native toolchain or a Stage1 build.
