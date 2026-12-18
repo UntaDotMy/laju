@@ -1,0 +1,14 @@
+struct Pair { x: i32, y: i32 }
+fn first(r: &Pair) i32 { return r.x; }
+fn second(r: &Pair) i32 { return r.y; }
+
+fn difference(a: i32, b: i32) i32 { return a - b; }
+fn carry(a: i32) i32 { return a - 1; }
+fn fan(a: i32, b: i32) i32 { return 50 + difference(b, a) - carry(b); }
+
+fn main() i32 {
+    let pair: Pair = Pair{y: std::read_stdin_byte(), x: std::read_stdin_byte()};
+    let a: i32 = first(&pair);
+    let b: i32 = second(&pair);
+    return fan(a, b);
+}
