@@ -104,3 +104,47 @@ guard page at the end of each input. Independent review also tested
 Checks include final-marker, EOF comment, CR/LF and tabs, changed
 literal bytes, renamed bindings, and a cursor at a nonzero record
 offset. Rejected inputs do not produce executable bytes.
+
+## Experimental linked scanner
+
+The separate `compile_scanner_closure` entry checks the complete
+declaration stream and lowers four unchanged canonical bodies:
+`peek`, `space`, `take` and `expect`. Each lowerer recognizes only its
+bounded source pattern. It checks the relevant scalar/slice/record
+types and uses the input's actual record field offsets and allowed
+byte-test literals. Unsupported bodies are not compiled. The general
+declaration entry still produces the same `LDT1` tape.
+
+The two callers emit private typed fragment records. The layout pass
+checks that each private fixup names the exact expected declaration,
+that its designated instruction is a direct call with a zero
+placeholder, and that the displacement fits. It resolves all three
+calls before committing output. Code is ordered by declarations, not
+dependency order. The test harness compares the entire emitted code
+section to an independent GNU assembler reference before executing it.
+
+The output is a 304-byte `SCL1` packet: little-endian magic and text
+length, four triples of declaration ID, entry offset and code size
+in `peek/space/take/expect` role order, then 248 bytes of SysV x86-64
+text. Entry offsets are relative to the text start. This is not a
+standalone executable or a public binary interface. The source,
+scratch and output are disjoint; host callers must provide valid
+slices and correctly laid out records with the required ownership.
+
+For the unchanged canonical input SHA-256 `302be15f48df4662bcae473435897c08f62b5af1a774e5ded990eb9f8cf09bfd`, the packet SHA-256
+is `8cc9ca42f907cf446cd1e94ca22ac4292588211cbc674cc42659e005793b27bc`.
+The displacement words are −125, −168 and −106 in caller/fixup order.
+Reversing only the four declarations changes them to +66, +145
+and +20 without changing scanner behavior.
+
+The independently replayed Linux tests passed 95,140 differential
+calls across both layout orders, 96 callee-save register checks, and
+12 intentional bounds traps. Thirteen invalid sources, 15 output
+boundary cases and 12 malformed internal fixups were checked. Invalid
+sources include substituted call targets with the same signature.
+This is a four-function experimental closure; it is not general
+Laju source compilation, recursive canonical compilation, Windows
+native qualification, or a runnable Stage1.
+
+See [Intel CALL](https://intel.github.io/SDM/instruction/CALL.html) and
+the [AMD64 calling convention](https://gitlab.com/x86-psABIs/x86-64-ABI/-/raw/master/x86-64-ABI/low-level-sys-info.tex).
