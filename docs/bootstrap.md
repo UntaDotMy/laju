@@ -14,16 +14,25 @@ Laju therefore distinguishes three things:
 2. **Seed executable:** a pinned binary outside the repository, recorded by version, source provenance, target, and cryptographic hash.
 3. **Self-hosting proof:** successive compiler stages built from the same Laju source produce the same deterministic result.
 
-The stage 0 artifact specification, publication record, and exit gate are defined in [stage0.md](stage0.md). No stage 0 artifact exists yet, so no compiler stage can be built or tested until one is published with its hash and provenance record.
+The Stage 0 artifact specification and release gate are in
+[stage0.md](stage0.md) and [seed-manifest.md](seed-manifest.md). No
+qualified public binary has been released. A development compiler has
+been built from the complete Stage 0 source on Linux and has emitted
+programs that run; see [the Linux build evidence](stage0-linux-build-evidence.md).
+The formal published-artifact and exit-42 gates remain open; local results
+do not qualify the seed, the release, or self-hosting.
 
 ## Stage model
 
-- **Stage 0:** auditable seed executable outside the repository.
-- **Stage 1:** seed builds the Laju compiler from Laju source.
-- **Stage 2:** stage 1 rebuilds the same compiler source.
-- **Stage 3:** stage 2 rebuilds the same compiler source again.
+- **Seed A:** audited temporary executable used to start the chain.
+- **Stage 0:** the compiler built by Seed A from pinned Laju source.
+- **Stage 1:** the next compiler built by Stage 0 from Laju compiler source.
+- **Stage 2:** Stage 1 builds that same compiler source again.
 
-The self-hosting gate passes when stage 2 and stage 3 are byte-identical under the documented reproducible-build environment, pass the full test suite, and compile the benchmark and library suites without another implementation language in the repository.
+Self-hosting requires repeatable clean chains, byte-identical Stage 1 and
+Stage 2 artifacts and the CI gates in [seed-manifest.md](seed-manifest.md).
+The Linux development compiler described above does not yet accept its own
+source and does not meet that gate.
 
 ## Bootstrap subset
 
@@ -45,13 +54,3 @@ Generics, macros, asynchronous code, dynamic dispatch, and the full borrow check
 - Normal development builds use the previous Laju release once self-hosting is proven.
 - A change to seed provenance requires documentation and changelog updates.
 - Self-hosted means the repository implementation is Laju and the stage gate passes; it does not mean the first executable appeared without a seed.
-
-
-## Stage model reconciliation
-
-The authoritative chain is audited temporary Seed A, then Stage0 built by
-Seed A, then Stage1 built by Stage0, then Stage2 built by Stage1. Stage1 and
-Stage2 must be byte-identical, with repeated clean chains and CI without
-Seed A before retirement. Older wording that called the seed itself Stage0
-or required Stage2 and Stage3 identity is superseded by this reconciliation
-and by `docs/seed-manifest.md`.
