@@ -1,0 +1,1034 @@
+// Native lexical core: tested independently of the generic Vec adapter.
+pub fn is_digit(c: u8) bool {
+    return c >= 48 && c <= 57;
+}
+
+pub fn is_hex_digit(c: u8) bool {
+    return is_digit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+}
+
+pub fn is_alpha(c: u8) bool {
+    return c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+pub fn is_alnum(c: u8) bool {
+    return is_alpha(c) || is_digit(c);
+}
+
+fn bytes_eq(source: &[u8], start: usize, a: u8, b: u8) bool {
+    return source[start] == a && source[start + 1] == b;
+}
+
+fn is_keyword(source: &[u8], start: usize, len: usize) bool {
+    if len == 2 {
+        return bytes_eq(source, start, 102, 110)      // fn
+            || bytes_eq(source, start, 105, 102)      // if
+            || bytes_eq(source, start, 97, 115)       // as
+            || bytes_eq(source, start, 105, 110);     // in
+    }
+    if len == 3 {
+        return (source[start] == 108 && bytes_eq(source, start + 1, 101, 116))   // let
+            || (source[start] == 118 && bytes_eq(source, start + 1, 97, 114))    // var
+            || (source[start] == 112 && bytes_eq(source, start + 1, 117, 98))    // pub
+            || (source[start] == 102 && bytes_eq(source, start + 1, 111, 114))   // for
+            || (source[start] == 117 && bytes_eq(source, start + 1, 115, 101))   // use
+            || (source[start] == 109 && bytes_eq(source, start + 1, 117, 116));  // mut
+    }
+    if len == 4 {
+        return (bytes_eq(source, start, 101, 108) && bytes_eq(source, start + 2, 115, 101))  // else
+            || (bytes_eq(source, start, 116, 114) && bytes_eq(source, start + 2, 117, 101))  // true
+            || (bytes_eq(source, start, 101, 110) && bytes_eq(source, start + 2, 117, 109)); // enum
+    }
+    if len == 5 {
+        return (bytes_eq(source, start, 119, 104) && source[start + 2] == 105
+                && bytes_eq(source, start + 3, 108, 101))                                     // while
+            || (bytes_eq(source, start, 109, 97) && source[start + 2] == 116
+                && bytes_eq(source, start + 3, 99, 104))                                      // match
+            || (bytes_eq(source, start, 102, 97) && source[start + 2] == 108
+                && bytes_eq(source, start + 3, 115, 101))                                     // false
+            || (bytes_eq(source, start, 98, 114) && source[start + 2] == 101
+                && bytes_eq(source, start + 3, 97, 107))                                     // break
+            || (bytes_eq(source, start, 99, 111) && source[start + 2] == 110
+                && bytes_eq(source, start + 3, 115, 116));                                   // const
+    }
+    if len == 6 {
+        return (bytes_eq(source, start, 114, 101) && bytes_eq(source, start + 2, 116, 117)
+                && bytes_eq(source, start + 4, 114, 110))                                     // return
+            || (bytes_eq(source, start, 115, 116) && bytes_eq(source, start + 2, 114, 117)
+                && bytes_eq(source, start + 4, 99, 116))                                      // struct
+            || (bytes_eq(source, start, 117, 110) && bytes_eq(source, start + 2, 115, 97)
+                && bytes_eq(source, start + 4, 102, 101));                                    // unsafe
+    }
+    if len == 8 {
+        return bytes_eq(source, start, 99, 111) && bytes_eq(source, start + 2, 110, 116)
+            && bytes_eq(source, start + 4, 105, 110) && bytes_eq(source, start + 6, 117, 101); // continue
+    }
+    return false;
+}
+
+fn is_two_byte_symbol(a: u8, b: u8) bool {
+    if a == 61 { return b == 61 || b == 62; }        // == =>
+    if a == 33 { return b == 61; }                   // !=
+    if a == 60 { return b == 61; }                  // <=
+    if a == 62 { return b == 61; }                  // >=
+    if a == 38 { return b == 38; }                   // &&
+    if a == 124 { return b == 124; }                 // ||
+    if a == 45 { return b == 62 || b == 61; }        // -> -=
+    if a == 58 { return b == 58; }                   // ::
+    if a == 46 { return b == 46; }                   // ..
+    if a == 43 { return b == 61; }                   // +=
+    if a == 42 { return b == 61; }                   // *=
+    if a == 47 { return b == 61; }                   // /=
+    return false;
+}
+
+fn is_symbol_byte(c: u8) bool {
+    return c == 40 || c == 41 || c == 123 || c == 125 || c == 91 || c == 93
+        || c == 60 || c == 62 || c == 58 || c == 59 || c == 44 || c == 46
+        || c == 61 || c == 43 || c == 45 || c == 42 || c == 47 || c == 37
+        || c == 33 || c == 38 || c == 124 || c == 94 || c == 126 || c == 63;
+}
+
+struct LexCursor {
+    next: usize,
+    line: usize,
+    col: usize,
+}
+
+struct LexEvent {
+    tag: u32,
+    start: usize,
+    len: usize,
+    line: usize,
+    col: usize,
+}
+
+// Packed tags: identifier 0, keyword 1, integer 2, string 3, symbol 4,
+// end 5. A negative result fills only the error span in event.
+fn next_lex_event(source: &[u8], cursor: &mut LexCursor, event: &mut LexEvent) i32 {
+    var i: usize = cursor.next;
+    var line: usize = cursor.line;
+    var col: usize = cursor.col;
+    var tag: u32 = 5;
+    var token_start: usize = 0;
+    var token_len: usize = 0;
+    var token_col: usize = 0;
+    while i < source.len {
+        let c: u8 = source[i];
+        if c == 10 {
+            line = line + 1;
+            col = 1;
+            i = i + 1;
+            continue;
+        }
+        if c == 32 || c == 9 || c == 13 {
+            col = col + 1;
+            i = i + 1;
+            continue;
+        }
+        if c == 47 && i + 1 < source.len && source[i + 1] == 47 {
+            while i < source.len && source[i] != 10 {
+                i = i + 1;
+                col = col + 1;
+            }
+            continue;
+        }
+        if c == 47 && i + 1 < source.len && source[i + 1] == 42 {
+            let start: usize = i;
+            i = i + 2;
+            col = col + 2;
+            var closed: bool = false;
+            while i + 1 < source.len {
+                if source[i] == 42 && source[i + 1] == 47 {
+                    i = i + 2;
+                    col = col + 2;
+                    closed = true;
+                    break;
+                }
+                if source[i] == 10 {
+                    line = line + 1;
+                    col = 1;
+                    i = i + 1;
+                } else {
+                    i = i + 1;
+                    col = col + 1;
+                }
+            }
+            if !closed {
+                event.start = start;
+                event.len = i - start;
+                return -3;
+            }
+            continue;
+        }
+        if is_alpha(c) {
+            let start: usize = i;
+            let start_col: usize = col;
+            while i < source.len && is_alnum(source[i]) {
+                i = i + 1;
+                col = col + 1;
+            }
+            tag = 0;
+            token_start = start;
+            token_len = i - start;
+            token_col = start_col;
+            if is_keyword(source, start, token_len) {
+                tag = 1;
+            }
+            break;
+        }
+        if is_digit(c) {
+            let start: usize = i;
+            let start_col: usize = col;
+            if c == 48 && i + 1 < source.len && (source[i + 1] == 120 || source[i + 1] == 88) {
+                i = i + 2;
+                col = col + 2;
+                while i < source.len && (is_hex_digit(source[i]) || source[i] == 95) {
+                    i = i + 1;
+                    col = col + 1;
+                }
+            } else {
+                while i < source.len && (is_digit(source[i]) || source[i] == 95) {
+                    i = i + 1;
+                    col = col + 1;
+                }
+                while i < source.len && is_alnum(source[i]) {
+                    i = i + 1;
+                    col = col + 1;
+                }
+            }
+            tag = 2;
+            token_start = start;
+            token_len = i - start;
+            token_col = start_col;
+            break;
+        }
+        if c == 34 {
+            let start: usize = i;
+            let start_col: usize = col;
+            i = i + 1;
+            col = col + 1;
+            var closed: bool = false;
+            while i < source.len {
+                let d: u8 = source[i];
+                if d == 10 {
+                    break;
+                }
+                if d == 92 && i + 1 < source.len {
+                    i = i + 2;
+                    col = col + 2;
+                    continue;
+                }
+                if d == 34 {
+                    i = i + 1;
+                    col = col + 1;
+                    closed = true;
+                    break;
+                }
+                i = i + 1;
+                col = col + 1;
+            }
+            if !closed {
+                event.start = start;
+                event.len = i - start;
+                return -2;
+            }
+            tag = 3;
+            token_start = start;
+            token_len = i - start;
+            token_col = start_col;
+            break;
+        }
+        if is_symbol_byte(c) {
+            let start: usize = i;
+            let start_col: usize = col;
+            var len: usize = 1;
+            if i + 1 < source.len && is_two_byte_symbol(c, source[i + 1]) {
+                len = 2;
+            }
+            i = i + len;
+            col = col + len;
+            tag = 4;
+            token_start = start;
+            token_len = len;
+            token_col = start_col;
+            break;
+        }
+        event.start = i;
+        event.len = 1;
+        return -1;
+    }
+    if tag == 5 {
+        token_start = i;
+        token_col = col;
+    }
+    event.tag = tag;
+    event.start = token_start;
+    event.len = token_len;
+    event.line = line;
+    event.col = token_col;
+    cursor.next = i;
+    cursor.line = line;
+    cursor.col = col;
+    return 0;
+}
+
+fn lex_store_word(out: &mut [u8], offset: usize, value: u32) {
+    out[offset] = (value & 255) as u8;
+    out[offset + 1] = ((value >> 8) & 255) as u8;
+    out[offset + 2] = ((value >> 16) & 255) as u8;
+    out[offset + 3] = (value >> 24) as u8;
+}
+
+// Writes 20-byte little-endian records (tag,start,len,line,col) for one
+// immutable source. A positive count (including EOF) commits that prefix.
+// On failure discard the tape; complete earlier records may have changed.
+// -1 unexpected byte, -2 unterminated string, -3 unterminated comment,
+// -4 insufficient tape, -5 source over 64 KiB, -6 error buffer under 8.
+// For -1..-4 only, issue[0..8] records start and len as little-endian u32.
+pub fn lex_bounded(source: &[u8], tape: &mut [u8], issue: &mut [u8]) i32 {
+    if issue.len < 8 { return -6; }
+    if source.len > 65536 { return -5; }
+    let capacity: usize = tape.len / 20;
+    var cursor: LexCursor = LexCursor { next: 0, line: 1, col: 1 };
+    var event: LexEvent = LexEvent { tag: 0, start: 0, len: 0, line: 1, col: 1 };
+    var count: usize = 0;
+    while event.tag != 5 {
+        let status: i32 = next_lex_event(source, &mut cursor, &mut event);
+        if status != 0 || count == capacity {
+            lex_store_word(issue, 0, event.start as u32);
+            lex_store_word(issue, 4, event.len as u32);
+            if status != 0 { return status; }
+            return -4;
+        }
+        let offset: usize = count * 20;
+        lex_store_word(tape, offset, event.tag);
+        lex_store_word(tape, offset + 4, event.start as u32);
+        lex_store_word(tape, offset + 8, event.len as u32);
+        lex_store_word(tape, offset + 12, event.line as u32);
+        lex_store_word(tape, offset + 16, event.col as u32);
+        count = count + 1;
+    }
+    return count as i32;
+}
+// End of native lexical core.
+
+// Bounded first declaration pass: owned lexical events, no body semantics.
+// Tape: "LDT1", declaration count, then offset-bearing headers and children.
+fn dt_u32(b:&[u8],at:usize) u32 {
+    return (b[at] as u32)|((b[at+1] as u32)<<8)|((b[at+2] as u32)<<16)|((b[at+3] as u32)<<24);
+}
+fn dt_same(s:&[u8],a:usize,b:usize,n:usize) bool {
+    var i:usize=0;
+    while i<n{if s[a+i]!=s[b+i]{return false;}i=i+1;}
+    return true;
+}
+fn dt_word(s:&[u8],e:&LexEvent,w:&[u8]) bool {
+    if e.tag>1||e.len!=w.len{return false;}
+    var i:usize=0;
+    while i<w.len{if s[e.start+i]!=w[i]{return false;}i=i+1;}
+    return true;
+}
+fn dt_symbol(s:&[u8],e:&LexEvent,c:u8) bool {
+    return e.tag==4&&e.len==1&&s[e.start]==c;
+}
+fn dt_pop(s:&[u8],c:&mut LexCursor,e:&mut LexEvent) bool {
+    return next_lex_event(s,c,e)==0;
+}
+// The frontend reserves every primitive type spelling in the record
+// namespace, including scalars this narrow pass does not yet accept.
+fn dt_primitive(s:&[u8],e:&LexEvent) u32 {
+    if dt_word(s,e,"u8"){return 1;}
+    if dt_word(s,e,"i32"){return 2;}
+    if dt_word(s,e,"u32"){return 3;}
+    if dt_word(s,e,"usize"){return 4;}
+    if dt_word(s,e,"bool"){return 5;}
+    if dt_word(s,e,"i8")||dt_word(s,e,"i16")||dt_word(s,e,"i64")
+        ||dt_word(s,e,"u16")||dt_word(s,e,"u64"){return 255;}
+    return 0;
+}
+fn dt_type(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,tape:&[u8],used:usize) u32 {
+    let id:u32=dt_primitive(s,e);
+    if id==255{return 0;}
+    if id!=0 {if !dt_pop(s,c,e){return 0;}return id;}
+    if !dt_symbol(s,e,38)||!dt_pop(s,c,e){return 0;}
+    var borrow:u32=0;
+    if dt_word(s,e,"mut") {borrow=1;if !dt_pop(s,c,e){return 0;}}
+    if dt_symbol(s,e,91) {
+        if !dt_pop(s,c,e)||!dt_word(s,e,"u8")||!dt_pop(s,c,e)
+            ||!dt_symbol(s,e,93)||!dt_pop(s,c,e){return 0;}
+        return 6+borrow;
+    }
+    if e.tag!=0{return 0;}
+    var offset:usize=8;
+    var ordinal:u32=0;
+    while offset<used {
+        if dt_u32(tape,offset)!=1{break;}
+        let n:usize=dt_u32(tape,offset+8) as usize;
+        let a:usize=dt_u32(tape,offset+4) as usize;
+        if n==e.len&&dt_same(s,a,e.start,n) {
+            if !dt_pop(s,c,e){return 0;}
+            return 16+ordinal*2+borrow;
+        }
+        ordinal=ordinal+1;
+        offset=offset+32+(dt_u32(tape,offset+24) as usize)*16;
+    }
+    return 0;
+}
+fn dt_global_unique(s:&[u8],tape:&[u8],used:usize,a:usize,n:usize) bool {
+    var at:usize=8;
+    while at<used {
+        if (dt_u32(tape,at+8) as usize)==n&&dt_same(s,dt_u32(tape,at+4) as usize,a,n){return false;}
+        at=at+32+(dt_u32(tape,at+24) as usize)*16;
+    }
+    return at==used;
+}
+fn dt_body(s:&[u8],c:&mut LexCursor,e:&mut LexEvent) bool {
+    if !dt_symbol(s,e,123){return false;}
+    var stack:[u8;64]=[
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+    ];
+    var depth:usize=1;stack[0]=125;
+    while depth!=0 {
+        if !dt_pop(s,c,e)||e.tag==5{return false;}
+        if e.tag==4&&e.len==1{
+            let p:u8=s[e.start];
+            if p==40||p==91||p==123 {
+                if depth==64{return false;}
+                var closing:u8=125;
+                if p==40{closing=41;}
+                if p==91{closing=93;}
+                stack[depth]=closing;depth=depth+1;
+            } else {
+                if p==41||p==93||p==125{
+                    if p!=stack[depth-1]{return false;}
+                    depth=depth-1;
+                }
+            }
+        }
+    }
+    return true;
+}
+struct DeclPass { at:usize, count:u32, had_function:bool }
+fn dt_decl(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,tape:&mut [u8],d:&mut DeclPass) bool {
+    if d.count==128||tape.len-d.at<32{return false;}
+    let start:usize=e.start;
+    var exported:u32=0;
+    if dt_word(s,e,"pub"){exported=1;if !dt_pop(s,c,e){return false;}}
+    var kind:u32=0;
+    var closer:u8=41;
+    if dt_word(s,e,"struct"){
+        if exported!=0||d.had_function{return false;}
+        kind=1;closer=125;
+    }else{
+        if !dt_word(s,e,"fn"){return false;}
+        kind=2;d.had_function=true;
+    }
+    if !dt_pop(s,c,e)||e.tag!=0||e.len>128||!dt_global_unique(s,tape,d.at,e.start,e.len){return false;}
+    if kind==1&&dt_primitive(s,e)!=0{return false;}
+    let a:usize=e.start;let n:usize=e.len;
+    if !dt_pop(s,c,e){return false;}
+    if (kind==1&&!dt_symbol(s,e,123))||(kind==2&&!dt_symbol(s,e,40)){return false;}
+    let opening:usize=e.start;
+    if !dt_pop(s,c,e){return false;}
+    let base:usize=d.at+32;
+    var at:usize=base;
+    var children:u32=0;
+    while !dt_symbol(s,e,closer) {
+        if children==32||tape.len-at<16||e.tag!=0||e.len>128{return false;}
+        let f:usize=e.start;let len:usize=e.len;
+        var old:usize=base;
+        while old<at{
+            if (dt_u32(tape,old+4) as usize)==len&&dt_same(s,dt_u32(tape,old) as usize,f,len){return false;}
+            old=old+16;
+        }
+        if !dt_pop(s,c,e)||!dt_symbol(s,e,58)||!dt_pop(s,c,e){return false;}
+        let type_at:usize=e.start;
+        let id:u32=dt_type(s,c,e,tape,d.at);
+        if id==0||(kind==1&&id>5){return false;}
+        lex_store_word(tape,at,f as u32);lex_store_word(tape,at+4,len as u32);
+        lex_store_word(tape,at+8,id);lex_store_word(tape,at+12,type_at as u32);
+        at=at+16;children=children+1;
+        if !dt_symbol(s,e,closer){
+            if !dt_symbol(s,e,44)||!dt_pop(s,c,e){return false;}
+        }
+    }
+    var result:u32=0;var body:usize=0;
+    if kind==2{
+        if !dt_pop(s,c,e){return false;}
+        if !dt_symbol(s,e,123){
+            result=dt_type(s,c,e,tape,d.at);
+            if result==0||result>5{return false;}
+        }
+        body=e.start;
+        if !dt_body(s,c,e){return false;}
+    }else{
+        if children==0{return false;}
+        body=opening;
+    }
+    let end:usize=e.start+e.len;
+    lex_store_word(tape,d.at,kind);
+    lex_store_word(tape,d.at+4,a as u32);lex_store_word(tape,d.at+8,n as u32);
+    lex_store_word(tape,d.at+12,start as u32);lex_store_word(tape,d.at+16,body as u32);
+    lex_store_word(tape,d.at+20,end as u32);lex_store_word(tape,d.at+24,children);
+    lex_store_word(tape,d.at+28,result+exported*256);
+    d.at=at;d.count=d.count+1;
+    return dt_pop(s,c,e);
+}
+
+fn dt_scan(source:&[u8],scratch:&mut [u8]) i32 {
+    if source.len==0||source.len>65536||scratch.len<8{return -1;}
+    var cur:LexCursor=LexCursor{next:0,line:1,col:1};
+    var tok:LexEvent=LexEvent{tag:0,start:0,len:0,line:1,col:1};
+    var d:DeclPass=DeclPass{at:8,count:0,had_function:false};
+    if !dt_pop(source,&mut cur,&mut tok){return -1;}
+    while tok.tag!=5 {
+        if !dt_decl(source,&mut cur,&mut tok,scratch,&mut d){return -1;}
+    }
+    if d.count==0{return -1;}
+    lex_store_word(scratch,0,0x3154444C);lex_store_word(scratch,4,d.count);
+    return d.at as i32;
+}
+
+fn pk_name(s:&[u8],e:&LexEvent,tape:&[u8],at:usize) bool {
+    let a:usize=dt_u32(tape,at) as usize;
+    let n:usize=dt_u32(tape,at+4) as usize;
+    return e.tag==0&&e.len==n&&dt_same(s,a,e.start,n);
+}
+fn pk_punct(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,p:u8) bool {
+    return dt_symbol(s,e,p)&&dt_pop(s,c,e);
+}
+fn pk_word(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,w:&[u8]) bool {
+    return dt_word(s,e,w)&&dt_pop(s,c,e);
+}
+struct SXCode { next:usize, limit:usize, formal:usize, typ:u32, depth:usize, bad:bool }
+fn sx_byte(t:&mut [u8],q:&mut SXCode,b:u8) {
+    if q.next>=q.limit {q.bad=true;return;}
+    t[q.next]=b;q.next=q.next+1;
+}
+fn sx_op(s:&[u8],e:&LexEvent,a:u8,b:u8) bool {
+    return e.tag==4&&e.len==2&&s[e.start]==a&&s[e.start+1]==b;
+}
+fn sx_cc(s:&[u8],e:&LexEvent) u8 {
+    if sx_op(s,e,61,61){return 148;}
+    if sx_op(s,e,33,61){return 149;}
+    if sx_op(s,e,60,61){return 150;}
+    if sx_op(s,e,62,61){return 147;}
+    if dt_symbol(s,e,60){return 146;}
+    if dt_symbol(s,e,62){return 151;}
+    return 0;
+}
+fn sx_branch(t:&mut [u8],q:&mut SXCode,cc:u8) usize {
+    sx_byte(t,q,133);sx_byte(t,q,192); // test eax,eax
+    sx_byte(t,q,15);sx_byte(t,q,cc); // jz/jnz rel32
+    let slot:usize=q.next;
+    var i:usize=0;
+    while i<4{sx_byte(t,q,0);i=i+1;}
+    return slot;
+}
+fn sx_fill(t:&mut [u8],q:&SXCode,slot:usize) bool {
+    if q.bad||slot+4>q.next{return false;}
+    // All skips are local positive displacements of at most 2048 bytes.
+    lex_store_word(t,slot,(q.next-slot-4) as u32);
+    return true;
+}
+struct SBNum { bits:usize }
+fn sb_lit(s:&[u8],e:&LexEvent,k:u32,neg:bool,n:&mut SBNum) bool {
+    if e.tag!=2||e.len==0||e.len>20||(neg&&k!=2){return false;}
+    let hi:usize=4294967295;
+    var max:usize=(hi<<32)|hi;
+    if k==1{max=255;}if k==3{max=hi;}
+    if k==2{max=2147483647;if neg{max=max+1;}}
+    var i:usize=0;var rad:usize=10;
+    if e.len>=2&&s[e.start]==48&&(s[e.start+1]==120||s[e.start+1]==88){
+        i=2;rad=16;
+    }
+    if i==e.len{return false;}
+    var v:usize=0;
+    while i<e.len{
+        let b:u8=s[e.start+i];var d:usize=16;
+        if b>=48&&b<=57{d=(b-48) as usize;}
+        if b>=65&&b<=70{d=(b-55) as usize;}
+        if b>=97&&b<=102{d=(b-87) as usize;}
+        if d>=rad||v>(max-d)/rad{return false;}
+        v=v*rad+d;i=i+1;
+    }
+    if neg{v=(4294967296-v)&hi;}
+    n.bits=v;return true;
+}
+// Bounded generic record/byte-slice updater from typed LDT1 declarations.
+struct RBInfo { decl:usize, record:usize }
+struct RBField { offset:usize, kind:u32 }
+fn rb_name(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&[u8],p:usize) bool {
+    return pk_name(s,e,t,p)&&dt_pop(s,c,e);
+}
+fn rb_field(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&[u8],info:&RBInfo,f:&mut RBField) bool {
+    if !rb_name(s,c,e,t,info.decl+32)||!pk_punct(s,c,e,46){return false;}
+    let n:usize=dt_u32(t,info.record+24) as usize;
+    var i:usize=0;var p:usize=0;
+    while i<n{
+        let at:usize=info.record+32+i*16;
+        let k:u32=dt_u32(t,at+8);
+        var size:usize=1;
+        if k==2||k==3{size=4;}if k==4{size=8;}
+        p=((p+size-1)/size)*size;
+        if pk_name(s,e,t,at){f.offset=p;f.kind=k;return dt_pop(s,c,e);}
+        p=p+size;i=i+1;
+    }
+    return false;
+}
+fn rb_mem(t:&mut [u8],q:&mut SXCode,off:usize,reg:usize) {
+    // r/m is RDI. The record member displacement is unsigned and bounded.
+    let bits:usize=reg*8+7;
+    if off==0{sx_byte(t,q,bits as u8);return;}
+    if off<=127{sx_byte(t,q,(bits+64) as u8);sx_byte(t,q,off as u8);return;}
+    sx_byte(t,q,(bits+128) as u8);
+    var i:usize=0;var x:usize=off;
+    while i<4{sx_byte(t,q,(x&255) as u8);x=x>>8;i=i+1;}
+}
+fn rb_read(t:&mut [u8],q:&mut SXCode,off:usize,high:bool) {
+    var rex:u8=72;if high{rex=76;}
+    sx_byte(t,q,rex);sx_byte(t,q,139);rb_mem(t,q,off,0);
+}
+fn rb_operand(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],q:&mut SXCode,
+    info:&RBInfo,high:bool) bool {
+    if pk_name(s,e,t,info.decl+32){
+        var f:RBField=RBField{offset:0,kind:0};
+        if !rb_field(s,c,e,t,info,&mut f)||f.kind!=4{return false;}
+        rb_read(t,q,f.offset,high);return !q.bad;
+    }
+    if pk_name(s,e,t,info.decl+48){
+        if !dt_pop(s,c,e)||!pk_punct(s,c,e,46)||!pk_word(s,c,e,"len"){return false;}
+        var rex:u8=72;if high{rex=73;}
+        sx_byte(t,q,rex);sx_byte(t,q,137);sx_byte(t,q,208); // RDX -> RAX/R8
+        return !q.bad;
+    }
+    var v:SBNum=SBNum{bits:0};
+    if !sb_lit(s,e,4,false,&mut v){return false;}
+    var rex:u8=72;if high{rex=73;}
+    sx_byte(t,q,rex);sx_byte(t,q,184);
+    var i:usize=0;var x:usize=v.bits;
+    while i<8{sx_byte(t,q,(x&255) as u8);x=x>>8;i=i+1;}
+    return !q.bad&&dt_pop(s,c,e);
+}
+fn rb_bool(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],q:&mut SXCode,off:usize) bool {
+    let yes:bool=dt_word(s,e,"true");
+    if !yes&&!dt_word(s,e,"false"){return false;}
+    if !dt_pop(s,c,e)||!pk_punct(s,c,e,59){return false;}
+    var b:u8=0;if yes{b=1;}
+    sx_byte(t,q,198);rb_mem(t,q,off,0);sx_byte(t,q,b);return !q.bad;
+}
+fn rb_guard(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],q:&mut SXCode,info:&RBInfo) bool {
+    if !rb_operand(s,c,e,t,q,info,false){return false;}
+    let cc:u8=sx_cc(s,e);
+    if cc==0||!dt_pop(s,c,e)||!rb_operand(s,c,e,t,q,info,true)||!pk_punct(s,c,e,123){return false;}
+    sx_byte(t,q,76);sx_byte(t,q,57);sx_byte(t,q,192); // cmp R8 against RAX
+    sx_byte(t,q,15);sx_byte(t,q,(cc-16)^1);
+    let slot:usize=q.next;
+    var i:usize=0;while i<4{sx_byte(t,q,0);i=i+1;}
+    var f:RBField=RBField{offset:0,kind:0};
+    if q.bad||!rb_field(s,c,e,t,info,&mut f)||f.kind!=5||!pk_punct(s,c,e,61)
+        ||!rb_bool(s,c,e,t,q,f.offset)||!pk_word(s,c,e,"return")||!pk_punct(s,c,e,59)
+        ||!pk_punct(s,c,e,125){return false;}
+    sx_byte(t,q,195);
+    return sx_fill(t,q,slot);
+}
+fn rb_action(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],q:&mut SXCode,info:&RBInfo) bool {
+    if pk_name(s,e,t,info.decl+48){
+        if !dt_pop(s,c,e)||!pk_punct(s,c,e,91)||!rb_operand(s,c,e,t,q,info,false)
+            ||!pk_punct(s,c,e,93)||!pk_punct(s,c,e,61)||!rb_name(s,c,e,t,info.decl+64)
+            ||!pk_punct(s,c,e,59){return false;}
+        // Check unsigned index before any buffer write. Preserve the low CL.
+        sx_byte(t,q,72);sx_byte(t,q,57);sx_byte(t,q,208); // cmp RDX against RAX
+        sx_byte(t,q,114);sx_byte(t,q,2);sx_byte(t,q,15);sx_byte(t,q,11);
+        sx_byte(t,q,136);sx_byte(t,q,12);sx_byte(t,q,6); // store CL at [RSI+RAX]
+        return !q.bad;
+    }
+    var f:RBField=RBField{offset:0,kind:0};
+    if !rb_field(s,c,e,t,info,&mut f)||!pk_punct(s,c,e,61){return false;}
+    if f.kind==5{return rb_bool(s,c,e,t,q,f.offset);}
+    if f.kind!=4||!rb_operand(s,c,e,t,q,info,false){return false;}
+    let add:bool=dt_symbol(s,e,43);
+    if add||dt_symbol(s,e,45){
+        if !dt_pop(s,c,e)||!rb_operand(s,c,e,t,q,info,true){return false;}
+        var op:u8=41;if add{op=1;}
+        sx_byte(t,q,76);sx_byte(t,q,op);sx_byte(t,q,192); // RAX +=/-= R8
+        sx_byte(t,q,115);sx_byte(t,q,2);sx_byte(t,q,15);sx_byte(t,q,11);
+    }
+    if !pk_punct(s,c,e,59){return false;}
+    sx_byte(t,q,72);sx_byte(t,q,137);rb_mem(t,q,f.offset,0);
+    return !q.bad;
+}
+pub fn compile_record_body(s:&[u8],wanted:&[u8],t:&mut [u8],out:&mut [u8]) i32 {
+    if wanted.len==0||wanted.len>128{return -1;}
+    let used:i32=dt_scan(s,t);
+    if used<0{return -1;}
+    let base:usize=used as usize;
+    var at:usize=8;var decl:usize=0;
+    while at<base{
+        if dt_u32(t,at)==2&&(dt_u32(t,at+8) as usize)==wanted.len{
+            let p:usize=dt_u32(t,at+4) as usize;var i:usize=0;
+            while i<wanted.len&&s[p+i]==wanted[i]{i=i+1;}
+            if i==wanted.len{decl=at;break;}
+        }
+        at=at+32+(dt_u32(t,at+24) as usize)*16;
+    }
+    if decl==0||dt_u32(t,decl+24)!=3||(dt_u32(t,decl+28)&255)!=0
+        ||dt_u32(t,decl+56)!=7||dt_u32(t,decl+72)!=1{return -1;}
+    let type_id:u32=dt_u32(t,decl+40);
+    if type_id<17||type_id%2!=1{return -1;}
+    var id:u32=17;var record:usize=8;
+    while id<type_id{
+        if record>=decl||dt_u32(t,record)!=1{return -1;}
+        record=record+32+(dt_u32(t,record+24) as usize)*16;id=id+2;
+    }
+    if record>=decl||dt_u32(t,record)!=1{return -1;}
+    let info:RBInfo=RBInfo{decl:decl,record:record};
+    var limit:usize=base+2048;if limit>t.len{limit=t.len;}
+    var q:SXCode=SXCode{next:base,limit:limit,formal:0,typ:0,depth:0,bad:false};
+    var c:LexCursor=LexCursor{next:dt_u32(t,decl+16) as usize,line:1,col:1};
+    var e:LexEvent=LexEvent{tag:0,start:0,len:0,line:1,col:1};
+    if !dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,123){return -1;}
+    var guards:usize=0;
+    while pk_word(s,&mut c,&mut e,"if"){
+        if guards==16||!rb_guard(s,&mut c,&mut e,t,&mut q,&info){return -1;}
+        guards=guards+1;
+    }
+    var actions:usize=0;
+    while !dt_symbol(s,&e,125){
+        if actions==32||!rb_action(s,&mut c,&mut e,t,&mut q,&info){return -1;}
+        actions=actions+1;
+    }
+    if actions==0||e.start+1!=(dt_u32(t,decl+20) as usize){return -1;}
+    sx_byte(t,&mut q,195);
+    let n:usize=q.next-base;if q.bad||n>out.len{return -1;}
+    var i:usize=0;while i<n{out[i]=t[base+i];i=i+1;}
+    return n as i32;
+}
+
+// Experimental generic record declarations and scalar reads from source.
+// HCL1 stages complete ABI metadata and code after the unchanged LDT1 tape.
+// Source, scratch and destination must be non-overlapping.
+struct HCPlan { start:usize, records:usize, fields:usize, funcs:usize, field_at:usize, fn_at:usize, code_at:usize, end:usize }
+fn hc_next(t:&[u8],at:usize) usize {return at+32+(dt_u32(t,at+24) as usize)*16;}
+fn hc_width(tag:u32) usize {
+    if tag==1||tag==5{return 1;}
+    if tag==2||tag==3{return 4;}
+    if tag==4{return 8;}
+    return 0;
+}
+fn hc_inventory(t:&[u8],p:&mut HCPlan) bool {
+    let units:usize=dt_u32(t,4) as usize;
+    var i:usize=0;var at:usize=8;
+    while i<units{
+        let kind:u32=dt_u32(t,at);
+        if kind==1{
+            if p.funcs!=0||p.records==16{return false;}
+            p.records=p.records+1;p.fields=p.fields+(dt_u32(t,at+24) as usize);
+            if p.fields>128{return false;}
+        }else{
+            if kind!=2||p.funcs==16||dt_u32(t,at+24)!=1{return false;}
+            p.funcs=p.funcs+1;
+        }
+        at=hc_next(t,at);i=i+1;
+    }
+    if at!=p.start||p.records==0||p.funcs==0{return false;}
+    p.field_at=p.start+24+p.records*20;
+    p.fn_at=p.field_at+p.fields*16;
+    p.code_at=p.fn_at+p.funcs*20;
+    p.end=p.code_at+p.funcs*8;
+    return true;
+}
+fn hc_layout(t:&mut [u8],p:&HCPlan) bool {
+    // Phase A: materialize all alignments, padded sizes and field offsets
+    // without parsing member-access expressions in any function body.
+    var ordinal:usize=0;var used:usize=0;var at:usize=8;
+    while ordinal<p.records{
+        let n:usize=dt_u32(t,at+24) as usize;
+        if n==0||n>32||used+n>p.fields{return false;}
+        let row:usize=p.start+24+ordinal*20;
+        lex_store_word(t,row,ordinal as u32);lex_store_word(t,row+12,used as u32);
+        lex_store_word(t,row+16,n as u32);
+        var pos:usize=0;var align:usize=1;
+        var j:usize=0;
+        while j<n{
+            let slot:usize=at+32+j*16;
+            let k:u32=dt_u32(t,slot+8);
+            let bytes:usize=hc_width(k);
+            if bytes==0{return false;}
+            if align<bytes{align=bytes;}
+            pos=((pos+bytes-1)/bytes)*bytes;
+            let field:usize=p.field_at+used*16;
+            let first:u32=dt_u32(t,slot);let len:u32=dt_u32(t,slot+4);
+            lex_store_word(t,field,first);lex_store_word(t,field+4,len);
+            lex_store_word(t,field+8,k);lex_store_word(t,field+12,pos as u32);
+            pos=pos+bytes;used=used+1;j=j+1;
+        }
+        lex_store_word(t,row+4,(((pos+align-1)/align)*align) as u32);
+        lex_store_word(t,row+8,align as u32);
+        at=hc_next(t,at);ordinal=ordinal+1;
+    }
+    return used==p.fields;
+}
+fn hc_leaf(t:&mut [u8],at:usize,off:u32,kind:u32) {
+    // RDI points to a live readonly record. Small results zero extend
+    // to EAX; signed i32 retains its sign bit and exact ABI width.
+    if kind==2||kind==3{
+        t[at]=139;t[at+1]=135;lex_store_word(t,at+2,off);t[at+6]=144;
+    }else{
+        if kind==4{t[at]=72;t[at+1]=139;}else{t[at]=15;t[at+1]=182;}
+        t[at+2]=135;lex_store_word(t,at+3,off);
+    }
+    t[at+7]=195;
+}
+fn hc_definition(s:&[u8],t:&mut [u8],p:&HCPlan,d:usize,i:usize) bool {
+    // Phase B: resolve exact readonly nominal signature and return type.
+    let sig:u32=dt_u32(t,d+40);
+    let ret:u32=dt_u32(t,d+28)&255;
+    if sig<16||sig%2!=0||hc_width(ret)==0{return false;}
+    let rid:usize=((sig-16)/2) as usize;
+    if rid>=p.records{return false;}
+    let layout:usize=p.start+24+rid*20;
+    var cur:LexCursor=LexCursor{next:dt_u32(t,d+16) as usize,line:1,col:1};
+    var e:LexEvent=LexEvent{tag:0,start:0,len:0,line:0,col:0};
+    if !dt_pop(s,&mut cur,&mut e)||!pk_punct(s,&mut cur,&mut e,123)
+       ||!pk_word(s,&mut cur,&mut e,"return")||!rb_name(s,&mut cur,&mut e,t,d+32)
+       ||!pk_punct(s,&mut cur,&mut e,46){return false;}
+    let first:usize=dt_u32(t,layout+12) as usize;
+    let n:usize=dt_u32(t,layout+16) as usize;
+    var j:usize=0;
+    while j<n{
+        let field:usize=p.field_at+(first+j)*16;
+        if pk_name(s,&e,t,field){
+            let kind:u32=dt_u32(t,field+8);
+            let off:u32=dt_u32(t,field+12);
+            if kind!=ret||!dt_pop(s,&mut cur,&mut e)||!pk_punct(s,&mut cur,&mut e,59)
+                ||!dt_symbol(s,&e,125)||e.start+1!=(dt_u32(t,d+20) as usize){return false;}
+            let row:usize=p.fn_at+i*20;
+            lex_store_word(t,row,(p.records+i) as u32);lex_store_word(t,row+4,rid as u32);
+            lex_store_word(t,row+8,ret);lex_store_word(t,row+12,(i*8) as u32);lex_store_word(t,row+16,8);
+            hc_leaf(t,p.code_at+i*8,off,kind);return true;
+        }
+        j=j+1;
+    }
+    return false;
+}
+
+pub fn compile_header_unit(s:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
+    let used:i32=dt_scan(s,scratch);
+    if used<0{return -1;}
+    let start:usize=used as usize;
+    var p:HCPlan=HCPlan{start:start,records:0,fields:0,funcs:0,field_at:0,fn_at:0,code_at:0,end:0};
+    if !hc_inventory(scratch,&mut p)||p.end>scratch.len||p.end-start>out.len{return -1;}
+    if !hc_layout(scratch,&p){return -1;}
+    var d:usize=8;var i:usize=0;
+    while i<p.records{d=hc_next(scratch,d);i=i+1;}
+    i=0;
+    while i<p.funcs{
+        if !hc_definition(s,scratch,&p,d,i){return -1;}
+        d=hc_next(scratch,d);i=i+1;
+    }
+    // Header plus records, fields, function descriptors and exact leaf text.
+    lex_store_word(scratch,start,0x314c4348);
+    lex_store_word(scratch,start+4,p.records as u32);lex_store_word(scratch,start+8,p.funcs as u32);
+    lex_store_word(scratch,start+12,p.fields as u32);lex_store_word(scratch,start+16,(p.code_at-start) as u32);
+    lex_store_word(scratch,start+20,(p.funcs*8) as u32);
+    let size:usize=p.end-start;
+    i=0;while i<size{out[i]=scratch[start+i];i=i+1;}
+    return size as i32;
+}
+
+// Bounded typed record unit with a local named literal and borrowed call.
+// Uses the unchanged LDT1 and HCL1 layout/body helpers. All buffers disjoint.
+struct HXEntry { decl:usize, record:usize, bytes:usize, data:usize, seen:usize, reader:usize }
+fn hx_named(s:&[u8],t:&[u8],d:usize,word:&[u8]) bool {
+    let start:usize=dt_u32(t,d+4) as usize;
+    let n:usize=dt_u32(t,d+8) as usize;
+    if n!=word.len{return false;}
+    var i:usize=0;while i<n{if s[start+i]!=word[i]{return false;}i=i+1;}
+    return true;
+}
+fn hx_plan(s:&[u8],t:&[u8],p:&mut HCPlan,h:&mut HXEntry) bool{
+    let units:usize=dt_u32(t,4) as usize;
+    var d:usize=8;
+    var i:usize=0;
+    while i<units{
+        let k:u32=dt_u32(t,d);
+        if k==1{
+            if p.records==16||p.funcs!=0||h.decl!=0{return false;}
+            p.records=p.records+1;p.fields=p.fields+(dt_u32(t,d+24) as usize);
+            if p.fields>128{return false;}
+        }else{
+            if k!=2{return false;}
+            if hx_named(s,t,d,"main"){
+                if h.decl!=0||dt_u32(t,d+24)!=0||(dt_u32(t,d+28)&255)!=2{return false;}
+                h.decl=d;
+            }else{
+                if p.funcs==16||dt_u32(t,d+24)!=1{return false;}
+                p.funcs=p.funcs+1;
+            }
+        }
+        d=hc_next(t,d);i=i+1;
+    }
+    if p.records==0||p.funcs==0||h.decl==0||d!=p.start{return false;}
+    p.field_at=p.start+24+p.records*20;
+    p.fn_at=p.field_at+p.fields*16;
+    p.code_at=p.fn_at+p.funcs*20;
+    p.end=p.code_at+p.funcs*8;
+    return true;
+}
+fn hx_record(s:&[u8],t:&[u8],e:&LexEvent,p:&HCPlan) i32 {
+    var i:usize=0;var at:usize=8;
+    while i<p.records{if pk_name(s,e,t,at+4){return i as i32;}i=i+1;at=hc_next(t,at);}
+    return -1;
+}
+fn hx_field(s:&[u8],t:&[u8],e:&LexEvent,row:usize,n:usize) i32 {
+    var i:usize=0;
+    while i<n{if pk_name(s,e,t,row+i*16){return i as i32;}i=i+1;}return -1;
+}
+fn hx_lit(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,k:u32,v:&mut SBNum) bool{
+    if k==5{
+        if dt_word(s,e,"true"){v.bits=1;}
+        else{if !dt_word(s,e,"false"){return false;}v.bits=0;}
+        return dt_pop(s,c,e);
+    }
+    let negative:bool=dt_symbol(s,e,45);
+    if negative&&(k!=2||!dt_pop(s,c,e)){return false;}
+    return sb_lit(s,e,k,negative,v)&&dt_pop(s,c,e);
+}
+fn hx_local(s:&[u8],e:&LexEvent,local:&LexEvent) bool {
+    return e.tag==0&&e.len==local.len&&dt_same(s,e.start,local.start,e.len);
+}
+fn hx_initializers(s:&[u8],t:&mut [u8],c:&mut LexCursor,e:&mut LexEvent,p:&HCPlan,h:&HXEntry) bool{
+    let layout:usize=p.start+24+h.record*20;
+    let n:usize=dt_u32(t,layout+16) as usize;
+    let from:usize=p.field_at+(dt_u32(t,layout+12) as usize)*16;
+    if n==0||n>32||h.seen+n>t.len{return false;}
+    var i:usize=0;
+    while i<h.bytes+n{t[h.data+i]=0;i=i+1;}
+    i=0;
+    while i<n{
+        let chosen:i32=hx_field(s,t,e,from,n);
+        if chosen<0{return false;}
+        let f:usize=chosen as usize;
+        if t[h.seen+f]!=0||!dt_pop(s,c,e)||!pk_punct(s,c,e,58){return false;}
+        let field:usize=from+f*16;
+        let kind:u32=dt_u32(t,field+8);
+        let off:usize=dt_u32(t,field+12) as usize;
+        let width:usize=hc_width(kind);
+        var value:SBNum=SBNum{bits:0};
+        if width==0||off+width>h.bytes||!hx_lit(s,c,e,kind,&mut value){return false;}
+        var j:usize=0;
+        while j<width{t[h.data+off+j]=((value.bits>>(j*8))&255) as u8;j=j+1;}
+        t[h.seen+f]=1;
+        i=i+1;
+        if i<n&&!pk_punct(s,c,e,44){return false;}
+    }
+    return pk_punct(s,c,e,125)&&pk_punct(s,c,e,59);
+}
+fn hx_target(s:&[u8],t:&[u8],e:&LexEvent,p:&HCPlan,h:&HXEntry) i32 {
+    var at:usize=8;var i:usize=0;
+    while i<p.records{at=hc_next(t,at);i=i+1;}
+    i=0;
+    while at<p.start{
+        if at!=h.decl{
+            if pk_name(s,e,t,at+4){
+                if dt_u32(t,at+40)!=(16+h.record*2) as u32||
+                   (dt_u32(t,at+28)&255)!=2{return -1;}
+                return i as i32;
+            }
+            i=i+1;
+        }
+        at=hc_next(t,at);
+    }
+    return -1;
+}
+fn hx_parse_main(s:&[u8],t:&mut [u8],p:&HCPlan,h:&mut HXEntry) bool {
+    var cur:LexCursor=LexCursor{next:dt_u32(t,h.decl+16) as usize,line:1,col:1};
+    var e:LexEvent=LexEvent{tag:0,start:0,len:0,line:0,col:0};
+    if !dt_pop(s,&mut cur,&mut e)||!pk_punct(s,&mut cur,&mut e,123)
+       ||!pk_word(s,&mut cur,&mut e,"let")||e.tag!=0{return false;}
+    let local:LexEvent=LexEvent{tag:0,start:e.start,len:e.len,line:0,col:0};
+    if !dt_pop(s,&mut cur,&mut e)||!pk_punct(s,&mut cur,&mut e,58){return false;}
+    let r:i32=hx_record(s,t,&e,p);
+    if r<0||!dt_pop(s,&mut cur,&mut e)||!pk_punct(s,&mut cur,&mut e,61)
+       ||hx_record(s,t,&e,p)!=r||!dt_pop(s,&mut cur,&mut e)
+       ||!pk_punct(s,&mut cur,&mut e,123){return false;}
+    h.record=r as usize;h.bytes=dt_u32(t,p.start+24+h.record*20+4) as usize;
+    h.data=p.end;h.seen=h.data+h.bytes;
+    if h.bytes==0||h.bytes>256||!hx_initializers(s,t,&mut cur,&mut e,p,h)
+       ||!pk_word(s,&mut cur,&mut e,"return")||hx_local(s,&e,&local){return false;}
+    let reader:i32=hx_target(s,t,&e,p,h);
+    if reader<0||(reader as usize)>=p.funcs||!dt_pop(s,&mut cur,&mut e)
+       ||!pk_punct(s,&mut cur,&mut e,40)||!pk_punct(s,&mut cur,&mut e,38)
+       ||!hx_local(s,&e,&local)||!dt_pop(s,&mut cur,&mut e)||!pk_punct(s,&mut cur,&mut e,41)
+       ||!pk_punct(s,&mut cur,&mut e,59)||!dt_symbol(s,&e,125)
+       ||e.start+1!=(dt_u32(t,h.decl+20) as usize){return false;}
+    h.reader=reader as usize;return true;
+}
+fn hx_nibble(c:u8) u8 {
+    if c>=97{return c-87;}return c-48;
+}
+fn hx_hex(out:&mut [u8],at:usize,s:&[u8]) {
+    var i:usize=0;while i<s.len/2{out[at+i]=hx_nibble(s[i*2])*16+hx_nibble(s[i*2+1]);i=i+1;}
+}
+fn hx_rel(dest:usize,field:usize) i64 {
+    let v:i64=(dest as i64)-((field as i64)+4);
+    if v < -2147483647-1||v>2147483647{return -1;}
+    if v<0{return v+4294967296;}return v;
+}
+fn hx_phdr(out:&mut [u8],at:usize,file:u32,va:u32,flag:u32,size:u32) {
+    lex_store_word(out,at,1);lex_store_word(out,at+4,flag);
+    lex_store_word(out,at+8,file);lex_store_word(out,at+16,va);lex_store_word(out,at+24,va);
+    lex_store_word(out,at+32,size);lex_store_word(out,at+40,size);lex_store_word(out,at+48,4096);
+}
+fn hx_elf(out:&mut [u8],t:&[u8],p:&HCPlan,h:&HXEntry,call:u32,src:u32) i32 {
+    let size:usize=4096+h.bytes;let text:usize=p.funcs*8;
+    var i:usize=0;while i<size{out[i]=0;i=i+1;}
+    hx_hex(out,0,"7f454c4602010100");hx_hex(out,16,"02003e0001000000");
+    lex_store_word(out,24,0x4000e8);lex_store_word(out,32,64);
+    hx_hex(out,52,"400038000300");
+    hx_phdr(out,64,0,0x400000,5,(280+text) as u32); // headers+code RX
+    hx_phdr(out,120,4096,0x401000,4,h.bytes as u32); // initializer R--, not X
+    lex_store_word(out,176,0x6474e551);lex_store_word(out,180,6);lex_store_word(out,224,16);
+    // _start: align RSP, reserve a real ABI record, copy initialized bytes
+    // from the R-- load via REP MOVSB, then RDI=&record; CALL the reader.
+    hx_hex(out,232,"4883e4f04881ec000000004889e7488d3500000000b900000000fcf3a44889e7");
+    hx_hex(out,264,"e80000000089c7b83c0000000f050f0b");
+    lex_store_word(out,239,(((h.bytes+15)/16)*16) as u32);
+    lex_store_word(out,249,src);lex_store_word(out,254,h.bytes as u32);
+    lex_store_word(out,265,call);
+    i=0;while i<text{out[280+i]=t[p.code_at+i];i=i+1;}
+    i=0;while i<h.bytes{out[4096+i]=t[h.data+i];i=i+1;}
+    return size as i32;
+}
+pub fn compile_header_executable(s:&[u8],t:&mut [u8],out:&mut [u8]) i32 {
+    let used:i32=dt_scan(s,t);
+    if used<0{return -1;}
+    var p:HCPlan=HCPlan{start:used as usize,records:0,fields:0,funcs:0,field_at:0,fn_at:0,code_at:0,end:0};
+    var h:HXEntry=HXEntry{decl:0,record:0,bytes:0,data:0,seen:0,reader:0};
+    if !hx_plan(s,t,&mut p,&mut h)||p.end>t.len||!hc_layout(t,&p){return -1;}
+    var at:usize=8;var i:usize=0;
+    while i<p.records{at=hc_next(t,at);i=i+1;}
+    i=0;
+    while at<p.start{
+        if at!=h.decl{
+            if !hc_definition(s,t,&p,at,i){return -1;}
+            i=i+1;
+        }
+        at=hc_next(t,at);
+    }
+    if i!=p.funcs||!hx_parse_main(s,t,&p,&mut h)||out.len<4096+h.bytes{return -1;}
+    // Trace only the privately emitted, checked i32 leaf for the fixed
+    // literal. Linux process status exposes 8 bits; reject truncation.
+    let wit:usize=p.code_at+h.reader*8;
+    if t[wit]!=139||t[wit+1]!=135||t[wit+6]!=144||t[wit+7]!=195{return -1;}
+    let off:usize=dt_u32(t,wit+2) as usize;
+    if off+4>h.bytes||dt_u32(t,h.data+off)>255{return -1;}
+    let call:i64=hx_rel(280+h.reader*8,265);let data:i64=hx_rel(4096,249);
+    if call<0||data<0{return -1;}
+    return hx_elf(out,t,&p,&h,call as u32,data as u32);
+}
