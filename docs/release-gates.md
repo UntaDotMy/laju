@@ -27,6 +27,8 @@ For each advertised host/target, build from exact reviewed inputs on clean envir
 
 ## 6. Release, verify, and rollback
 
+**The first production release is blocked until the [production benchmark gate](benchmarks.md#first-production-release-benchmark-gate) passes on the exact release candidate.** Attach native same-host Laju/Rust correctness and measurement evidence on Linux x86-64 and Windows x64. Inventory CSV is required on both, and the real desktop calculator comparison is required on Windows x64. Other GUI comparisons are required wherever that GUI or its performance is claimed. Preliminary, cross-only, shared-runner-only, missing, or correctness-failed evidence cannot satisfy the gate. No speed win is required; report an inconclusive comparison honestly.
+
 Release notes identify the exact version, changes, supported hosts/targets, installation/verification, known issues and compatibility. Verify the public download against the approved digest and run the first project on a fresh supported host. Keep the previous verified release and document how to reinstall it. If an artifact is wrong, stop promotion, mark it withdrawn, and publish a new immutable revision after review. Never replace bytes behind an existing version.
 
 ## Security follow-through
@@ -35,4 +37,4 @@ Follow the practices of [NIST SP 800-218 SSDF v1.1](https://csrc.nist.gov/pubs/s
 
 ## Definition of done
 
-Provide scoped criteria, review disposition, exact-head test/CI and docs evidence for every applicable gate, and a user-facing outcome with limitations. A release additionally needs immutable verified artifacts, platform proof, notes, and tested rollback. Record why any gate does not apply. Keep an absent compiler, unqualified dependency or unexecuted snippet marked as a blocker for the corresponding claim.
+Provide scoped criteria, review disposition, exact-head test/CI and docs evidence for every applicable gate, and a user-facing outcome with limitations. A release additionally needs immutable verified artifacts, platform proof, notes, and tested rollback. The first production release also requires benchmark sign-off with exact native evidence. Record why any gate does not apply. Keep an absent compiler, unqualified dependency or unexecuted snippet marked as a blocker for the corresponding claim.
