@@ -79,3 +79,38 @@ There is no Windows, whole compiler, self-hosting, release or speed claim.
 
 Primary references: [AMD64 psABI aggregate layout and register calling sequence](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex)
 and [Intel instruction-set reference](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
+
+## Linked ordered byte emissions from actual source
+
+The separate `compile_immediate_chain` entry selects two real source
+declarations. It lowers a void caller with a mutable record reference,
+a mutable byte slice and a `u32`, and a compatible typed record-body
+callee with the same record and slice and a `u8` byte. The caller
+contains 1–16 ordered direct calls with the same first two live
+borrowed parameters. The last argument selects the low byte from
+the word, optionally after a validated constant logical shift in
+0–31, with a mask of 255 and an explicit `u8` cast.
+
+Declaration names and argument roles are taken from the source.
+Callee names shadowed by any caller formal, incompatible record
+ordinals, malformed shifts or casts, or any other body shape reject
+before committing output. The three ABI words and low 32 bits of the
+word argument are preserved across calls in a 40-byte aligned call
+frame. Rel32 fields are checked against exact, zeroed E8 call slots
+before patching. Source/selector/scratch/output must be disjoint.
+
+The `ICL1` output is not an executable: its 16-byte little-endian
+header holds magic, call count, caller size and callee size, followed
+by the two native Linux SysV x86-64 text bodies. In canonical
+`immediate → emit`, the caller is 140 bytes and the callee is 62
+bytes, with four calls. The 218-byte packet SHA-256 is
+`22eecd7fc704acf2b5411de9347fd9454020c609cade01c06278e5fbbc5d46ad`.
+
+Independent replay matched 26 complete GNU assembler pairs and
+passed 1,024 native ABI/state cases, 261 expected guard traps, and
+130 cases preserving prior source-ordered writes on a later trap.
+It rejected 33 malformed cases without changing output, including
+all three formal-shadowing cases, plus 25 successful output-tail
+checks and two short-buffer cases. This is a separate experimental
+profile built with the unchanged development builder, not Stage1
+or full Windows or release qualification.

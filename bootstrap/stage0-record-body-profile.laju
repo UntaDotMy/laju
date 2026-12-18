@@ -708,3 +708,142 @@ pub fn compile_record_body(s:&[u8],wanted:&[u8],t:&mut [u8],out:&mut [u8]) i32 {
     var i:usize=0;while i<n{out[i]=t[base+i];i=i+1;}
     return n as i32;
 }
+
+// Typed ordered calls to one validated record-body callee, Linux SysV x86-64.
+fn ic_find(s:&[u8],name:&[u8],t:&[u8],used:usize) usize {
+    var p:usize=8;
+    while p<used{
+        if dt_u32(t,p)==2&&(dt_u32(t,p+8) as usize)==name.len{
+            let begin:usize=dt_u32(t,p+4) as usize;var i:usize=0;
+            while i<name.len&&s[begin+i]==name[i]{i=i+1;}
+            if i==name.len{return p;}
+        }
+        p=p+32+(dt_u32(t,p+24) as usize)*16;
+    }
+    return 0;
+}
+fn ic_sig(t:&[u8],p:usize,last:u32) bool {
+    if p==0||dt_u32(t,p+24)!=3||(dt_u32(t,p+28)&255)!=0{return false;}
+    let tag:u32=dt_u32(t,p+40);
+    return tag>=17&&tag%2==1&&dt_u32(t,p+56)==7&&dt_u32(t,p+72)==last;
+}
+fn ic_copy(t:&mut [u8],q:&mut SXCode,raw:&[u8]) {
+    var i:usize=0;while i<raw.len{sx_byte(t,q,raw[i]);i=i+1;}
+}
+fn ic_open(t:&mut [u8],q:&mut SXCode) {
+    // Subtract 40 from entry RSP (8 mod 16) and spill the four incoming words.
+    let raw:[u8;22]=[72,131,236,40,72,137,60,36,72,137,116,36,8,72,137,84,36,16,137,76,36,24];
+    ic_copy(t,q,&raw);
+}
+fn ic_call(t:&mut [u8],q:&mut SXCode,shift:u8) usize {
+    // Reload caller-saved words each time. Only the declared u32 low half of
+    // RCX participates, then zero-extend the selected byte into ECX.
+    let raw:[u8;18]=[72,139,60,36,72,139,116,36,8,72,139,84,36,16,139,76,36,24];
+    ic_copy(t,q,&raw);
+    if shift==1{sx_byte(t,q,209);sx_byte(t,q,233);}
+    if shift>1{sx_byte(t,q,193);sx_byte(t,q,233);sx_byte(t,q,shift);}
+    sx_byte(t,q,15);sx_byte(t,q,182);sx_byte(t,q,201);
+    sx_byte(t,q,232);
+    let slot:usize=q.next;
+    var i:usize=0;while i<4{sx_byte(t,q,0);i=i+1;}
+    return slot;
+}
+fn ic_shr(s:&[u8],c:&mut LexCursor,e:&mut LexEvent) bool {
+    let p:usize=e.start;
+    return pk_punct(s,c,e,62)&&e.start==p+1&&pk_punct(s,c,e,62);
+}
+fn ic_arg(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&[u8],caller:usize) i32 {
+    if !pk_punct(s,c,e,40){return -1;}
+    var shift:i32=0;
+    if dt_symbol(s,e,40){
+        if !dt_pop(s,c,e)||!rb_name(s,c,e,t,caller+64)||!ic_shr(s,c,e){return -1;}
+        var amount:SBNum=SBNum{bits:0};
+        if !sb_lit(s,e,3,false,&mut amount)||amount.bits>31||!dt_pop(s,c,e)
+            ||!pk_punct(s,c,e,41){return -1;}
+        shift=amount.bits as i32;
+    }else{
+        if !rb_name(s,c,e,t,caller+64){return -1;}
+    }
+    if !pk_punct(s,c,e,38){return -1;}
+    var mask:SBNum=SBNum{bits:0};
+    if !sb_lit(s,e,3,false,&mut mask)||mask.bits!=255||!dt_pop(s,c,e)
+        ||!pk_punct(s,c,e,41)||!pk_word(s,c,e,"as")||!pk_word(s,c,e,"u8"){return -1;}
+    return shift;
+}
+pub fn compile_immediate_chain(s:&[u8],from:&[u8],to:&[u8],t:&mut [u8],out:&mut [u8]) i32 {
+    if from.len==0||from.len>128||to.len==0||to.len>128{return -1;}
+    var leaf:[u8;512]=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+    let leaf_size:i32=compile_record_body(s,to,t,&mut leaf);
+    if leaf_size<=0{return -1;}
+    let used:i32=dt_scan(s,t);
+    if used<0{return -1;}
+    let base:usize=used as usize;
+    let caller:usize=ic_find(s,from,t,base);let callee:usize=ic_find(s,to,t,base);
+    if !ic_sig(t,caller,3)||!ic_sig(t,callee,1)||dt_u32(t,caller+40)!=dt_u32(t,callee+40)
+        ||t.len-base<64{return -1;}
+    // Formal bindings take precedence over global function declarations.
+    // This body grammar has no locals, so its complete lexical scope is here.
+    let callee_name:usize=dt_u32(t,callee+4) as usize;
+    let name_len:usize=dt_u32(t,callee+8) as usize;
+    var binding:usize=0;
+    while binding<3{
+        let param:usize=caller+32+binding*16;
+        if (dt_u32(t,param+4) as usize)==name_len
+            &&dt_same(s,callee_name,dt_u32(t,param) as usize,name_len){return -1;}
+        binding=binding+1;
+    }
+    let start:usize=base+64;
+    var limit:usize=start+1024;if limit>t.len{limit=t.len;}
+    var q:SXCode=SXCode{next:start,limit:limit,formal:0,typ:0,depth:0,bad:false};
+    var c:LexCursor=LexCursor{next:dt_u32(t,caller+16) as usize,line:1,col:1};
+    var e:LexEvent=LexEvent{tag:0,start:0,len:0,line:1,col:1};
+    if !dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,123){return -1;}
+    ic_open(t,&mut q);
+    var n:usize=0;
+    while !dt_symbol(s,&e,125){
+        if n==16||q.bad||!rb_name(s,&mut c,&mut e,t,callee+4)
+            ||!pk_punct(s,&mut c,&mut e,40)||!rb_name(s,&mut c,&mut e,t,caller+32)
+            ||!pk_punct(s,&mut c,&mut e,44)||!rb_name(s,&mut c,&mut e,t,caller+48)
+            ||!pk_punct(s,&mut c,&mut e,44){return -1;}
+        let shift:i32=ic_arg(s,&mut c,&mut e,t,caller);
+        if shift<0||!pk_punct(s,&mut c,&mut e,41)||!pk_punct(s,&mut c,&mut e,59){return -1;}
+        let slot:usize=ic_call(t,&mut q,shift as u8);
+        if q.bad{return -1;}
+        lex_store_word(t,base+n*4,slot as u32);n=n+1;
+    }
+    if n==0||e.start+1!=(dt_u32(t,caller+20) as usize){return -1;}
+    let restore:[u8;5]=[72,131,196,40,195];ic_copy(t,&mut q,&restore);
+    if q.bad{return -1;}
+    let head_size:usize=q.next-start;
+    let size:usize=16+head_size+(leaf_size as usize);
+    if size>out.len{return -1;}
+    var i:usize=0;var previous:usize=start;
+    while i<n {
+        let slot:usize=dt_u32(t,base+i*4) as usize;
+        if slot<previous+5||slot+4>q.next||t[slot-1]!=232||dt_u32(t,slot)!=0{return -1;}
+        // Callee is placed immediately after the caller. Every bounded
+        // displacement is forward, <= 1024 and measured from next RIP.
+        lex_store_word(t,slot,(q.next-slot-4) as u32);previous=slot;i=i+1;
+    }
+    lex_store_word(out,0,0x314C4349); // ICL1
+    lex_store_word(out,4,n as u32);lex_store_word(out,8,head_size as u32);
+    lex_store_word(out,12,leaf_size as u32);
+    i=0;while i<head_size{out[16+i]=t[start+i];i=i+1;}
+    i=0;while i<(leaf_size as usize){out[16+head_size+i]=leaf[i];i=i+1;}
+    return size as i32;
+}
