@@ -1,0 +1,39 @@
+// Native witness client. Shows the disjoint output slot carrying INT_MIN.
+fn vd_emit(x:i32) i32 {
+    var v:i32=x;
+    var i:i32=0;
+    var q:i32=0;
+    var r:i32=0;
+    var s:i32=0;
+    while i<4 {
+        q=v/256;
+        r=v-q*256;
+        v=if r<0 {q-1} else {q};
+        r=if r<0 {r+256} else {r};
+        s=if s==0 {std::write_stdout_byte_buffered(r)} else {s};
+        i=i+1;
+    }
+    return s;
+}
+fn main() i32 {
+    var s:i32=vv_write(32,80);
+    s=vv_write(36,3);
+    s=vv_write(44,57);
+    s=vd_emit(vec_i32_init(32));
+    s=if s==0 {vd_emit(vec_i32_capacity(32))} else {s};
+    s=if s==0 {vd_emit(vec_i32_pop(32))} else {s};
+    s=if s==0 {vd_emit(vec_i32_push(32,0-2147483647-1))} else {s};
+    s=if s==0 {vd_emit(vec_i32_push(32,0))} else {s};
+    s=if s==0 {vd_emit(vec_i32_push(32,2147483647))} else {s};
+    s=if s==0 {vd_emit(vec_i32_push(32,71))} else {s};
+    s=if s==0 {vd_emit(vec_i32_get(32,0))} else {s};
+    s=if s==0 {vd_emit(vv_read(57))} else {s};
+    s=if s==0 {vd_emit(vec_i32_len(32))} else {s};
+    s=if s==0 {vd_emit(vec_i32_pop(32))} else {s};
+    s=if s==0 {vd_emit(vv_read(57))} else {s};
+    s=if s==0 {vd_emit(vec_i32_pop(32))} else {s};
+    s=if s==0 {vd_emit(vv_read(57))} else {s};
+    s=if s==0 {vd_emit(vec_i32_len(32))} else {s};
+    s=if s==0 {std::flush_stdout()} else {s};
+    return if s==0 {0} else {74};
+}
