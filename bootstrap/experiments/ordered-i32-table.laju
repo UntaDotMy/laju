@@ -1,0 +1,106 @@
+// Experimental fixed-capacity ordered i32->i32 dictionary for IDs.
+// Caller descriptor (6 LE i32): table base, capacity pairs, length pairs,
+// result slot byte offset, phase marker, incoming value. No heap or OS.
+fn tt_tag() i32 {return 105+51*256+50*65536+77*16777216;}
+fn tt_layout(d:i32) i32 {
+    let ok:i32=vv_fits(d,24);
+    let base:i32=if ok==1 {vv_read(d)} else {0};
+    let cap:i32=if ok==1 {vv_read(d+4)} else {0};
+    let out:i32=if ok==1 {vv_read(d+12)} else {0};
+    let full:i32=std::bootstrap_workspace_capacity();
+    let bytes:i32=if cap<0 {0-1} else {if cap>full/8 {0-1} else {cap*8}};
+    var s:i32=if ok==0 {0-1} else {
+        if vv_fits(base,bytes)==0 {0-2} else {if vv_fits(out,4)==0 {0-2} else {0}}
+    };
+    s=if s==0 {if out<d+24 {if d<out+4 {0-3} else {0}} else {0}} else {s};
+    s=if s==0 {if bytes>0 {if base<d+24 {if d<base+bytes {0-3} else {0}} else {0}} else {0}} else {s};
+    s=if s==0 {if bytes>0 {if base<out+4 {if out<base+bytes {0-3} else {0}} else {0}} else {0}} else {s};
+    return s;
+}
+fn tt_ordered(base:i32,n:i32) i32 {
+    var last:i32=if n>0 {vv_read(base)} else {0};
+    var i:i32=1;
+    var key:i32=0;
+    var bad:i32=0;
+    while i<n {
+        key=vv_read(base+8*i);
+        bad=if key<=last {1} else {0};
+        last=key;
+        i=if bad==1 {n} else {i+1};
+    }
+    return if bad==1 {0-7} else {0};
+}
+fn tt_live(d:i32) i32 {
+    let s:i32=tt_layout(d);
+    let base:i32=if s==0 {vv_read(d)} else {0};
+    let cap:i32=if s==0 {vv_read(d+4)} else {0};
+    let n:i32=if s==0 {vv_read(d+8)} else {0};
+    return if s!=0 {s} else {
+        if vv_read(d+16)!=tt_tag() {0-6} else {
+            if n<0 {0-2} else {if n>cap {0-2} else {tt_ordered(base,n)}}
+        }
+    };
+}
+// Calls only after interval and strictly increasing signed keys validated.
+fn tt_lower(d:i32,key:i32) i32 {
+    let base:i32=vv_read(d);
+    var low:i32=0;
+    var high:i32=vv_read(d+8);
+    var mid:i32=0;
+    var at:i32=0;
+    while low<high {
+        mid=low+(high-low)/2;
+        at=vv_read(base+8*mid);
+        low=if at<key {mid+1} else {low};
+        high=if at<key {high} else {mid};
+    }
+    return low;
+}
+// Negative statuses: -1 descriptor, -2 bounds/count, -3 overlap,
+// -4 missing key, -5 full insertion, -6 state, -7 corrupt order/duplicate.
+fn i32_table_init(d:i32) i32 {
+    var s:i32=tt_layout(d);
+    s=if s==0 {if vv_read(d+16)==0 {if vv_read(d+8)==0 {0} else {0-6}} else {0-6}} else {s};
+    return if s==0 {vv_write(d+16,tt_tag())} else {s};
+}
+// On success return 0 and change result slot to bit-exact i32 value.
+fn i32_table_get(d:i32,key:i32) i32 {
+    var s:i32=tt_live(d);
+    let base:i32=if s==0 {vv_read(d)} else {0};
+    let n:i32=if s==0 {vv_read(d+8)} else {0};
+    let pos:i32=if s==0 {tt_lower(d,key)} else {0};
+    s=if s==0 {
+        if pos<n {if vv_read(base+8*pos)==key {0} else {0-4}} else {0-4}
+    } else {s};
+    return if s==0 {vv_write(vv_read(d+12),vv_read(base+8*pos+4))} else {s};
+}
+// Incoming value is caller field +20. Return 1 inserted or 2 replaced.
+// Capacity applies only on insert; replacing an existing value is allowed full.
+fn i32_table_upsert(d:i32,key:i32) i32 {
+    var s:i32=tt_live(d);
+    let base:i32=if s==0 {vv_read(d)} else {0};
+    let n:i32=if s==0 {vv_read(d+8)} else {0};
+    let pos:i32=if s==0 {tt_lower(d,key)} else {0};
+    let exists:i32=if s==0 {if pos<n {if vv_read(base+8*pos)==key {1} else {0}} else {0}} else {0};
+    let value:i32=if s==0 {vv_read(d+20)} else {0};
+    var i:i32=n;
+    var t:i32=0;
+    var moved_key:i32=0;
+    var moved_val:i32=0;
+    var commit:i32=0;
+    s=if s==0 {if exists==0 {if n==vv_read(d+4) {0-5} else {0}} else {0}} else {s};
+    i=if s==0 {if exists==0 {i} else {pos}} else {pos};
+    // High-to-low movement keeps still-unread earlier pairs intact.
+    while i>pos {
+        t=base+8*(i-1);
+        moved_key=vv_read(t);
+        moved_val=vv_read(t+4);
+        commit=vv_write(t+8,moved_key);
+        commit=vv_write(t+12,moved_val);
+        i=i-1;
+    }
+    commit=if s==0 {if exists==0 {vv_write(base+8*pos,key)} else {0}} else {0};
+    commit=if s==0 {vv_write(base+8*pos+4,value)} else {0};
+    commit=if s==0 {if exists==0 {vv_write(d+8,n+1)} else {0}} else {0};
+    return if s==0 {1+exists} else {s};
+}
