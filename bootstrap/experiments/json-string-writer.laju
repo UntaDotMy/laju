@@ -1,0 +1,90 @@
+// Experimental strict UTF-8 JSON string token, into caller-owned bytes.
+// Same immutable descriptor as utf8_append: dst, used, cap, src, src_len.
+fn jw_short(c:i32) i32 {
+    return if c==34 {34} else {if c==92 {92} else {
+        if c==8 {98} else {if c==9 {116} else {if c==10 {110} else {
+        if c==12 {102} else {if c==13 {114} else {0}}}}}
+    }};
+}
+fn jw_required(src:i32,n:i32) i32 {
+    var i:i32=0;
+    var total:i32=2;
+    var c:i32=0;
+    while i<n {
+        c=std::bootstrap_workspace_read(src+i);
+        total=total+(if jw_short(c)>0 {2} else {if c<32 {6} else {1}});
+        i=i+1;
+    }
+    return total;
+}
+fn jw_hex(v:i32) i32 {return if v<10 {48+v} else {87+v};}
+fn jw_escape6(at:i32,c:i32) i32 {
+    var s:i32=std::bootstrap_workspace_write(at,92);
+    s=std::bootstrap_workspace_write(at+1,117);
+    s=std::bootstrap_workspace_write(at+2,48);
+    s=std::bootstrap_workspace_write(at+3,48);
+    s=std::bootstrap_workspace_write(at+4,jw_hex(c/16));
+    s=std::bootstrap_workspace_write(at+5,jw_hex(c-(c/16)*16));
+    return 6;
+}
+fn jw_escape2(at:i32,e:i32) i32 {
+    var s:i32=std::bootstrap_workspace_write(at,92);
+    s=std::bootstrap_workspace_write(at+1,e);
+    return 2;
+}
+fn jw_byte(at:i32,c:i32) i32 {
+    let e:i32=jw_short(c);
+    var s:i32=0;
+    s=if e==0 {if c>=32 {std::bootstrap_workspace_write(at,c)} else {0}} else {0};
+    return if e>0 {jw_escape2(at,e)} else {if c<32 {jw_escape6(at,c)} else {1}};
+}
+// Calls to these private emitters occur only after the exact length fits,
+// inside the disjoint verified workspace intervals. No I/O or write traps.
+fn jw_commit(desc:i32) i32 {
+    let dst:i32=tb_i32(desc);
+    let src:i32=tb_i32(desc+12);
+    let n:i32=tb_i32(desc+16);
+    var at:i32=dst+tb_i32(desc+4);
+    var i:i32=0;
+    var used:i32=0;
+    var s:i32=std::bootstrap_workspace_write(at,34);
+    at=at+1;
+    while i<n {
+        used=jw_byte(at,std::bootstrap_workspace_read(src+i));
+        at=at+used;
+        i=i+1;
+    }
+    s=std::bootstrap_workspace_write(at,34);
+    return at-dst+1;
+}
+// >=0 new used count; returns without modifying descriptor.
+// -1 descriptor, -2 invalid span/used, -3 overlap, -4 capacity,
+// -5 invalid existing UTF-8, <=-6 = -(relative bad input UTF-8 byte+6).
+fn json_append_string(desc:i32) i32 {
+    let ok:i32=tb_bounds(desc,20);
+    let dst:i32=if ok==1 {tb_i32(desc)} else {0};
+    let used:i32=if ok==1 {tb_i32(desc+4)} else {0};
+    let cap:i32=if ok==1 {tb_i32(desc+8)} else {0};
+    let src:i32=if ok==1 {tb_i32(desc+12)} else {0};
+    let n:i32=if ok==1 {tb_i32(desc+16)} else {0};
+    var e:i32=if ok==0 {0-1} else {
+        if tb_bounds(dst,cap)==0 {0-2} else {if tb_bounds(src,n)==0 {0-2} else {
+        if used<0 {0-2} else {if used>cap {0-2} else {0}}}}
+    };
+    var d:i32=0;
+    var hit:i32=0;
+    var bad:i32=0-1;
+    var required:i32=0;
+    d=if e==0 {if cap>0 {if dst<desc+20 {if desc<dst+cap {1} else {0}} else {0}} else {0}} else {0};
+    hit=if e==0 {if n>0 {if src<desc+20 {if desc<src+n {1} else {0}} else {0}} else {0}} else {0};
+    e=if e==0 {if d+hit!=0 {0-3} else {
+        if cap>0 {if n>0 {if dst<src+n {if src<dst+cap {0-3} else {0}} else {0}} else {0}} else {0}
+    }} else {e};
+    e=if e==0 {if utf8_first_error(dst,used)!=(0-1) {0-5} else {0}} else {e};
+    bad=if e==0 {utf8_first_error(src,n)} else {0-1};
+    e=if bad>=0 {0-bad-6} else {e};
+    // At most 2+6*n (n<=131072), well within nonnegative i32.
+    required=if e==0 {jw_required(src,n)} else {0};
+    e=if e==0 {if required>cap-used {0-4} else {0}} else {e};
+    return if e==0 {jw_commit(desc)} else {e};
+}
