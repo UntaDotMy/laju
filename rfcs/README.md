@@ -15,3 +15,7 @@ Each RFC should include:
 - Unresolved questions
 
 Accepted RFCs describe the intended design. Implementation status belongs in the relevant documentation and changelog.
+
+## Proposed
+
+- [RFC 0006: Indexed byte assignment and explicit byte conversion](0006-indexed-byte-assignment.md)
