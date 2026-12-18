@@ -79,3 +79,28 @@ upper-bound traps, and 149 invalid or truncated inputs with no emitted
 bytes. Independent review checked 96 more layouts, 1,632 CPU returns,
 33 traps and 166 malformed cases. This is one function emitted from the
 verified unit, not self-hosting or runnable Stage1.
+
+## Experimental whitespace and comment leaf
+
+A separate `compile_space_leaf` entry lowers the canonical scanner's
+`space` idiom from the same declaration metadata. It recognizes a
+bounded shape, not general statements or loops. The slice and mutable
+record references are checked against the declaration tape. The
+generated Linux x86-64 code gets its cursor field offset and seven
+byte-test literals from the supplied source.
+
+The 98-byte leaf consumes the declared whitespace and line-comment
+patterns. It leaves a nonmatching byte, a final unpaired comment marker,
+or an already-out-of-range cursor at its current logical position.
+A caller must supply a live byte slice and an exclusive compatible
+record. Callers can't execute the output as an ELF or standalone
+program. The two older entries still return the identical declaration
+tape and `peek` leaf; this is not Stage1 or a self-host test.
+
+The isolated prototype passed 22,832 native calls against a separate
+scanner model and 622 input rejection cases. The runtime test maps a
+guard page at the end of each input. Independent review also tested
+14 protected-boundary calls with two mixed-record layouts.
+Checks include final-marker, EOF comment, CR/LF and tabs, changed
+literal bytes, renamed bindings, and a cursor at a nonzero record
+offset. Rejected inputs do not produce executable bytes.

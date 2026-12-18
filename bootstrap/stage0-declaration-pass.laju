@@ -597,3 +597,125 @@ pub fn compile_standalone(source:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
     while i<(size as usize){out[i]=scratch[i];i=i+1;}
     return size;
 }
+
+// Experimental typed idiom lowering, not a general statement compiler.
+// The skeleton specifies tokens. S/R bind parameter declarations; F must
+// resolve to one usize field of the borrowed record; V is one fresh binding;
+// K captures a decimal u8 literal. Names, whitespace and comments may vary.
+// Input slice, mutable record and destination buffers must not alias.
+fn sp_match(s:&[u8],e:&LexEvent,a:usize,n:usize) bool {
+    return e.tag==0&&e.len==n&&dt_same(s,a,e.start,n);
+}
+fn sp_byte(s:&[u8],e:&LexEvent) i32 {
+    if e.tag!=2||e.len==0||e.len>3{return -1;}
+    if e.len>1&&s[e.start]==48{return -1;}
+    var value:i32=0;var i:usize=0;
+    while i<e.len {
+        let d:u8=s[e.start+i];if d<48||d>57{return -1;}
+        value=value*10+(d as i32)-48;
+        i=i+1;
+    }
+    if value>255{return -1;}return value;
+}
+fn sp_pattern(s:&[u8],tape:&[u8],decl:usize,rec:usize,k:&mut [u8],p:&[u8]) i32 {
+    let start:usize=dt_u32(tape,decl+16) as usize;
+    let end:usize=dt_u32(tape,decl+20) as usize;
+    var pc:LexCursor=LexCursor{next:0,line:1,col:1};
+    var sc:LexCursor=LexCursor{next:start,line:1,col:1};
+    var pe:LexEvent=LexEvent{tag:0,start:0,len:0,line:1,col:1};
+    var se:LexEvent=LexEvent{tag:0,start:0,len:0,line:1,col:1};
+    var f:i32=-1;var fs:usize=0;var fl:usize=0;
+    var vs:usize=0;var vl:usize=0;var nk:usize=0;
+    var last:usize=start;
+    while dt_pop(p,&mut pc,&mut pe) {
+        if pe.tag==5 {
+            if last!=end||nk!=7||vl==0{return -1;}
+            return f;
+        }
+        if !dt_pop(s,&mut sc,&mut se)||se.tag==5||se.start+se.len>end{return -1;}
+        last=se.start+se.len;
+        if dt_word(p,&pe,"S") {if !pk_name(s,&se,tape,decl+32){return -1;}continue;}
+        if dt_word(p,&pe,"R") {if !pk_name(s,&se,tape,decl+48){return -1;}continue;}
+        if dt_word(p,&pe,"F") {
+            if f<0 {
+                f=pk_offset(s,tape,rec,&se);if f<0{return -1;}
+                fs=se.start;fl=se.len;
+            }else{if !sp_match(s,&se,fs,fl){return -1;}}
+            continue;
+        }
+        if dt_word(p,&pe,"V") {
+            if vl==0 {
+                if se.tag!=0||pk_name(s,&se,tape,decl+32)||pk_name(s,&se,tape,decl+48){return -1;}
+                vs=se.start;vl=se.len;
+            }else{if !sp_match(s,&se,vs,vl){return -1;}}
+            continue;
+        }
+        if dt_word(p,&pe,"K") {
+            let number:i32=sp_byte(s,&se);
+            if number<0||nk>=k.len{return -1;}
+            k[nk]=number as u8;nk=nk+1;continue;
+        }
+        if pe.tag!=se.tag||pe.len!=se.len{return -1;}
+        var i:usize=0;
+        while i<pe.len {if p[pe.start+i]!=s[se.start+i]{return -1;}i=i+1;}
+    }
+    return -1;
+}
+pub fn compile_space_leaf(source:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
+    if out.len<98{return -1;}
+    let used:i32=dt_scan(source,scratch);
+    if used<0{return -1;}
+    var at:usize=8;
+    while at<(used as usize) {
+        let pos:usize=dt_u32(scratch,at+4) as usize;
+        let len:usize=dt_u32(scratch,at+8) as usize;
+        var nm:LexEvent=LexEvent{tag:0,start:pos,len:len,line:0,col:0};
+        if dt_u32(scratch,at)==2&&dt_word(source,&nm,"space"){break;}
+        at=at+32+(dt_u32(scratch,at+24) as usize)*16;
+    }
+    if at==(used as usize)||dt_u32(scratch,at+24)!=2
+        ||(dt_u32(scratch,at+28)&255)!=0||dt_u32(scratch,at+40)!=6{return -1;}
+    let ref:u32=dt_u32(scratch,at+56);
+    if ref<17||ref%2!=1{return -1;}
+    var ordinal:u32=0;var rec:usize=8;
+    while ordinal<(ref-17)/2 {
+        if rec>=at||dt_u32(scratch,rec)!=1{return -1;}
+        rec=rec+32+(dt_u32(scratch,rec+24) as usize)*16;ordinal=ordinal+1;
+    }
+    if rec>=at||dt_u32(scratch,rec)!=1{return -1;}
+    var k:[u8;7]=[0,0,0,0,0,0,0];
+    // Grammar below; uppercase symbols are checked bindings/literals.
+    // {while R.F<S.len{let V:u8=S[R.F];if V==K||V==K||V==K||V==K{R.F=R.F+1;}else{if V!=K||R.F+1==S.len||S[R.F+1]!=K{return;}R.F=R.F+2;while R.F<S.len&&S[R.F]!=K{R.F=R.F+1;}}}}
+    let pattern:[u8;169]=[
+        123,119,104,105,108,101,32,82,46,70,60,83,46,108,101,110,
+        123,108,101,116,32,86,58,117,56,61,83,91,82,46,70,93,
+        59,105,102,32,86,61,61,75,124,124,86,61,61,75,124,124,
+        86,61,61,75,124,124,86,61,61,75,123,82,46,70,61,82,
+        46,70,43,49,59,125,101,108,115,101,123,105,102,32,86,33,
+        61,75,124,124,82,46,70,43,49,61,61,83,46,108,101,110,
+        124,124,83,91,82,46,70,43,49,93,33,61,75,123,114,101,
+        116,117,114,110,59,125,82,46,70,61,82,46,70,43,50,59,
+        119,104,105,108,101,32,82,46,70,60,83,46,108,101,110,38,
+        38,83,91,82,46,70,93,33,61,75,123,82,46,70,61,82,
+        46,70,43,49,59,125,125,125,125
+    ];
+    let field:i32=sp_pattern(source,scratch,at,rec,&mut k,&pattern);
+    if field<0{return -1;}
+    // SysV register-only leaf; rel8 targets are fixed for this instruction
+    // form. Data fields are always disp32, even for zero and small offsets.
+    let op:[u8;98]=[
+        72,139,130,0,0,0,0,73,137,193,72,57,
+        240,115,70,15,182,12,7,128,249,0,116,56,
+        128,249,0,116,51,128,249,0,116,46,128,249,
+        0,116,41,128,249,0,117,41,76,141,64,1,
+        73,57,240,116,32,66,128,60,7,0,117,25,
+        72,131,192,2,72,57,240,115,16,128,60,7,
+        0,116,191,72,255,192,235,240,72,255,192,235,
+        181,76,57,200,116,7,72,137,130,0,0,0,
+        0,195
+    ];
+    var i:usize=0;while i<98 {out[i]=op[i];i=i+1;}
+    lex_store_word(out,3,field as u32);lex_store_word(out,93,field as u32);
+    out[21]=k[0];out[26]=k[1];out[31]=k[2];out[36]=k[3];out[41]=k[4];out[57]=k[5];out[72]=k[6];
+    return 98;
+}
