@@ -1,0 +1,112 @@
+name: Native Windows recursive PE target smoke
+
+on:
+  push:
+    branches:
+      - verify/windows-recursive-pe-native-29d70b83
+    paths:
+      - .github/workflows/windows-recursive-pe-native-smoke.yml
+
+permissions: {}
+
+jobs:
+  windows-recursive-target:
+    runs-on: windows-2025
+    timeout-minutes: 3
+    env:
+      POWERSHELL_TELEMETRY_OPTOUT: '1'
+    steps:
+      - name: Run the pinned recursive target on Windows x64
+        shell: pwsh
+        timeout-minutes: 1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64' -or
+              -not [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([System.Runtime.InteropServices.OSPlatform]::Windows) -or
+              [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne [System.Runtime.InteropServices.Architecture]::X64 -or
+              [System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture -ne [System.Runtime.InteropServices.Architecture]::X64) {
+            throw 'Windows AMD64 runner and process required'
+          }
+          if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP) -or
+              -not [IO.Directory]::Exists($env:RUNNER_TEMP)) {
+            throw 'Runner temporary directory unavailable'
+          }
+
+          # Benign, pre-reviewed fixed input: even(3) => odd(2) => even(1) => odd(0) => 21.
+          # Source: fn even(n:i32) i32{if n<=0{return 20;}return odd(n - 1);}
+          #         fn odd(n:i32) i32{if n<=0{return 21;}return even(n - 1);}
+          # This tests the target loader/ABI, not a Windows compiler or general recursion.
+          $expectedSize = 4608
+          $expectedExit = 21
+          $expectedHash = '29d70b8365fa10b059f43db066ddaee4c23c2b93c7415d5e02fc4bab8c4b00ce'
+          $base64 = 'H4sIAAAAAAACA/ONamBgZGBgYGEQYPj/n4GhgQECHBgIA5BaPvldfAxbOM8q7mD0OasYnpmXkl9erFBhZqKQWpGaXFqSmJSTqsfLpYLLjABXBoaUNlYUsQ8MSgzcTEBXsQE5HFBBASgGOo0RxmeCKAEBGM2QAPYMGDAzJDTCNMEoTD4KE+xxDWS+AgMDiuMDGBh4GEgHAQ5o9qABvZLUihIgnQNzEBvCH0hOSdArSEksSYS6SQESBgxcqOqAVjnoVUDUgYPPAKqOB4u6TIi6Dlikg9TxYag7oFeUmpOfDDUiAKpOAEOdE8MoGFLAo/mNxk5mIOMFKBF1HvwvagVMLfzcIPHGnyAV9Vw7RMAKj2gcbnwJynuFTPzcL1hhYigqRbGo3Pj//3+w2Ghoj4JRMApGwSACwDpcQgDSRgDRTlA2iM6BskfB8AWMLIwMLKOtthELHJA6egkOkH4KKaDAAT/f2zXIz9XH2EgvJScHIuJakVkSUJSfnFpcDCl/IP25UTBACQDSp2tYMBoUIxEAAI5cUEwAEgAA'
+          if ($base64.Length -ne 544) { throw 'Gzip transport length mismatch' }
+          $packed = [Convert]::FromBase64String($base64)
+          if ($packed.Length -ne 408) { throw 'Compressed fixture size mismatch' }
+          $bytes = [byte[]]::new($expectedSize)
+          $stream = [IO.MemoryStream]::new($packed, $false)
+          $unzip = $null
+          try {
+            $unzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress, $true)
+            $position = 0
+            while ($position -lt $expectedSize) {
+              $count = $unzip.Read($bytes, $position, $expectedSize - $position)
+              if ($count -eq 0) { throw 'Truncated fixture' }
+              $position += $count
+            }
+            if ($unzip.ReadByte() -ne -1) { throw 'Expanded fixture exceeds its bound' }
+          } finally {
+            if ($null -ne $unzip) { $unzip.Dispose() }
+            $stream.Dispose()
+          }
+          $actualHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+          if ($actualHash -cne $expectedHash) { throw 'Fixture SHA-256 mismatch' }
+
+          $directory = [IO.Path]::GetFullPath($env:RUNNER_TEMP)
+          $path = Join-Path $directory ('laju-parity-' + [Guid]::NewGuid().ToString('N') + '.exe')
+          $created = $false
+          $process = $null
+          try {
+            $file = [IO.File]::Open($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+            $created = $true
+            try {
+              $file.Write($bytes, 0, $bytes.Length)
+            } finally {
+              $file.Dispose()
+            }
+            $start = [Diagnostics.ProcessStartInfo]::new($path)
+            $start.WorkingDirectory = $directory
+            $start.UseShellExecute = $false
+            $start.CreateNoWindow = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $start.Environment.Clear()
+            $start.Environment['SystemRoot'] = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::Windows)
+            $process = [Diagnostics.Process]::Start($start)
+            if ($null -eq $process) { throw 'Windows could not start the fixture' }
+            $stdout = $process.StandardOutput.ReadToEndAsync()
+            $stderr = $process.StandardError.ReadToEndAsync()
+            if (-not $process.WaitForExit(10000)) { throw 'Fixture execution timed out' }
+            if (-not $stdout.Wait(2000) -or -not $stderr.Wait(2000)) { throw 'Redirected output did not close' }
+            if ($process.ExitCode -ne $expectedExit -or
+                $stdout.GetAwaiter().GetResult().Length -ne 0 -or
+                $stderr.GetAwaiter().GetResult().Length -ne 0) {
+              throw "Unexpected fixture status or output: exit=$($process.ExitCode)"
+            }
+            Write-Output "Verified recursive PE: Windows AMD64, bytes=$($bytes.Length), sha256=$actualHash, exit=$($process.ExitCode), quiet"
+          } finally {
+            try {
+              if ($null -ne $process) {
+                try {
+                  if (-not $process.HasExited) {
+                    $process.Kill($true)
+                    [void]$process.WaitForExit(2000)
+                  }
+                } finally {
+                  $process.Dispose()
+                }
+              }
+            } finally {
+              if ($created) { [IO.File]::Delete($path) }
+            }
+          }
