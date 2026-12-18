@@ -1,0 +1,44 @@
+// Output left before right; check reference ranges, step counts, stack
+// bounds and strictly increasing keys before the staged bytes are shared.
+fn iv_stage() i32 {
+    let n:i32=vv_read(4);
+    var node:i32=vv_read(0);
+    var at:i32=if n<0 {0-1} else {if n>1024 {0-1} else {8256}};
+    var sp:i32=0;
+    var branches:i32=0;
+    var leaves:i32=0;
+    var original:i32=0;
+    var base:i32=0;
+    var key:i32=0;
+    var last:i32=0;
+    var w:i32=0;
+    while (if at>=8256 {if node!=0 {1} else {if sp>0 {1} else {0}}} else {0})==1 {
+        sp=if node==0 {sp-1} else {sp};
+        node=if node==0 {vv_read(45248+4*sp)} else {node};
+        original=node;
+        at=if original>0 {
+            if original>=n {0-1} else {if branches>=n-1 {0-1} else {if sp>=32 {0-1} else {at}}}
+        } else {
+            if original==0 {0-1} else {if original<(0-n) {0-1} else {if leaves>=n {0-1} else {at}}}
+        };
+        base=if at>=8256 {if original>0 {it_branch(original)} else {it_leaf(original)}} else {0};
+        at=if at>=8256 {if original>0 {
+            if vv_read(base+4)==0 {0-1} else {if vv_read(base+8)==0 {0-1} else {at}}
+        } else {at}} else {at};
+        w=if at>=8256 {if original>0 {vv_write(45248+4*sp,vv_read(base+8))} else {0}} else {0};
+        sp=if at>=8256 {if original>0 {sp+1} else {sp}} else {sp};
+        branches=if at>=8256 {if original>0 {branches+1} else {branches}} else {branches};
+        node=if at>=8256 {if original>0 {vv_read(base+4)} else {0}} else {0};
+        key=if at>=8256 {if original<0 {vv_read(base)} else {0}} else {0};
+        at=if at>=8256 {if original<0 {if leaves>0 {if key<=last {0-1} else {at}} else {at}} else {at}} else {at};
+        at=if at>=8256 {if original<0 {iv_decimal(at,key)} else {at}} else {at};
+        at=if at>=8256 {if original<0 {iv_punct(at,44)} else {at}} else {at};
+        at=if at>=8256 {if original<0 {iv_decimal(at,vv_read(base+4))} else {at}} else {at};
+        at=if at>=8256 {if original<0 {iv_punct(at,10)} else {at}} else {at};
+        last=if at>=8256 {if original<0 {key} else {last}} else {last};
+        leaves=if at>=8256 {if original<0 {leaves+1} else {leaves}} else {leaves};
+    }
+    return if at<8256 {0-1} else {if leaves!=n {0-1} else {
+        if n==0 {at} else {if branches!=n-1 {0-1} else {at}}
+    }};
+}

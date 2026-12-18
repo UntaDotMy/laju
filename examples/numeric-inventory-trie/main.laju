@@ -1,0 +1,31 @@
+// Blocking Linux stdin; native buffered writes with a checked explicit flush.
+fn iv_load() i32 {
+    var at:i32=65536;
+    var c:i32=std::read_stdin_byte_buffered();
+    var s:i32=0;
+    while c>=0 {
+        s=if at==131072 {0-66} else {
+            if std::bootstrap_workspace_write(at,c)==0 {0} else {0-70}
+        };
+        at=if s==0 {at+1} else {at};
+        c=if s==0 {std::read_stdin_byte_buffered()} else {0-3};
+    }
+    return if s!=0 {s} else {if c==(0-1) {at} else {0-74}};
+}
+fn iv_publish(end:i32) i32 {
+    var at:i32=8256;
+    var s:i32=0;
+    while (if s==0 {if at<end {1} else {0}} else {0})==1 {
+        s=std::write_stdout_byte_buffered(std::bootstrap_workspace_read(at));
+        at=at+1;
+    }
+    s=if s==0 {std::flush_stdout()} else {s};
+    return if s==0 {0} else {74};
+}
+fn main() i32 {
+    let end:i32=iv_load();
+    var s:i32=if end<0 {0-end} else {iv_fold(end)};
+    let out:i32=if s==0 {iv_stage()} else {0-1};
+    s=if s==0 {if out<0 {70} else {iv_publish(out)}} else {s};
+    return s;
+}

@@ -1,0 +1,120 @@
+// Private compressed binary trie. Refs: root 0 empty; +i branch,
+// -i leaf (1-based). Slots never move. Depth 0 sorts negative first,
+// then 31 magnitude bits of the sign-flipped signed-order key.
+// Root/length [0,8); keys/values [64,8256); branches [32832,45108);
+// powers [45120,45248); traversal stack [45248,45376).
+fn it_branch(node:i32) i32 {return 32832+12*(node-1);}
+fn it_leaf(node:i32) i32 {return 64+8*(0-node-1);}
+fn it_lo31(key:i32) i32 {return if key<0 {key+2147483647+1} else {key};}
+fn it_factor(depth:i32) i32 {return vv_read(45120+4*depth);}
+fn it_bit(key:i32,depth:i32) i32 {
+    let q:i32=if depth==0 {0} else {it_lo31(key)/it_factor(depth)};
+    return if depth==0 {if key<0 {0} else {1}} else {q-(q/2)*2};
+}
+fn it_init() i32 {
+    var depth:i32=31;
+    var power:i32=1;
+    var w:i32=0;
+    while depth>0 {
+        w=vv_write(45120+4*depth,power);
+        depth=depth-1;
+        // The last stored power is 2^30; do not form 2^31.
+        power=if depth>0 {power*2} else {power};
+    }
+    w=vv_write(0,0);
+    w=vv_write(4,0);
+    return w;
+}
+// Only for distinct keys. Prefix equality is monotone in prefix length.
+fn it_first_diff(x:i32,y:i32) i32 {
+    let same_sign:i32=if it_bit(x,0)==it_bit(y,0) {1} else {0};
+    let a:i32=it_lo31(x);
+    let b:i32=it_lo31(y);
+    var low:i32=if same_sign==1 {1} else {0};
+    var high:i32=if same_sign==1 {31} else {0};
+    var mid:i32=0;
+    var f:i32=0;
+    var equal:i32=0;
+    while low<high {
+        mid=low+(high-low)/2;
+        f=it_factor(mid);
+        equal=if a/f==b/f {1} else {0};
+        low=if equal==1 {mid+1} else {low};
+        high=if equal==1 {high} else {mid};
+    }
+    return low;
+}
+fn it_find(key:i32,root:i32) i32 {
+    var n:i32=root;
+    var base:i32=0;
+    while n>0 {
+        base=it_branch(n);
+        n=vv_read(base+4+4*it_bit(key,vv_read(base)));
+    }
+    return n;
+}
+// Stop at the first edge beyond the new critical bit. Its subtree stays intact.
+fn it_slot(key:i32,depth:i32) i32 {
+    var edge:i32=0;
+    var n:i32=vv_read(0);
+    var base:i32=0;
+    var b:i32=0;
+    var more:i32=if n>0 {1} else {0};
+    while more==1 {
+        base=it_branch(n);
+        b=vv_read(base);
+        edge=if b<depth {base+4+4*it_bit(key,b)} else {edge};
+        n=if b<depth {vv_read(edge)} else {n};
+        more=if b<depth {if n>0 {1} else {0}} else {0};
+    }
+    return edge;
+}
+fn it_add_sum(at:i32,delta:i32) i32 {
+    let old:i32=vv_read(at);
+    let overflow:i32=if delta>0 {
+        if old>2147483647-delta {1} else {0}
+    } else {if delta<0 {if old<(0-2147483647-1)-delta {1} else {0}} else {0}};
+    return if overflow==1 {67} else {vv_write(at,old+delta)};
+}
+// Called after the new branch's depth and leaf payload are placed.
+// Only the one edge which used to enter the old subtree is changed.
+fn it_link(slot:i32,id:i32) i32 {
+    let count:i32=vv_read(4);
+    let base:i32=it_branch(count);
+    let old:i32=vv_read(slot);
+    let side:i32=it_bit(id,vv_read(base));
+    var w:i32=vv_write(base+4+4*side,0-count-1);
+    w=vv_write(base+8-4*side,old);
+    return vv_write(slot,count);
+}
+fn it_insert(id:i32,delta:i32) i32 {
+    let count:i32=vv_read(4);
+    let root:i32=vv_read(0);
+    let leaf:i32=if count>0 {it_find(id,root)} else {0};
+    let oldkey:i32=if leaf<0 {vv_read(it_leaf(leaf))} else {0};
+    // This function handles both lookup cases, so no duplicate search.
+    let present:i32=if leaf<0 {if oldkey==id {1} else {0}} else {0};
+    let s:i32=if present==0 {if count==1024 {66} else {0}} else {0};
+    let depth:i32=if s==0 {if count>0 {if present==0 {it_first_diff(id,oldkey)} else {0}} else {0}} else {0};
+    let slot:i32=if s==0 {if count>0 {if present==0 {it_slot(id,depth)} else {0}} else {0}} else {0};
+    let at:i32=it_leaf(0-count-1);
+    var w:i32=0;
+    w=if s==0 {if present==0 {vv_write(at,id)} else {0}} else {0};
+    w=if s==0 {if present==0 {vv_write(at+4,delta)} else {0}} else {0};
+    w=if s==0 {if present==0 {if count>0 {vv_write(it_branch(count),depth)} else {0}} else {0}} else {0};
+    w=if s==0 {if present==0 {if count>0 {it_link(slot,id)} else {vv_write(0,0-1)}} else {0}} else {0};
+    w=if s==0 {if present==0 {vv_write(4,count+1)} else {0}} else {0};
+    return if s!=0 {s} else {if present==1 {it_add_sum(it_leaf(leaf)+4,delta)} else {0}};
+}
+fn iv_add(id:i32,delta:i32) i32 {
+    let count:i32=vv_read(4);
+    let root:i32=vv_read(0);
+    let ok:i32=if count<0 {0} else {if count>1024 {0} else {
+        if count==0 {if root==0 {1} else {0}} else {
+            if count==1 {if root==(0-1) {1} else {0}} else {
+                if root<1 {0} else {if root>=count {0} else {1}}
+            }
+        }
+    }};
+    return if ok==1 {it_insert(id,delta)} else {70};
+}
