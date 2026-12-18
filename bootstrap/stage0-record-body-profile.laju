@@ -847,3 +847,223 @@ pub fn compile_immediate_chain(s:&[u8],from:&[u8],to:&[u8],t:&mut [u8],out:&mut 
     i=0;while i<(leaf_size as usize){out[16+head_size+i]=leaf[i];i=i+1;}
     return size as i32;
 }
+
+// Bounded typed padded emitter caller, extending the exact immediate profile.
+struct ECBind { caller:usize, mid:usize, leaf:usize, pad:usize, pad_len:usize, end:usize, end_len:usize }
+fn ec_name(s:&[u8],e:&LexEvent,p:usize,n:usize) bool {
+    return e.tag==0&&e.len==n&&dt_same(s,p,e.start,n);
+}
+fn ec_shadow(s:&[u8],t:&[u8],caller:usize,callee:usize) bool {
+    let p:usize=dt_u32(t,callee+4) as usize;
+    let n:usize=dt_u32(t,callee+8) as usize;
+    var i:usize=0;
+    while i<3{
+        let b:usize=caller+32+i*16;
+        if (dt_u32(t,b+4) as usize)==n&&dt_same(s,p,dt_u32(t,b) as usize,n){return true;}
+        i=i+1;
+    }
+    return false;
+}
+fn ec_local(s:&[u8],e:&LexEvent,t:&[u8],g:&ECBind) bool {
+    if e.tag!=0||e.len>128||dt_primitive(s,e)!=0
+        ||pk_name(s,e,t,g.caller+32)||pk_name(s,e,t,g.caller+48)||pk_name(s,e,t,g.caller+64)
+        ||pk_name(s,e,t,g.mid+4)||pk_name(s,e,t,g.leaf+4){return false;}
+    return true;
+}
+fn ec_num(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,kind:u32,num:&mut SBNum) bool {
+    return sb_lit(s,e,kind,false,num)&&dt_pop(s,c,e);
+}
+fn ec_imm(t:&mut [u8],q:&mut SXCode,v:usize) {
+    // movabs immediate into R8, untouched persistent formals are on stack.
+    sx_byte(t,q,73);sx_byte(t,q,184);
+    var i:usize=0;var x:usize=v;
+    while i<8{sx_byte(t,q,(x&255) as u8);x=x>>8;i=i+1;}
+}
+fn ec_restore(t:&mut [u8],q:&mut SXCode) {
+    let bytes:[u8;14]=[72,139,60,36,72,139,116,36,8,72,139,84,36,16];
+    ic_copy(t,q,&bytes);
+}
+fn ec_site(t:&mut [u8],q:&mut SXCode,sites:usize,n:usize,kind:u32) bool {
+    if n>=25{return false;}
+    sx_byte(t,q,232);
+    let slot:usize=q.next;
+    var i:usize=0;while i<4{sx_byte(t,q,0);i=i+1;}
+    if q.bad{return false;}
+    lex_store_word(t,sites+n*8,slot as u32);lex_store_word(t,sites+n*8+4,kind);
+    return true;
+}
+fn ec_call_start(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&[u8],g:&ECBind,target:usize) bool {
+    return rb_name(s,c,e,t,target+4)&&pk_punct(s,c,e,40)&&rb_name(s,c,e,t,g.caller+32)
+        &&pk_punct(s,c,e,44)&&rb_name(s,c,e,t,g.caller+48)&&pk_punct(s,c,e,44);
+}
+fn ec_call_end(s:&[u8],c:&mut LexCursor,e:&mut LexEvent) bool {
+    return pk_punct(s,c,e,41)&&pk_punct(s,c,e,59);
+}
+fn ec_byte(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],q:&mut SXCode,g:&ECBind,
+    sites:usize,n:usize) bool {
+    var b:SBNum=SBNum{bits:0};
+    if !ec_call_start(s,c,e,t,g,g.leaf)||!ec_num(s,c,e,1,&mut b)||!ec_call_end(s,c,e){return false;}
+    ec_restore(t,q);
+    sx_byte(t,q,185);sx_byte(t,q,b.bits as u8);
+    sx_byte(t,q,0);sx_byte(t,q,0);sx_byte(t,q,0);
+    return ec_site(t,q,sites,n,1);
+}
+fn ec_pad(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],q:&mut SXCode,g:&mut ECBind,r:&RBInfo) bool {
+    if !pk_word(s,c,e,"let")||!ec_local(s,e,t,g){return false;}
+    g.pad=e.start;g.pad_len=e.len;
+    if !dt_pop(s,c,e)||!pk_punct(s,c,e,58)||!pk_word(s,c,e,"bool")
+        ||!pk_punct(s,c,e,61){return false;}
+    var field:RBField=RBField{offset:0,kind:0};
+    var divisor:SBNum=SBNum{bits:0};
+    if !rb_field(s,c,e,t,r,&mut field)||field.kind!=4||!pk_punct(s,c,e,37)
+        ||!ec_num(s,c,e,4,&mut divisor)||divisor.bits==0
+        ||(divisor.bits&(divisor.bits-1))!=0{return false;}
+    var cc:u8=149;
+    if sx_op(s,e,61,61){cc=148;}else{if !sx_op(s,e,33,61){return false;}}
+    var zero:SBNum=SBNum{bits:1};
+    if !dt_pop(s,c,e)||!ec_num(s,c,e,4,&mut zero)||zero.bits!=0||!pk_punct(s,c,e,59){return false;}
+    rb_read(t,q,field.offset,false);ec_imm(t,q,divisor.bits-1);
+    sx_byte(t,q,76);sx_byte(t,q,133);sx_byte(t,q,192); // test R8,RAX
+    sx_byte(t,q,15);sx_byte(t,q,cc);sx_byte(t,q,192); // setcc AL
+    sx_byte(t,q,136);sx_byte(t,q,68);sx_byte(t,q,36);sx_byte(t,q,32); // spill pad
+    return !q.bad;
+}
+fn ec_block(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],q:&mut SXCode,
+    g:&ECBind,sites:usize,n:usize) i32 {
+    if !pk_word(s,c,e,"if")||!ec_name(s,e,g.pad,g.pad_len)||!dt_pop(s,c,e)
+        ||!pk_punct(s,c,e,123){return -1;}
+    let prefix:[u8;7]=[128,124,36,32,0,15,132];ic_copy(t,q,&prefix); // cmp flag; jz
+    let slot:usize=q.next;
+    var i:usize=0;while i<4{sx_byte(t,q,0);i=i+1;}
+    i=0;
+    while !dt_symbol(s,e,125){
+        if q.bad||i==8||!ec_byte(s,c,e,t,q,g,sites,n+i){return -1;}
+        i=i+1;
+    }
+    if i==0||!pk_punct(s,c,e,125)||!sx_fill(t,q,slot){return -1;}
+    return i as i32;
+}
+fn ec_after(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],q:&mut SXCode,
+    g:&mut ECBind,r:&RBInfo) bool {
+    if !pk_word(s,c,e,"let")||!ec_local(s,e,t,g)||ec_name(s,e,g.pad,g.pad_len){return false;}
+    g.end=e.start;g.end_len=e.len;
+    if !dt_pop(s,c,e)||!pk_punct(s,c,e,58)||!pk_word(s,c,e,"i32")
+        ||!pk_punct(s,c,e,61)||!pk_punct(s,c,e,40){return false;}
+    var field:RBField=RBField{offset:0,kind:0};var k:SBNum=SBNum{bits:0};
+    if !rb_field(s,c,e,t,r,&mut field)||field.kind!=4||!pk_punct(s,c,e,43)
+        ||!ec_num(s,c,e,4,&mut k)||!pk_punct(s,c,e,41)||!pk_word(s,c,e,"as")
+        ||!pk_word(s,c,e,"i32")||!pk_punct(s,c,e,59){return false;}
+    // Reload RDI and read the live field after the first sequence of calls.
+    let rewind:[u8;4]=[72,139,60,36];ic_copy(t,q,&rewind);
+    rb_read(t,q,field.offset,false);ec_imm(t,q,k.bits);
+    let add:[u8;7]=[76,1,192,115,2,15,11];ic_copy(t,q,&add); // add R8,RAX and check carry
+    // The frozen usize -> i32 cast keeps the low bits after the checked add.
+    sx_byte(t,q,137);sx_byte(t,q,68);sx_byte(t,q,36);sx_byte(t,q,36); // spill EAX
+    return !q.bad;
+}
+fn ec_delta(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],q:&mut SXCode,
+    g:&ECBind,sites:usize,n:usize) bool {
+    if !ec_call_start(s,c,e,t,g,g.mid)||!pk_punct(s,c,e,40)||!pk_punct(s,c,e,40)
+        ||!rb_name(s,c,e,t,g.caller+64)||!pk_word(s,c,e,"as")||!pk_word(s,c,e,"i32")
+        ||!pk_punct(s,c,e,41)||!pk_punct(s,c,e,45)||!ec_name(s,e,g.end,g.end_len)
+        ||!dt_pop(s,c,e)||!pk_punct(s,c,e,41)||!pk_word(s,c,e,"as")||!pk_word(s,c,e,"u32")
+        ||!ec_call_end(s,c,e){return false;}
+    ec_restore(t,q);
+    let target:[u8;5]=[72,139,76,36,24];ic_copy(t,q,&target); // load full target RCX
+    // The target cast is likewise the low signed 32 bits, consumed by SUB.
+    let sub:[u8;8]=[43,76,36,36,113,2,15,11];ic_copy(t,q,&sub); // signed i32 subtract, jno
+    // The pinned primitive cast i32 -> u32 preserves the low 32 bits.
+    return ec_site(t,q,sites,n,0);
+}
+pub fn compile_emit_call_chain(s:&[u8],from:&[u8],mid:&[u8],to:&[u8],t:&mut [u8],out:&mut [u8]) i32 {
+    if from.len==0||from.len>128||mid.len==0||mid.len>128||to.len==0||to.len>128{return -1;}
+    var inner:[u8;1024]=[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0];
+    let inner_size:i32=compile_immediate_chain(s,mid,to,t,&mut inner);
+    if inner_size<16||dt_u32(&inner,0)!=0x314C4349{return -1;}
+    let mid_size:usize=dt_u32(&inner,8) as usize;let leaf_size:usize=dt_u32(&inner,12) as usize;
+    if mid_size==0||leaf_size==0||16+mid_size+leaf_size!=(inner_size as usize){return -1;}
+    let used:i32=dt_scan(s,t);
+    if used<0{return -1;}
+    let base:usize=used as usize;
+    let caller:usize=ic_find(s,from,t,base);let m:usize=ic_find(s,mid,t,base);let f:usize=ic_find(s,to,t,base);
+    if !ic_sig(t,caller,4)||!ic_sig(t,m,3)||!ic_sig(t,f,1)||t.len-base<200
+        ||ec_shadow(s,t,caller,m)||ec_shadow(s,t,caller,f){return -1;}
+    let tag:u32=dt_u32(t,caller+40);
+    if tag!=dt_u32(t,m+40)||tag!=dt_u32(t,f+40){return -1;}
+    var id:u32=17;var rec:usize=8;
+    while id<tag{
+        if rec>=caller||dt_u32(t,rec)!=1{return -1;}
+        rec=rec+32+(dt_u32(t,rec+24) as usize)*16;id=id+2;
+    }
+    if rec>=caller||dt_u32(t,rec)!=1{return -1;}
+    let ri:RBInfo=RBInfo{decl:caller,record:rec};
+    let start:usize=base+200;var limit:usize=start+2048;if limit>t.len{limit=t.len;}
+    var g:ECBind=ECBind{caller:caller,mid:m,leaf:f,pad:0,pad_len:0,end:0,end_len:0};
+    var q:SXCode=SXCode{next:start,limit:limit,formal:0,typ:0,depth:0,bad:false};
+    var c:LexCursor=LexCursor{next:dt_u32(t,caller+16) as usize,line:1,col:1};
+    var e:LexEvent=LexEvent{tag:0,start:0,len:0,line:1,col:1};
+    if !dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,123){return -1;}
+    let frame:[u8;23]=[72,131,236,56,72,137,60,36,72,137,116,36,8,72,137,84,36,16,72,137,76,36,24];
+    ic_copy(t,&mut q,&frame);
+    if q.bad||!ec_pad(s,&mut c,&mut e,t,&mut q,&mut g,&ri){return -1;}
+    let first:i32=ec_block(s,&mut c,&mut e,t,&mut q,&g,base,0);
+    if first<=0||!ec_after(s,&mut c,&mut e,t,&mut q,&mut g,&ri){return -1;}
+    var n:usize=first as usize;var literal:usize=0;
+    while pk_name(s,&e,t,f+4){
+        if literal==8||!ec_byte(s,&mut c,&mut e,t,&mut q,&g,base,n){return -1;}
+        n=n+1;literal=literal+1;
+    }
+    if literal==0||!ec_delta(s,&mut c,&mut e,t,&mut q,&g,base,n){return -1;}
+    n=n+1;
+    let last:i32=ec_block(s,&mut c,&mut e,t,&mut q,&g,base,n);
+    if last<=0||!dt_symbol(s,&e,125)||e.start+1!=(dt_u32(t,caller+20) as usize){return -1;}
+    n=n+(last as usize);
+    let done:[u8;5]=[72,131,196,56,195];ic_copy(t,&mut q,&done);
+    if q.bad{return -1;}
+    let head:usize=q.next-start;let size:usize=24+head+mid_size+leaf_size;
+    if size>out.len{return -1;}
+    var i:usize=0;var prev:usize=start;
+    while i<n{
+        let slot:usize=dt_u32(t,base+i*8) as usize;let dest:u32=dt_u32(t,base+i*8+4);
+        if dest>1||slot<prev+5||slot+4>q.next||t[slot-1]!=232||dt_u32(t,slot)!=0{return -1;}
+        var target:usize=q.next;if dest==1{target=target+mid_size;}
+        lex_store_word(t,slot,(target-slot-4) as u32);prev=slot;i=i+1;
+    }
+    lex_store_word(out,0,0x314C4345);lex_store_word(out,4,n as u32);
+    lex_store_word(out,8,head as u32);lex_store_word(out,12,mid_size as u32);
+    lex_store_word(out,16,leaf_size as u32);lex_store_word(out,20,dt_u32(&inner,4));
+    i=0;while i<head{out[24+i]=t[start+i];i=i+1;}
+    i=0;while i<mid_size+leaf_size{out[24+head+i]=inner[16+i];i=i+1;}
+    return size as i32;
+}

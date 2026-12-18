@@ -114,3 +114,101 @@ all three formal-shadowing cases, plus 25 successful output-tail
 checks and two short-buffer cases. This is a separate experimental
 profile built with the unchanged development builder, not Stage1
 or full Windows or release qualification.
+
+## Linked checked calls from actual source
+
+This split profile reads the entire unchanged canonical Stage 0 source and
+uses LDT1 to resolve the selected outer function and both callees. It lowers
+the actual `emit_call`, then includes the source-derived `immediate` and
+`emit` compiled by the existing exact chain profile. The test wrapper
+selects those three names; the lowerer does not embed them, their field
+names/offsets, or their byte sequences. This does not invoke a prior private
+emit_call fixture, nor substitute an assembler/C routine for an executed
+callee. The raw bytes written into the caller's test scratch buffer are
+checked as data, never executed.
+
+### Source shape and call order
+
+The smallest implemented typed profile requires a void caller with ordered
+(`&mut record`, `&mut [u8]`, `usize`) formals. The chosen compatible
+callee signatures share the same nominal record and mutable slice types
+and carry `u32` and `u8` respectively. The supported outer source shape is:
+
+1. A boolean binding for a record usize field modulo a positive power of
+   two, compared for equality or inequality to zero.
+2. A guarded block using that binding with 1–8 ordered literal-byte calls.
+3. An i32 binding initialized by a fresh record usize field read plus an
+   unsigned literal, cast to i32.
+4. Another 1–8 direct literal-byte calls, followed by one u32-callee call
+   with the checked signed difference of the target and the i32 binding.
+5. A final guarded block with 1–8 literal-byte calls using the same flag.
+
+Names, typed member offsets, numeric constants, call counts, order and actual
+bindings are determined from source. All selected names must refer to the
+intended declarations: no formal or permitted local binding may shadow a
+callee; duplicate locals, mismatched record IDs, readonly borrows, unknown
+fields, wrong formal uses and unsupported grammar are rejected. This is a
+bounded source shape, not an arbitrary function/body frontend.
+
+The generated Linux SysV AMD64 caller spills record/slice pointers, slice
+length and target with a 56-byte aligned stack frame and reloads them before
+every call. The padded flag is captured once before the first branch. The
+field used to compute the anchor is reread after any prefix writes. The
+usize addition checks carry **before** ordinary literal calls, after which
+its `as i32` keeps the low 32 bits and interprets them as signed. The
+target's `as i32` does the same truncation **after** the ordinary literal
+calls. Signed i32 subtraction traps on overflow in either direction,
+before entering the u32 callee. The same-width i32-to-u32 cast then
+preserves the low bits. Thus high `usize` operands can truncate
+successfully, and a representable negative displacement produces
+little-endian two's-complement bytes. The native helper traps with SIGILL,
+whereas the independent primitive seed witness reports overflow with exit
+101 and no output. That witness consumes byte-fed operands at runtime and
+returns legal output status/bytes on normal paths: it never uses a negative
+process exit code to infer a cast trap. The record and slice must back
+their declared ranges without aliasing.
+
+ECL1 is a raw packet: magic, outer call count u32, outer/middle/leaf sizes
+u32, inner call count u32, then outer, middle and leaf text. The inner
+packet was validated by its producer; that pair retains position-relative
+calls when moved as a unit. The outer linker resolves only checked disjoint
+E8 placeholders to the two validated entries, with next-RIP-relative
+positive offsets. Scratch is bounded; compile failure cannot modify output.
+This differs from native source execution: if a later operation traps,
+earlier record and buffer changes remain.
+
+### Evidence and scope
+
+The `compile_emit_call_chain` entry takes the Laju source and three
+declaration selectors, with separate scratch and output buffers. The Linux
+replay used the frozen development builder, a GNU assembler oracle and a
+private native state test harness. No development builder, test-harness
+binary or generated packet is distributed with this profile.
+
+The source adapter SHA-256 is
+`bd2871f9f722d214d8e4fe871aa12dbe248897f4140da14e434f64b97982dd9d`;
+its canonical adapter ELF is 174,537 bytes using the unchanged pinned
+development seed. The canonical ECL1 packet SHA-256 is
+`4c76503a796f1e6796ce5af1a0fb7aaeb28453ae7f933dd24397e0729c63c807`.
+It contains 351-byte outer, 140-byte middle and 62-byte leaf text, with
+10 outer calls and 4 middle calls.
+
+Fresh Linux replay: 18 full GNU as triple matches, 788 normal native
+ABI/state outcomes, 743 exact SIGILL state outcomes, 382 traps retaining
+earlier writes, 50 compile-atomic rejects, 17 success-tail canaries, two
+short buffers, and 15 runtime-fed seed primitive controls. The native
+harness links only assembler-matched code; C independently checks record
+layouts and stack/register preservation. Guard-page tests compare the entire
+record and actual buffer after each run. The canonical suite includes every
+partial buffer prefix, 0–4 for even padding state and 0–12 for odd.
+Canonical target 0 and `2^32` both emit `e8 fb ff ff ff`; target
+`2^31+10` emits `e8 05 00 00 80` when the cursor starts at zero.
+High cursors whose buffers are already full can also truncate successfully.
+Unrelated independently anchored fixtures check explicit successful
+`0x80000000`, `0xffffffff` and above-`2^32` truncations and preserve the
+two preceding bytes on either direction of signed subtraction overflow.
+This is one Linux worker's evidence; it is not Windows, full Stage 1,
+release or bootstrap evidence.
+
+References: [AMD64 SysV ABI calling convention](https://gitlab.com/x86-psABIs/x86-64-ABI/-/blob/master/x86-64-ABI/low-level-sys-info.tex)
+and [Intel CALL rel32 instruction reference](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
