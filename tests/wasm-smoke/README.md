@@ -40,6 +40,14 @@ valid(fixture('identity.laju'), 'read_value', [123], 123);
 valid(fixture('minimum.laju'), 'smallest', [], -2147483648);
 invalid(fixture('invalid-binding.laju'));
 invalid(fixture('invalid-keyword.laju'));
+invalid(fixture('invalid-duplicate.laju'));
+const addBytes = valid(fixture('add.laju'), 'add', [19, 23], 42);
+const subtractBytes = valid(fixture('subtract.laju'), 'subtract', [5, 47], -42);
+const fn = (bytes, name) => new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports[name];
+assert.equal(fn(addBytes, 'add')(-2147483648, 2147483647), -1);
+assert.throws(() => fn(addBytes, 'add')(2147483647, 1), WebAssembly.RuntimeError);
+assert.throws(() => fn(subtractBytes, 'subtract')(-2147483648, 1), WebAssembly.RuntimeError);
+
 // Extract the core lexer list, so additions there cannot silently diverge.
 const lexer = readFileSync('src/compiler/lexer.laju', 'utf8');
 const section = lexer.split('fn is_keyword(')[1].split('fn is_two_byte_symbol')[0];

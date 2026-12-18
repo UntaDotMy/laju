@@ -1,61 +1,64 @@
 # Experimental WebAssembly target smoke
 
-This is a separate, **experimental** Laju-written source-to-Wasm profile.
-It is not the public compiler, a web app, browser support, Android/iOS
-support, or part of the first Linux/Windows release. The prototype is
-`bootstrap/stage0-wasm-smoke.laju`. It does not use a host-language
-transpiler for parsing or code generation, or change the frozen native
-bootstrap outputs.
+This is a separate Laju-written source-to-Wasm profile, not the public
+compiler or a supported web/mobile release. No host-language transpiler
+parses the source or generates the module. The prototype does not
+change the frozen native bootstrap outputs.
 
-## Accepted source
+## Accepted source and behavior
 
-A single public function returns an `i32`, takes either zero arguments
-or one `i32` argument, and returns either a checked signed decimal
-constant or that same argument. The function name is used for the single
-WebAssembly export. This narrow profile permits lowercase ASCII names
-starting in `a`–`z`, followed by lowercase letters, digits or underscores,
-up to 32 bytes. It rejects the core lexer's reserved keywords and the profile's `i32` token as names. Source is
-bounded to 512 bytes; decimal literals have at most ten digits and must
-fit signed i32. Only ASCII space, tab, LF and CR are skipped.
-Subtraction, arithmetic, extra functions, other types, imports, trailing
-syntax, memory, and host APIs are not supported.
+```laju
+pub fn add(a: i32, b: i32) i32 {
+    return a + b;
+}
+```
 
-The output is a Wasm core v1 module with Type, Function, Export and Code
-sections in order. It uses canonical, bounded lengths and signed LEB128
-constants. The parser and output sizing finish before writing any byte
-of the result. Short scratch/output or invalid source fails without
-writing the output (scratch may be modified). Source, scratch, and
-output must be disjoint. See the official [binary modules](https://webassembly.github.io/spec/core/binary/modules.html)
-and [binary values](https://webassembly.github.io/spec/core/binary/values.html)
-chapters; the [web embedding](https://webassembly.org/docs/web/) API is the
-later browser boundary, not an implicit feature of this backend.
+One public function returns an `i32` and exports its name. A single
+operand is a checked signed decimal constant or a declared argument,
+with zero or one argument allowed. A binary body accepts exactly two
+such operands with `+` or `-`, and zero, one, or two distinct `i32`
+arguments. A result outside signed i32 traps when called, including
+binary expressions with two constants. Literals outside signed i32
+are rejected before emission. There is no wrapping, chained arithmetic,
+extra functions, memory, import, host API, or inter-module linking.
 
-## Development evidence
+Names are lowercase ASCII, start with a letter, may then contain digits
+and underscores, and have at most 32 bytes. Core lexer reserved words
+and `i32` are not names. The 512-byte source accepts ASCII space, tab,
+LF and CR, and decimal literals have at most ten digits. Parsing and
+capacity checks finish before writing any output. Source, scratch, and
+output must be disjoint. An invalid input or insufficient capacity
+does not commit an output; scratch may change.
 
-With an already approved development profile builder that supports the
-`compile-stage0-stdio` harness, build this source profile into a fresh
-scratch path. Feed [identity](../tests/wasm-smoke/identity.laju),
-[minimum](../tests/wasm-smoke/minimum.laju), and
-[the invalid binding](../tests/wasm-smoke/invalid-binding.laju) through
-its stdin/stdout interface. The valid outputs export `read_value` and
-`smallest` respectively. The former returns different i32 inputs
-unchanged; the latter returns -2147483648. The invalid source returns
-65 with empty output in this development harness.
+The Wasm core v1 module uses Type, Function, Export and Code sections,
+canonical lengths, and signed LEB128 literals. Binary operations use
+an i64 intermediate and trap if a signed i32 round trip changes it.
+See the official [binary modules](https://webassembly.github.io/spec/core/binary/modules.html),
+[instructions](https://webassembly.github.io/spec/core/binary/instructions.html),
+[numeric semantics](https://webassembly.github.io/spec/core/exec/numerics.html)
+and [WebAssembly JavaScript API](https://www.w3.org/TR/wasm-js-api-2/).
+JavaScript applications must validate user input before passing values
+to Wasm; host coercion is not part of this test.
 
-Use the [optional Node host check](../tests/wasm-smoke/README.md) to
-repeat the fixture, lexer keyword alignment, size bound, and
-deterministic i32 edge checks.
+## Development evidence and boundaries
 
-In an earlier development run, two Linux host builds of the experimental
-compiler matched byte for byte. That run compared 183 distinct emitted modules byte-for-byte
-against an independent core encoding oracle. It rejected 23 invalid
-sources without output, repeated ten builds byte-identically, and passed
-three invalid/short-buffer output sentinels. The installed Node
-WebAssembly engine validated, instantiated and ran 251 checked calls.
-No desktop or mobile browser was run in this proof.
+Two private Linux development builds emitted byte-identical compiler
+executables. In Node 24.24.0, 192 new source files matched an independent
+WebAssembly byte oracle: 19,806 correct calls, 4,770 overflow traps.
+Another 256 legacy source inputs stayed byte-identical, and 69 invalid
+inputs gave no output. The largest reviewed emitted module was 96 bytes.
+Independent review exercised a distinct 367-source corpus and 360
+binary-identical legacy cases.
 
-Next: add typed arithmetic with intentional overflow semantics, more
-than one function, and a separately reviewed web host adapter. Require
-real browser runs before claiming even the smoke feature on a browser.
-Before advertising Android/iOS native support, separately verify platform
-ABI, mobile linking and packaging, signing, and real-device execution.
+On Linux x86-64, Chrome for Testing Headless 159.0.8154.112 validated,
+instantiated and ran all 192 Laju-generated modules in an offline HTML
+document. It returned the expected value for 19,876 calls and trapped
+on 4,700 overflow cases with a different seeded input set. This is an
+actual desktop browser smoke, not a website or support for every browser,
+Android, iOS, or a complete toolchain. See the [optional repeatable host
+checks](../tests/wasm-smoke/README.md).
+
+Next: review interoperable host APIs and browser tests across engines.
+For native mobile, separately verify Android/iOS ABI, linking, package
+installation, signing and execution on real devices. Desktop Laju
+support remains a separate first-release gate.
