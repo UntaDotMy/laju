@@ -1,0 +1,7 @@
+fn main() i32 {
+    var has_movement: i32 = read_movements();
+    while has_movement == 1 {
+        has_movement = record_movement_and_next(movement_id(), movement_delta());
+    }
+    return print_stock_totals();
+}

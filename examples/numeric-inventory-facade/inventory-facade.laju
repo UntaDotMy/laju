@@ -1,0 +1,67 @@
+// Single CLI session; never an independent stream handle or reusable borrow.
+// [8,12) phase: 0 new, 1 row ready, 2 exhausted, 3 printed, -status failed.
+// [12,16) saved input end, [16,20) cursor, [20,24) row count,
+// [24,28) current ID. Current delta is the parser's value slot [52,56).
+fn fc_phase(phase:i32) i32 {
+    let w:i32 = vv_write(8,phase);
+    return if phase==1 {1} else {0};
+}
+
+// Stage exactly one checked record, without aggregation or I/O.
+// Keep offsets and numeric errors internal to this private source layer.
+fn fc_decode_row(start:i32,end:i32) i32 {
+    var at:i32 = start;
+    var s:i32 = iv_number(at,end);
+    let id:i32 = if s==0 {vv_read(52)} else {0};
+    var w:i32 = 0;
+    at = if s==0 {vv_read(56)} else {at};
+    s = if s==0 {if iv_peek(at,end)==44 {iv_number(at+1,end)} else {65}} else {s};
+    at = if s==0 {vv_read(56)} else {at};
+    s = if s==0 {if at==end {0} else {if iv_peek(at,end)==10 {0} else {65}}} else {s};
+    at = if s==0 {if at<end {at+1} else {at}} else {at};
+    w = if s==0 {vv_write(16,at)} else {0};
+    w = if s==0 {vv_write(24,id)} else {0};
+    return s;
+}
+fn fc_read_next() i32 {
+    let at:i32 = vv_read(16);
+    let end:i32 = vv_read(12);
+    let count:i32 = vv_read(20);
+    var s:i32 = if at==end {0} else {if count==4096 {66} else {fc_decode_row(at,end)}};
+    let w:i32 = if at!=end {if s==0 {vv_write(20,count+1)} else {0}} else {0};
+    s = if s!=0 {fc_phase(0-s)} else {if at==end {fc_phase(2)} else {1}};
+    return s;
+}
+
+// 1 means ready; 0 means end or a sticky failure. Finish returns the
+// actual status and prints a snapshot only after a clean end.
+fn read_movements() i32 {
+    let phase:i32 = vv_read(8);
+    let end:i32 = if phase==0 {iv_load()} else {0-70};
+    var s:i32 = if phase<0 {phase} else {if end<0 {end} else {0}};
+    var w:i32 = 0;
+    s = if s==0 {if it_init()==0 {0} else {0-70}} else {s};
+    w = if s==0 {vv_write(12,end)} else {0};
+    w = if s==0 {vv_write(16,65536)} else {0};
+    w = if s==0 {fc_phase(1)} else {0};
+    return if s==0 {fc_read_next()} else {fc_phase(s)};
+}
+// Value access is defined only while a row is ready.
+fn movement_id() i32 {return vv_read(24);}
+fn movement_delta() i32 {return vv_read(52);}
+fn record_movement_and_next(id:i32,delta:i32) i32 {
+    let phase:i32 = vv_read(8);
+    let s:i32 = if phase==1 {iv_add(id,delta)} else {70};
+    return if phase<0 {0} else {
+        if s==0 {fc_read_next()} else {fc_phase(0-s)}
+    };
+}
+fn print_stock_totals() i32 {
+    let phase:i32 = vv_read(8);
+    let end:i32 = if phase==2 {iv_stage()} else {0-1};
+    let s:i32 = if phase<0 {0-phase} else {
+        if phase==2 {if end<0 {70} else {iv_publish(end)}} else {70}
+    };
+    let w:i32 = fc_phase(if s==0 {3} else {0-s});
+    return s;
+}
