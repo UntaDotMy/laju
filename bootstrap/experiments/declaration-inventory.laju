@@ -1,0 +1,444 @@
+// Experimental workspace Stage0 scalar program. This inventories declarations;
+// it never evaluates or type-checks function bodies or emits executable code.
+// Workspace [0,65536) source; [65536,126016) 5B token records;
+// [126016,126976) cursors/temp; [126976,131072) 32B header rows.
+fn ws_read(at:i32) i32 { return std::bootstrap_workspace_read(at); }
+fn ws_write(at:i32, value:i32) i32 { return std::bootstrap_workspace_write(at,value); }
+fn low_byte(value:i32) i32 { return value - (value / 256) * 256; }
+fn read16(at:i32) i32 { return ws_read(at) + ws_read(at + 1) * 256; }
+fn read32(at:i32) i32 { return read16(at) + read16(at + 2) * 65536; }
+fn store16(at:i32, value:i32) i32 {
+    var result:i32=ws_write(at,low_byte(value));
+    return ws_write(at+1,value/256);
+}
+fn store32(at:i32, value:i32) i32 {
+    var result:i32=store16(at,value-(value/65536)*65536);
+    return store16(at+2,value/65536);
+}
+fn collect() i32 {
+    var n:i32=0;
+    var b:i32=std::read_stdin_byte_buffered();
+    var status:i32=0;
+    while b >= 0 {
+        status=if n<65536 {ws_write(n,b)} else {65};
+        n=if status==0 {n+1} else {n};
+        b=if status==0 {std::read_stdin_byte_buffered()} else {0-3};
+    }
+    return if b==(0-1) { n } else { 0-1 };
+}
+fn source_byte(p:i32) i32 {
+    return if p>=0 { if p<read32(126016) {ws_read(p)} else {0-1} } else {0-1};
+}
+fn alpha(c:i32) i32 {
+    return if c<65 {0} else {
+        if c<=90 {1} else {if c==95 {1} else {if c<97 {0} else {if c<=122 {1} else {0}}}}
+    };
+}
+fn digit(c:i32) i32 { return if c<48 {0} else {if c<=57 {1} else {0}}; }
+fn alnum(c:i32) i32 { return if alpha(c)==1 {1} else {digit(c)}; }
+fn hexdigit(c:i32) i32 {
+    return if digit(c)==1 {1} else {
+        if c<65 {0} else {if c<=70 {1} else {if c<97 {0} else {if c<=102 {1} else {0}}}}
+    };
+}
+fn white(c:i32) i32 {
+    return if c==32 {1} else {if c==9 {1} else {if c==10 {1} else {if c==13 {1} else {0}}}};
+}
+fn line_end(start:i32) i32 {
+    var i:i32=start;
+    var c:i32=source_byte(i);
+    while c>=0 {
+        i=if c==10 {i} else {i+1};
+        c=if c==10 {0-1} else {source_byte(i)};
+    }
+    return i;
+}
+fn block_end(start:i32) i32 {
+    var i:i32=start;
+    var live:i32=1;
+    var c:i32=0;
+    while live==1 {
+        c=source_byte(i);
+        live=if c<0 {0-1} else {if c==42 {if source_byte(i+1)==47 {0} else {1}} else {1}};
+        i=if live==0 {i+2} else {i+1};
+    }
+    return if live==0 {i} else {0-1};
+}
+fn trivia_kind(p:i32) i32 {
+    var c:i32=source_byte(p);
+    return if white(c)==1 {1} else {
+        if c==47 {
+            if source_byte(p+1)==47 {2} else {if source_byte(p+1)==42 {3} else {0}}
+        } else {0}
+    };
+}
+fn skip_trivia(start:i32) i32 {
+    var p:i32=start;
+    var k:i32=trivia_kind(p);
+    while k>0 {
+        p=if k==1 {p+1} else {if k==2 {line_end(p+2)} else {block_end(p+2)}};
+        k=if p<0 {0} else {trivia_kind(p)};
+    }
+    return p;
+}
+fn name_end(start:i32) i32 {
+    var p:i32=start;
+    while alnum(source_byte(p))==1 {p=p+1;}
+    return p;
+}
+fn num_char(c:i32, hexmode:i32) i32 {
+    return if c==95 {1} else {if hexmode==1 {hexdigit(c)} else {digit(c)}};
+}
+fn number_end(start:i32) i32 {
+    var m:i32=if source_byte(start)==48 {
+       if source_byte(start+1)==120 {1} else {if source_byte(start+1)==88 {1} else {0}}
+    } else {0};
+    var p:i32=start+m*2;
+    while num_char(source_byte(p),m)==1 {p=p+1;}
+    return if m==1 {p} else {name_end(p)};
+}
+fn string_end(start:i32) i32 {
+    var p:i32=start+1;
+    var live:i32=1;
+    var c:i32=0;
+    while live==1 {
+        c=source_byte(p);
+        live=if c==34 {0} else {if c==10 {0-1} else {if c<0 {0-1} else {1}}};
+        p=if live==1 {if c==92 {p+2} else {p+1}} else {p+1};
+    }
+    return if live==0 {p} else {0-1};
+}
+fn word_bits(start:i32, len:i32) i32 {
+    var i:i32=0;
+    var w:i32=0;
+    while i<len {
+        w=w*128+source_byte(start+i);
+        i=i+1;
+    }
+    return w;
+}
+fn name_2(p:i32) i32 {
+    var first:i32=word_bits(p,2);
+    return if first==13166 { 6 } else { if first==15032 { 10 } else { if first==13542 { 9 } else { if first==12531 { 9 } else { if first==13550 { 9 } else { if first==13496 { 15 } else { 1 } } } } } };
+}
+fn name_3(p:i32) i32 {
+    var first:i32=word_bits(p,3);
+    return if first==1850082 { 5 } else { if first==1800948 { 8 } else { if first==1726898 { 11 } else { if first==1923506 { 12 } else { if first==1782516 { 9 } else { if first==1945842 { 9 } else { if first==1685490 { 9 } else { if first==1931749 { 9 } else { if first==1726646 { 15 } else { if first==1727284 { 15 } else { if first==1923254 { 15 } else { if first==1923892 { 15 } else { 1 } } } } } } } } } } } };
+}
+fn name_4(p:i32) i32 {
+    var first:i32=word_bits(p,4);
+    return if first==207353836 { 14 } else { if first==213596645 { 9 } else { if first==245152485 { 9 } else { if first==213629677 { 9 } else { 1 } } } };
+}
+fn name_5(p:i32) i32 {
+    var first:i32=word_bits(p,4);
+    var tail:i32=word_bits(p+4,1);
+    return if first==247264506 { if tail==101 { 13 } else { 1 } } else { if first==251278572 { if tail==101 { 9 } else { 1 } } else { if first==230193763 { if tail==104 { 9 } else { 1 } } else { if first==215512691 { if tail==101 { 9 } else { 1 } } else { if first==207401697 { if tail==107 { 9 } else { 1 } } else { if first==209450867 { if tail==116 { 9 } else { 1 } } else { 1 } } } } } };
+}
+fn name_6(p:i32) i32 {
+    var first:i32=word_bits(p,4);
+    var tail:i32=word_bits(p+4,2);
+    return if first==243087733 { if tail==12788 { 7 } else { 1 } } else { if first==240745077 { if tail==14702 { 9 } else { 1 } } else { if first==247183841 { if tail==13157 { 9 } else { 1 } } else { 1 } } };
+}
+fn name_8(p:i32) i32 {
+    var first:i32=word_bits(p,4);
+    var tail:i32=word_bits(p+4,4);
+    return if first==209450868 { if tail==222018277 { 9 } else { 1 } } else { 1 };
+}
+fn name_kind(p:i32,n:i32) i32 {
+    return if n==2 { name_2(p) } else { if n==3 { name_3(p) } else { if n==4 { name_4(p) } else { if n==5 { name_5(p) } else { if n==6 { name_6(p) } else { if n==8 { name_8(p) } else { 1 } } } } } };
+}
+fn symbol(c:i32) i32 {
+    return if c==40 { 1 } else { if c==41 { 1 } else { if c==123 { 1 } else { if c==125 { 1 } else { if c==91 { 1 } else { if c==93 { 1 } else { if c==60 { 1 } else { if c==62 { 1 } else { if c==58 { 1 } else { if c==59 { 1 } else { if c==44 { 1 } else { if c==46 { 1 } else { if c==61 { 1 } else { if c==43 { 1 } else { if c==45 { 1 } else { if c==42 { 1 } else { if c==47 { 1 } else { if c==37 { 1 } else { if c==33 { 1 } else { if c==38 { 1 } else { if c==124 { 1 } else { if c==94 { 1 } else { if c==126 { 1 } else { if c==63 { 1 } else { 0 } } } } } } } } } } } } } } } } } } } } } } } };
+}
+fn pair(a:i32,b:i32) i32 {
+    // Two-character punctuation is ASCII. Without this bound, a high
+    // right-hand byte carries into the left digit of the packed key.
+    var key:i32=if b<0 {0-1} else {if b<128 {a*128+b} else {0-1}};
+    return if key==7869 { 1 } else { if key==7870 { 1 } else { if key==4285 { 1 } else { if key==7741 { 1 } else { if key==7997 { 1 } else { if key==4902 { 1 } else { if key==15996 { 1 } else { if key==5822 { 1 } else { if key==5821 { 1 } else { if key==7482 { 1 } else { if key==5934 { 1 } else { if key==5565 { 1 } else { if key==5437 { 1 } else { if key==6077 { 1 } else { 0 } } } } } } } } } } } } } };
+}
+fn scan_at(p:i32) i32 {
+    // Private token tags: name=1, number=2, string=3, multi-char symbol=4,
+    // pub/fn/struct/mut=5..8, other keyword=9, primitive codes=10..15.
+    // Single-character punctuation is its own ASCII byte code.
+    var c:i32=source_byte(p);
+    var end0:i32=p+1;
+    var tag:i32=0;
+    tag=if alpha(c)==1 {1} else {
+        if digit(c)==1 {2} else {if c==34 {3} else {if symbol(c)==1 {c} else {0}}}
+    };
+    end0=if tag==1 {name_end(p)} else {
+        if tag==2 {number_end(p)} else {if tag==3 {string_end(p)} else {p+1}}
+    };
+    tag=if tag==1 {name_kind(p,end0-p)} else {tag};
+    tag=if tag>=32 {if pair(c,source_byte(p+1))==1 {4} else {tag}} else {tag};
+    end0=if tag==4 {p+2} else {end0};
+    return if tag==0 {0-1} else {if end0<0 {0-1} else {tag*131072+end0}};
+}
+fn tokenize(len:i32) i32 {
+    var p:i32=skip_trivia(0);
+    var n:i32=0;
+    var packed:i32=0;
+    var tag:i32=0;
+    var end0:i32=0;
+    var at:i32=0;
+    var ok:i32=0;
+    var status:i32=0;
+    while p<len {
+        packed=if p<0 {0-1} else {scan_at(p)};
+        tag=if packed<0 {0} else {packed/131072};
+        end0=if tag==0 {p} else {packed-tag*131072};
+        ok=if tag==0 {0} else {
+            if n>=12096 {0} else {if end0-p>65535 {0} else {if end0>p {1} else {0}}}
+        };
+        at=65536+n*5;
+        status=if ok==1 {ws_write(at,tag)} else {0};
+        status=if ok==1 {store16(at+1,p)} else {0};
+        status=if ok==1 {store16(at+3,end0-p)} else {0};
+        n=if ok==1 {n+1} else {n};
+        p=if ok==1 {skip_trivia(end0)} else {len+1};
+    }
+    status=if p==len {store32(126020,n)} else {0};
+    return if p==len {n} else {0-1};
+}
+fn tk(i:i32) i32 {
+    return if i<0 {0} else {if i<read32(126020) {ws_read(65536+i*5)} else {0}};
+}
+fn tp(i:i32) i32 {return read16(65537+i*5);}
+fn tn(i:i32) i32 {return read16(65539+i*5);}
+fn cursor() i32 {return read32(126024);}
+fn advance() i32 {return store32(126024,cursor()+1);}
+fn eat(want:i32) i32 {
+    var status:i32=0;
+    return if tk(cursor())==want {if advance()==0 {1} else {0}} else {0};
+}
+fn named(code:i32) i32 {
+    return if code==1 {1} else {if code>=10 {if code<=15 {1} else {0}} else {0}};
+}
+fn same_tok(a:i32,b:i32) i32 {
+    var n:i32=tn(a);
+    var p:i32=tp(a);
+    var q:i32=tp(b);
+    var i:i32=0;
+    var same:i32=if n==tn(b) {1} else {0};
+    while i<n {
+        same=if same==1 {if ws_read(p+i)==ws_read(q+i) {1} else {0}} else {0};
+        i=if same==1 {i+1} else {n};
+    }
+    return same;
+}
+fn row_name(tok:i32,row:i32) i32 {
+    var at:i32=126976+row*32;
+    var n:i32=tn(tok);
+    var p:i32=tp(tok);
+    var q:i32=read32(at+4);
+    var i:i32=0;
+    var same:i32=if n==read32(at+8) {1} else {0};
+    while i<n {
+        same=if same==1 {if ws_read(p+i)==ws_read(q+i) {1} else {0}} else {0};
+        i=if same==1 {i+1} else {n};
+    }
+    return same;
+}
+fn duplicate_global(tok:i32,n:i32) i32 {
+    var i:i32=0;
+    var found:i32=0;
+    while i<n {
+        found=row_name(tok,i);
+        i=if found==1 {n} else {i+1};
+    }
+    return found;
+}
+fn record_type(tok:i32,n:i32) i32 {
+    var i:i32=0;
+    var found:i32=0;
+    while i<n {
+        found=if read32(126976+i*32)==1 {if row_name(tok,i)==1 {16+i*2} else {0}} else {0};
+        i=if found==0 {i+1} else {n};
+    }
+    return found;
+}
+fn ref_type(n:i32) i32 {
+    var ignored:i32=advance();
+    var m:i32=if tk(cursor())==8 {1} else {0};
+    var result:i32=0;
+    var status:i32=0;
+    ignored=if m==1 {advance()} else {0};
+    status=if tk(cursor())==91 {1} else {0};
+    result=if status==1 {
+        if eat(91)==1 {if eat(10)==1 {if eat(93)==1 {6+m} else {0}} else {0}} else {0}
+    } else {
+        if named(tk(cursor()))==1 {record_type(cursor(),n)} else {0}
+    };
+    ignored=if status==0 {if result>0 {advance()} else {0}} else {0};
+    return if status==1 {result} else {if result>0 {result+m} else {0}};
+}
+fn read_type(n:i32) i32 {
+    var code:i32=tk(cursor());
+    var ignored:i32=0;
+    var primitive:i32=if code>=10 {if code<=14 {1} else {0}} else {0};
+    ignored=if primitive==1 {advance()} else {0};
+    return if primitive==1 {code-9} else {if code==38 {ref_type(n)} else {0}};
+}
+fn unique_child(tok:i32,count:i32) i32 {
+    var i:i32=0;
+    var found:i32=0;
+    while i<count {
+        found=same_tok(tok,read16(126064+2*i));
+        i=if found==1 {count} else {i+1};
+    }
+    return if found==0 {1} else {0};
+}
+fn read_children(kind:i32,decl_count:i32) i32 {
+    var closing:i32=if kind==1 {125} else {41};
+    var live:i32=1;
+    var count:i32=0;
+    var a:i32=0;
+    var ok:i32=0;
+    var type_code:i32=0;
+    var p:i32=0;
+    while live==1 {
+        a=cursor();
+        p=tk(a);
+        ok=if p==closing {2} else {
+            if count>=32 {0} else {if named(p)==1 {if tn(a)<=128 {unique_child(a,count)} else {0}} else {0}}
+        };
+        type_code=if ok==1 {if advance()==0 {if eat(58)==1 {read_type(decl_count)} else {0}} else {0}} else {0};
+        ok=if ok==1 {
+            if type_code>0 {if kind==1 {if type_code<=5 {1} else {0}} else {1}} else {0}
+        } else {ok};
+        p=if ok==1 {store16(126064+2*count,a)} else {0};
+        count=if ok==1 {count+1} else {count};
+        live=if ok==2 {if advance()==0 {2} else {0}} else {
+            if ok==1 {if tk(cursor())==closing {1} else {eat(44)}} else {0}
+        };
+    }
+    return if live==2 {count} else {0-1};
+}
+fn close_for(code:i32) i32 {
+    return if code==40 {41} else {if code==91 {93} else {if code==123 {125} else {0}}};
+}
+fn close_token(code:i32) i32 {
+    return if code==41 {1} else {if code==93 {1} else {if code==125 {1} else {0}}};
+}
+fn skip_body() i32 {
+    var ok:i32=eat(123);
+    var depth:i32=if ok==1 {1} else {0};
+    var code:i32=0;
+    var close0:i32=0;
+    var status:i32=if ok==1 {ws_write(126128,125)} else {0};
+    var old:i32=0;
+    while depth>0 {
+        code=tk(cursor());
+        close0=close_for(code);
+        old=depth;
+        ok=if code==0 {0} else {
+            if close0>0 {if depth<64 {1} else {0}} else {
+                if close_token(code)==1 {if ws_read(126128+depth-1)==code {1} else {0}} else {1}
+            }
+        };
+        status=if ok==1 {if close0>0 {ws_write(126128+old,close0)} else {0}} else {0};
+        depth=if ok==1 {if close0>0 {old+1} else {old-close_token(code)}} else {0};
+        status=if ok==1 {advance()} else {0};
+    }
+    return ok;
+}
+fn parse_decl(n:i32,functions:i32) i32 {
+    var start:i32=tp(cursor());
+    var exported:i32=if tk(cursor())==5 {1} else {0};
+    var status:i32=0;
+    var code:i32=0;
+    var kind:i32=0;
+    var name:i32=0;
+    var valid:i32=0;
+    var head:i32=0;
+    var size:i32=0;
+    var result:i32=0;
+    var annotated:i32=0;
+    var end0:i32=0;
+    var at:i32=126976+n*32;
+    status=if exported==1 {advance()} else {0};
+    code=tk(cursor());
+    kind=if code==7 {if exported+functions==0 {1} else {0}} else {if code==6 {2} else {0}};
+    status=if kind>0 {advance()} else {0};
+    name=cursor();
+    valid=if kind==0 {0} else {
+        if named(tk(name))==0 {0} else {
+            if tn(name)>128 {0} else {
+                if kind==1 {if tk(name)==1 {1} else {0}} else {1}
+            }
+        }
+    };
+    valid=if valid==1 {if duplicate_global(name,n)==0 {1} else {0}} else {0};
+    status=if valid==1 {advance()} else {0};
+    head=if tk(cursor())>0 {tp(cursor())} else {0};
+    valid=if valid==1 {if kind==1 {eat(123)} else {eat(40)}} else {0};
+    size=if valid==1 {read_children(kind,n)} else {0-1};
+    valid=if size<0 {0} else {if kind==1 {if size==0 {0} else {1}} else {1}};
+    annotated=if valid==1 {if kind==2 {if tk(cursor())==123 {0} else {1}} else {0}} else {0};
+    result=if annotated==1 {read_type(n)} else {0};
+    // Void is an omitted result, never a failed explicit annotation.
+    valid=if annotated==1 {if result>0 {if result<=5 {1} else {0}} else {0}} else {valid};
+    head=if valid==1 {if kind==2 {if tk(cursor())==123 {tp(cursor())} else {0}} else {head}} else {0};
+    valid=if valid==1 {if kind==2 {skip_body()} else {1}} else {0};
+    end0=if valid==1 {tp(cursor()-1)+tn(cursor()-1)} else {0};
+    status=if valid==1 {store32(at,kind)} else {0};
+    status=if valid==1 {store32(at+4,tp(name))} else {0};
+    status=if valid==1 {store32(at+8,tn(name))} else {0};
+    status=if valid==1 {store32(at+12,start)} else {0};
+    status=if valid==1 {store32(at+16,head)} else {0};
+    status=if valid==1 {store32(at+20,end0)} else {0};
+    status=if valid==1 {store32(at+24,size)} else {0};
+    status=if valid==1 {store32(at+28,result+exported*256)} else {0};
+    return if valid==1 {kind} else {0};
+}
+fn parse_unit(tokens:i32) i32 {
+    var ignored:i32=store32(126024,0);
+    var n:i32=0;
+    var k:i32=0;
+    var fn_seen:i32=0;
+    var run:i32=if tokens>0 {1} else {0};
+    while run==1 {
+        k=if n<128 {parse_decl(n,fn_seen)} else {0};
+        n=if k>0 {n+1} else {n};
+        fn_seen=if k==2 {1} else {fn_seen};
+        run=if k==0 {0} else {if cursor()<tokens {1} else {2}};
+    }
+    return if run==2 {n} else {0-1};
+}
+fn out_word(value:i32) i32 {
+    var v:i32=value;
+    var i:i32=0;
+    var status:i32=0;
+    while i<4 {
+        status=if status==0 {std::write_stdout_byte_buffered(low_byte(v))} else {status};
+        v=v/256;
+        i=i+1;
+    }
+    return status;
+}
+fn out_region(at:i32,len:i32) i32 {
+    var i:i32=0;
+    var status:i32=0;
+    while i<len {
+        status=std::write_stdout_byte_buffered(ws_read(at+i));
+        i=if status==0 {i+1} else {len};
+    }
+    return status;
+}
+fn emit_table(tokens:i32,decls:i32) i32 {
+    var status:i32=out_word(826885203); // SDI1
+    status=if status==0 {out_word(read32(126016))} else {status};
+    status=if status==0 {out_word(tokens)} else {status};
+    status=if status==0 {out_word(decls)} else {status};
+    status=if status==0 {out_region(65536,tokens*5)} else {status};
+    status=if status==0 {out_region(126976,decls*32)} else {status};
+    status=if status==0 {std::flush_stdout()} else {status};
+    return if status==0 {0} else {74};
+}
+fn main() i32 {
+    var size:i32=collect();
+    var ignored:i32=if size>=0 {store32(126016,size)} else {0};
+    var tokens:i32=if size>=0 {tokenize(size)} else {0-1};
+    var decls:i32=if tokens>=0 {parse_unit(tokens)} else {0-1};
+    return if decls>0 {emit_table(tokens,decls)} else {65};
+}
