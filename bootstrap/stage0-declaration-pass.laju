@@ -1367,3 +1367,142 @@ pub fn compile_scalar_expr(s:&[u8],wanted:&[u8],t:&mut [u8],out:&mut [u8]) i32 {
     var i:usize=0;while i<size{out[i]=t[base+i];i=i+1;}
     return size as i32;
 }
+
+// Generic flat guard/return bodies over one to three named scalar formals.
+struct SBNum { bits:usize }
+fn sb_lit(s:&[u8],e:&LexEvent,k:u32,neg:bool,n:&mut SBNum) bool {
+    if e.tag!=2||e.len==0||e.len>20||(neg&&k!=2){return false;}
+    let hi:usize=4294967295;
+    var max:usize=(hi<<32)|hi;
+    if k==1{max=255;}if k==3{max=hi;}
+    if k==2{max=2147483647;if neg{max=max+1;}}
+    var i:usize=0;var rad:usize=10;
+    if e.len>=2&&s[e.start]==48&&(s[e.start+1]==120||s[e.start+1]==88){
+        i=2;rad=16;
+    }
+    if i==e.len{return false;}
+    var v:usize=0;
+    while i<e.len{
+        let b:u8=s[e.start+i];var d:usize=16;
+        if b>=48&&b<=57{d=(b-48) as usize;}
+        if b>=65&&b<=70{d=(b-55) as usize;}
+        if b>=97&&b<=102{d=(b-87) as usize;}
+        if d>=rad||v>(max-d)/rad{return false;}
+        v=v*rad+d;i=i+1;
+    }
+    if neg{v=(4294967296-v)&hi;}
+    n.bits=v;return true;
+}
+fn sb_formal(s:&[u8],e:&LexEvent,t:&[u8],q:&SXCode,n:usize) usize {
+    var i:usize=0;
+    while i<n{if pk_name(s,e,t,q.formal+i*16){return i;}i=i+1;}
+    return n;
+}
+fn sb_cc(cc:u8,k:u32) u8 {
+    if k!=2{return cc;}
+    if cc==146{return 156;} // below -> less
+    if cc==147{return 157;} // above/equal -> greater/equal
+    if cc==150{return 158;} // below/equal -> less/equal
+    if cc==151{return 159;} // above -> greater
+    return cc;
+}
+fn sb_atom(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],q:&mut SXCode,n:usize) bool {
+    let truth:bool=dt_word(s,e,"true");
+    if truth||dt_word(s,e,"false"){
+        sx_byte(t,q,184);var b:u8=0;if truth{b=1;}
+        sx_byte(t,q,b);sx_byte(t,q,0);sx_byte(t,q,0);sx_byte(t,q,0);
+        return !q.bad&&dt_pop(s,c,e);
+    }
+    let l:usize=sb_formal(s,e,t,q,n);
+    if l==n||!dt_pop(s,c,e){return false;}
+    let typ:u32=dt_u32(t,q.formal+l*16+8);
+    let cc:u8=sb_cc(sx_cc(s,e),typ);
+    if cc==0||!dt_pop(s,c,e){return false;}
+    let r:usize=sb_formal(s,e,t,q,n);
+    if r<n{
+        if dt_u32(t,q.formal+r*16+8)!=typ{return false;}
+        var rex:u8=69;if typ==4{rex=77;}
+        sx_byte(t,q,rex);sx_byte(t,q,57);sx_byte(t,q,(192+r*8+l) as u8);
+    }else{
+        let neg:bool=dt_symbol(s,e,45);
+        if neg&&!dt_pop(s,c,e){return false;}
+        var lit:SBNum=SBNum{bits:0};
+        if !sb_lit(s,e,typ,neg,&mut lit){return false;}
+        var v:usize=lit.bits;
+        if typ==4{
+            sx_byte(t,q,72);sx_byte(t,q,184);
+            var i:usize=0;
+            while i<8{sx_byte(t,q,(v&255) as u8);v=v>>8;i=i+1;}
+            sx_byte(t,q,73);sx_byte(t,q,57);sx_byte(t,q,(192+l) as u8);
+        }else{
+            sx_byte(t,q,65);
+            if v<=127||v>=4294967168{
+                sx_byte(t,q,131);sx_byte(t,q,(248+l) as u8);sx_byte(t,q,(v&255) as u8);
+            }else{
+                sx_byte(t,q,129);sx_byte(t,q,(248+l) as u8);
+                var i:usize=0;
+                while i<4{sx_byte(t,q,(v&255) as u8);v=v>>8;i=i+1;}
+            }
+        }
+    }
+    sx_byte(t,q,15);sx_byte(t,q,cc);sx_byte(t,q,192);
+    sx_byte(t,q,15);sx_byte(t,q,182);sx_byte(t,q,192);
+    return !q.bad&&dt_pop(s,c,e);
+}
+fn sb_ret(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],q:&mut SXCode,n:usize) bool {
+    if !pk_word(s,c,e,"return")||!sb_atom(s,c,e,t,q,n)||!pk_punct(s,c,e,59){return false;}
+    sx_byte(t,q,195);return !q.bad;
+}
+pub fn compile_scalar_branch(s:&[u8],wanted:&[u8],t:&mut [u8],out:&mut [u8]) i32 {
+    if wanted.len==0||wanted.len>128{return -1;}
+    let used:i32=dt_scan(s,t);
+    if used<0{return -1;}
+    let base:usize=used as usize;
+    var decl:usize=0;var at:usize=8;
+    while at<base{
+        if dt_u32(t,at)==2&&(dt_u32(t,at+8) as usize)==wanted.len{
+            let p:usize=dt_u32(t,at+4) as usize;var i:usize=0;
+            while i<wanted.len&&s[p+i]==wanted[i]{i=i+1;}
+            if i==wanted.len{decl=at;break;}
+        }
+        at=at+32+(dt_u32(t,at+24) as usize)*16;
+    }
+    if decl==0||(dt_u32(t,decl+28)&255)!=5{return -1;}
+    let n:usize=dt_u32(t,decl+24) as usize;
+    if n==0||n>3{return -1;}
+    var limit:usize=base+2048;if limit>t.len{limit=t.len;}
+    var q:SXCode=SXCode{next:base,limit:limit,formal:decl+32,typ:0,depth:0,bad:false};
+    var i:usize=0;
+    while i<n{
+        let k:u32=dt_u32(t,q.formal+i*16+8);
+        if k<1||k>4{return -1;}
+        var src:usize=7-i;if i==2{src=2;}
+        if k==1{
+            sx_byte(t,&mut q,68);sx_byte(t,&mut q,15);sx_byte(t,&mut q,182);
+            sx_byte(t,&mut q,(192+i*8+src) as u8);
+        }else{
+            var rex:u8=65;if k==4{rex=73;}
+            sx_byte(t,&mut q,rex);sx_byte(t,&mut q,137);
+            sx_byte(t,&mut q,(192+src*8+i) as u8);
+        }
+        i=i+1;
+    }
+    var c:LexCursor=LexCursor{next:dt_u32(t,decl+16) as usize,line:1,col:1};
+    var e:LexEvent=LexEvent{tag:0,start:0,len:0,line:1,col:1};
+    if q.bad||!dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,123){return -1;}
+    var guards:usize=0;
+    while pk_word(s,&mut c,&mut e,"if"){
+        if guards==16||!sb_atom(s,&mut c,&mut e,t,&mut q,n)
+            ||!pk_punct(s,&mut c,&mut e,123){return -1;}
+        let f:usize=sx_branch(t,&mut q,132);
+        if q.bad||!sb_ret(s,&mut c,&mut e,t,&mut q,n)
+            ||!pk_punct(s,&mut c,&mut e,125)||!sx_fill(t,&q,f){return -1;}
+        guards=guards+1;
+    }
+    if !sb_ret(s,&mut c,&mut e,t,&mut q,n)||!dt_symbol(s,&e,125)
+        ||e.start+1!=(dt_u32(t,decl+20) as usize){return -1;}
+    let size:usize=q.next-base;
+    if q.bad||size>out.len{return -1;}
+    i=0;while i<size{out[i]=t[base+i];i=i+1;}
+    return size as i32;
+}

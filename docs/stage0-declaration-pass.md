@@ -217,3 +217,32 @@ subset, not a compiler that can build Stage1 or a qualified release.
 
 See the [AMD64 argument convention](https://gitlab.com/x86-psABIs/x86-64-ABI/-/raw/master/x86-64-ABI/low-level-sys-info.tex)
 and [Intel instruction reference](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
+
+## Reusable typed guards and returns
+
+The guard-and-return profile selects a declared function, resolves
+up to three integer formals by their real names and types, and
+lowers up to 16 flat early-return `if` guards followed by a required
+final `return`. Conditions and return values are Boolean literals or
+typed comparisons. Decimal and hexadecimal literals must fit the
+declared comparison type. Formal-to-formal comparisons must use
+matching types. The profile selects signed `i32` or unsigned
+`u8`, `u32` and `usize` comparison instructions as appropriate.
+It does not accept nested statements, general conditions, local
+variables or arbitrary expressions. The earlier scalar expression
+profile is separate and unchanged.
+
+The original canonical `known_comparison` is one of the full-source
+inputs, not a hard-coded name or selector table. On Linux x86-64 its
+175-byte leaf matches the GNU assembler oracle (SHA-256
+`4198177de92f41d693c0a6568ae386a9bb9f689c61e423094eeadfeecdbea842`).
+Independent replay matched 55 complete byte sequences and 21,344
+native results, including every canonical selector paired with signed
+boundary values. It also verified 32 malformed cases, 54 output-tail
+sentinels and two short-capacity rejections.
+
+Output is raw SysV x86-64 leaf code, not an executable file. Validation
+and branches are staged before the output is committed. Source,
+scratch and output must be disjoint. This is a bounded Linux proof,
+not general control flow, a qualified Windows build, or a runnable
+Stage1.
