@@ -60,6 +60,29 @@ Cross-platform support is claimed per target only after the compiler, runtime, l
 
 Cache keys include compiler version, target, flags, source hashes, library hashes, dependency interfaces, and generic instantiations. Compilation is cached per module first and per function where dependency tracking is precise enough to remain correct.
 
+## Toolchain commands
+
+**Laju** is the language. **`lajuc`** is the direct compiler driver.
+**Jalin** (`jalin`) is the project tool. It reads the project manifest
+and lockfile, resolves configured dependencies, and invokes a selected,
+pinned `lajuc` to build. The compiler does not discover the project,
+change the lockfile, or fetch dependencies on its own.
+
+The planned command surface separates direct compiler inputs from a
+project build:
+
+```text
+lajuc main.laju -o app
+jalin lock
+jalin build
+```
+
+The former compiles an explicit source entry with an explicit output;
+the latter commands work from a project directory. Updating a lockfile
+is explicit: `jalin build` verifies the lock and must not silently change
+it. These are proposed toolchain interfaces, not install instructions or
+a claim that a public release exists.
+
 ## Packages
 
 The planned package files are `laju.toml` and `laju.lock`. Initial package support is limited to path dependencies and deterministic lockfiles. A public registry and arbitrary build scripts are deferred until module, application binary interface, and reproducibility rules are stable.

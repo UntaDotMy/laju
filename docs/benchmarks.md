@@ -35,6 +35,25 @@ The bounded inventory CSV guard is a preliminary workload. Its earlier Linux pat
 
 The Linux [kernel memory controller guide](https://docs.kernel.org/admin-guide/cgroup-v2.html#memory-interface-files) defines memory.peak for a cgroup and descendants. [GNU Time](https://www.gnu.org/software/time/manual/time.pdf#page=6) and [Linux getrusage](https://man7.org/linux/man-pages/man2/getrusage.2.html) document single-process maximum RSS and the largest-child caveat; they do not replace a build-tree measurement. The [Win32 process memory guide](https://learn.microsoft.com/en-us/windows/win32/psapi/process-memory-usage-information), [extended process counters](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters_ex), and [Job Object limits/counters](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_extended_limit_information) distinguish working set, private commit and job accounting.
 
+### Engineering targets against Rust
+
+Aim first for at most half the median clean and edited-rebuild wall
+time of the matched Rust project build (a 2x speedup), without degrading
+verified runtime performance. Then optimize measured runtime, memory,
+and package size separately on the real application workloads. This
+is a development target, not an observed result or a new release
+gate. An unchanged build is reported separately; a cheap no-op cannot
+stand in for a fast clean build or a real edit.
+
+Once both documented toolchains are runnable, compare the full
+`jalin build` workflow, including its `lajuc` and linker work, to
+the equivalent `cargo build` invocation. A separate direct-compiler
+experiment may compare `lajuc` and `rustc` when both perform
+equivalent work; its results do not count as a project-build win.
+Verify output equivalence, include both distributions and the absolute
+time saved, and report each target and workload separately. Keep any
+runtime, memory or size loss visible even when the build is faster.
+
 ### Fair execution and result review
 
 - Keep host, OS and target, CPU/memory, power and thermal conditions, storage and file I/O mode, permissions, dependencies and input/output rules fixed. Pick a stable benchmark host per OS. Do not pool or normalize Linux and Windows into a winner.
