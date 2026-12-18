@@ -703,18 +703,10 @@ pub fn compile_space_leaf(source:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
     if field<0{return -1;}
     // SysV register-only leaf; rel8 targets are fixed for this instruction
     // form. Data fields are always disp32, even for zero and small offsets.
-    let op:[u8;98]=[
-        72,139,130,0,0,0,0,73,137,193,72,57,
-        240,115,70,15,182,12,7,128,249,0,116,56,
-        128,249,0,116,51,128,249,0,116,46,128,249,
-        0,116,41,128,249,0,117,41,76,141,64,1,
-        73,57,240,116,32,66,128,60,7,0,117,25,
-        72,131,192,2,72,57,240,115,16,128,60,7,
-        0,116,191,72,255,192,235,240,72,255,192,235,
-        181,76,57,200,116,7,72,137,130,0,0,0,
-        0,195
-    ];
-    var i:usize=0;while i<98 {out[i]=op[i];i=i+1;}
+    lc_hex_copy(out,0,"488b82000000004989c14839f073460fb60c0780f900743880f900743380f900");
+    lc_hex_copy(out,32,"742e80f900742980f90075294c8d40014939f0742042803c070075194883c002");
+    lc_hex_copy(out,64,"4839f07310803c070074bf48ffc0ebf048ffc0ebb54c39c87407488982000000");
+    lc_hex_copy(out,96,"00c3");
     lex_store_word(out,3,field as u32);lex_store_word(out,93,field as u32);
     out[21]=k[0];out[26]=k[1];out[31]=k[2];out[36]=k[3];out[41]=k[4];out[57]=k[5];out[72]=k[6];
     return 98;
@@ -833,8 +825,9 @@ fn te_emit_take(out:&mut [u8],f:&TeCallers) i32 {
     lex_store_word(out,0,0x31464354);lex_store_word(out,4,f.own_id);lex_store_word(out,8,93);lex_store_word(out,12,2);
     lex_store_word(out,16,23);lex_store_word(out,20,f.first_id);
     lex_store_word(out,24,42);lex_store_word(out,28,f.second_id);
-    var raw:[u8;93]=[72,131,236,40,72,137,60,36,72,137,116,36,8,72,137,84,36,16,136,76,36,24,232,0,0,0,0,72,139,60,36,72,139,116,36,8,72,139,84,36,16,232,0,0,0,0,58,68,36,24,117,35,72,139,84,36,16,72,139,130,0,0,0,0,72,131,192,1,114,21,72,137,130,0,0,0,0,184,1,0,0,0,72,131,196,40,195,49,192,235,247,15,11];
-    var i:usize=0;while i<93{out[32+i]=raw[i];i=i+1;}
+    lc_hex_copy(out,32,"4883ec2848893c2448897424084889542410884c2418e800000000488b3c2448");
+    lc_hex_copy(out,64,"8b742408488b542410e8000000003a4424187523488b542410488b8200000000");
+    lc_hex_copy(out,96,"4883c001721548898200000000b8010000004883c428c331c0ebf70f0b");
     lex_store_word(out,92,f.displacement);
     lex_store_word(out,105,f.displacement);
     return 125;
@@ -842,8 +835,8 @@ fn te_emit_take(out:&mut [u8],f:&TeCallers) i32 {
 fn te_emit_expect(out:&mut [u8],f:&TeCallers) i32 {
     lex_store_word(out,0,0x31464354);lex_store_word(out,4,f.own_id);lex_store_word(out,8,33);lex_store_word(out,12,1);
     lex_store_word(out,16,9);lex_store_word(out,20,f.first_id);
-    var raw:[u8;33]=[72,131,236,8,72,137,20,36,232,0,0,0,0,132,192,117,11,72,139,20,36,198,130,0,0,0,0,1,72,131,196,8,195];
-    var i:usize=0;while i<33{out[24+i]=raw[i];i=i+1;}
+    lc_hex_copy(out,24,"4883ec0848891424e80000000084c0750b488b1424c68200000000014883c408");
+    lc_hex_copy(out,56,"c3");
     lex_store_word(out,47,f.displacement);
     return 57;
 }
@@ -986,14 +979,8 @@ pub fn compile_same_leaf(s:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
     if out.len<62||dt_scan(s,scratch)<0{return -1;}
     let id:i32=te_root(s,scratch,"same");
     if id<0||!sa_validate(s,scratch,te_decl_at(scratch,id as u32)){return -1;}
-    var code:[u8;62]=[
-        69,49,210,76,59,84,36,8,115,41,73,137,211,77,1,
-        211,114,42,73,57,243,115,37,66,138,4,31,77,137,203,
-        77,1,211,114,25,77,57,195,115,20,66,58,4,25,117,
-        11,73,255,194,235,208,184,1,0,0,0,195,49,192,195,
-        15,11
-    ];
-    var i:usize=0;while i<62{out[i]=code[i];i=i+1;}
+    lc_hex_copy(out,0,"4531d24c3b54240873294989d34d01d3722a4939f37325428a041f4d89cb4d01");
+    lc_hex_copy(out,32,"d372194d39c37314423a0419750b49ffc2ebd0b801000000c331c0c30f0b");
     return 62;
 }
 
@@ -1058,9 +1045,7 @@ pub fn compile_get32_leaf(source:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
     // ABI RDI=ptr, RSI=len, RDX=usize offset; EAX=u32.
     // Check len>=4 then offset<=len-4 as unsigned, with no offset add.
     // A single (possibly unaligned) x86 dword load equals all four reads.
-    let code:[u8;21]=[72,131,254,4,114,13,72,131,238,4,72,57,242,119,4,139,4,23,195,15,11];
-    var i:usize=0;
-    while i<21{out[i]=code[i];i=i+1;}
+    lc_hex_copy(out,0,"4883fe04720d4883ee044839f277048b0417c30f0b");
     return 21;
 }
 
@@ -1178,8 +1163,15 @@ pub fn compile_lookup_fragment(s:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
     lex_store_word(out,24,162);lex_store_word(out,28,get as u32);
     lex_store_word(out,32,200);lex_store_word(out,36,same as u32);
     lex_store_word(out,40,230);lex_store_word(out,44,get as u32);
-    var raw:[u8;260]=[72,131,236,88,72,137,124,36,8,72,137,116,36,16,72,137,84,36,24,72,137,76,36,32,76,137,68,36,40,72,199,68,36,48,0,0,0,0,72,139,68,36,48,72,139,84,36,24,72,59,130,17,17,17,17,15,131,190,0,0,0,186,12,0,0,0,72,247,226,15,128,183,0,0,0,72,137,68,36,56,72,137,194,72,131,194,4,15,130,165,0,0,0,72,139,124,36,32,72,139,116,36,40,232,0,0,0,0,137,192,72,139,84,36,24,72,59,130,34,34,34,34,117,114,72,137,68,36,64,72,139,84,36,24,72,139,146,51,51,51,51,72,137,84,36,72,72,139,124,36,32,72,139,116,36,40,72,139,84,36,56,232,0,0,0,0,65,137,193,72,139,68,36,64,72,137,4,36,72,139,124,36,8,72,139,116,36,16,72,139,84,36,72,72,137,249,73,137,240,232,0,0,0,0,132,192,116,30,72,139,124,36,32,72,139,116,36,40,72,139,84,36,56,72,131,194,8,114,29,232,0,0,0,0,137,192,235,15,72,131,68,36,48,1,114,12,233,43,255,255,255,49,192,72,131,196,88,195,15,11];
-    var i:usize=0;while i<260{out[48+i]=raw[i];i=i+1;}
+    lc_hex_copy(out,48,"4883ec5848897c24084889742410488954241848894c24204c8944242848c744");
+    lc_hex_copy(out,80,"243000000000488b442430488b542418483b82111111110f83be000000ba0c00");
+    lc_hex_copy(out,112,"000048f7e20f80b700000048894424384889c24883c2040f82a5000000488b7c");
+    lc_hex_copy(out,144,"2420488b742428e80000000089c0488b542418483b8222222222757248894424");
+    lc_hex_copy(out,176,"40488b542418488b92333333334889542448488b7c2420488b742428488b5424");
+    lc_hex_copy(out,208,"38e8000000004189c1488b44244048890424488b7c2408488b742410488b5424");
+    lc_hex_copy(out,240,"484889f94989f0e80000000084c0741e488b7c2420488b742428488b54243848");
+    lc_hex_copy(out,272,"83c208721de80000000089c0eb0f488344243001720ce92bffffff31c04883c4");
+    lc_hex_copy(out,304,"58c30f0b");
     lex_store_word(out,99,f.functions);
     lex_store_word(out,166,f.word_size);
     lex_store_word(out,185,f.word_start);
@@ -1506,7 +1498,6 @@ pub fn compile_scalar_branch(s:&[u8],wanted:&[u8],t:&mut [u8],out:&mut [u8]) i32
     i=0;while i<size{out[i]=t[base+i];i=i+1;}
     return size as i32;
 }
-
 // Bounded general usize locals, assignments, and while loops, SysV AMD64.
 struct SLVars { at:usize, count:usize, params:usize }
 fn sl_local(s:&[u8],e:&LexEvent,t:&[u8],v:&SLVars) usize {
@@ -1630,4 +1621,135 @@ pub fn compile_scalar_loop(s:&[u8],wanted:&[u8],t:&mut [u8],out:&mut [u8]) i32 {
     if q.bad||size>out.len{return -1;}
     i=0;while i<size{out[i]=t[start+i];i=i+1;}
     return size as i32;
+}
+
+// Bounded direct AMD64 lowering of ordered constant-index byte stores in a
+// caller-selected LDT1 unit function. Source/name/scratch/output must be disjoint.
+struct BSStore { delta:usize, shift:u8, mask:u32 }
+fn bs_number(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,k:u32,n:&mut SBNum) bool {
+    return sb_lit(s,e,k,false,n)&&dt_pop(s,c,e);
+}
+fn bs_shift(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,p:&mut BSStore) bool {
+    var amount:SBNum=SBNum{bits:0};
+    // The pinned lexer splits >>; only adjacent characters form the operator.
+    if sx_op(s,e,62,62){if !dt_pop(s,c,e){return false;}}
+    else{
+        let pos:usize=e.start;
+        if !pk_punct(s,c,e,62)||e.start!=pos+1||!pk_punct(s,c,e,62){return false;}
+    }
+    if !bs_number(s,c,e,3,&mut amount)||amount.bits>31{return false;}
+    p.shift=amount.bits as u8;return true;
+}
+fn bs_mask(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,p:&mut BSStore) bool {
+    var mask:SBNum=SBNum{bits:0};
+    if !pk_punct(s,c,e,38)||!bs_number(s,c,e,3,&mut mask){return false;}
+    p.mask=mask.bits as u32;return true;
+}
+fn bs_value(s:&[u8],t:&[u8],c:&mut LexCursor,e:&mut LexEvent,formal:usize,p:&mut BSStore) bool {
+    if dt_symbol(s,e,40){
+        if !dt_pop(s,c,e){return false;}
+        if dt_symbol(s,e,40){
+            // ((value >> shift) & mask) as u8
+            if !dt_pop(s,c,e)||!te_arg(s,c,e,t,formal)||!bs_shift(s,c,e,p)
+                ||!pk_punct(s,c,e,41)||!bs_mask(s,c,e,p){return false;}
+        }else{
+            // (value >> shift) as u8, or (value & mask) as u8
+            if !te_arg(s,c,e,t,formal){return false;}
+            if dt_symbol(s,e,38){if !bs_mask(s,c,e,p){return false;}}
+            else{if !bs_shift(s,c,e,p){return false;}}
+        }
+        if !pk_punct(s,c,e,41){return false;}
+    }else{
+        // value as u8
+        if !te_arg(s,c,e,t,formal){return false;}
+    }
+    return pk_word(s,c,e,"as")&&pk_word(s,c,e,"u8");
+}
+fn bs_stmt(s:&[u8],t:&[u8],c:&mut LexCursor,e:&mut LexEvent,decl:usize,p:&mut BSStore) bool {
+    if !te_arg(s,c,e,t,decl+32)||!pk_punct(s,c,e,91)||!te_arg(s,c,e,t,decl+48){return false;}
+    if dt_symbol(s,e,43){
+        var add:SBNum=SBNum{bits:0};
+        // Bound accepted constant spellings to the frozen seed's positive literal range.
+        if !dt_pop(s,c,e)||!bs_number(s,c,e,4,&mut add)||add.bits>9223372036854775807{return false;}
+        p.delta=add.bits;
+    }
+    return pk_punct(s,c,e,93)&&pk_punct(s,c,e,61)&&bs_value(s,t,c,e,decl+64,p)&&pk_punct(s,c,e,59);
+}
+fn bs_le(t:&mut [u8],q:&mut SXCode,v:usize,n:usize) {
+    var i:usize=0;
+    while i<n{sx_byte(t,q,((v>>(8*i))&255) as u8);i=i+1;}
+}
+fn bs_emit(t:&mut [u8],q:&mut SXCode,p:&BSStore) {
+    if p.delta<=127{
+        sx_byte(t,q,73);sx_byte(t,q,137);sx_byte(t,q,208); // mov r8,rdx
+        if p.delta!=0{
+            sx_byte(t,q,73);sx_byte(t,q,131);sx_byte(t,q,192);sx_byte(t,q,p.delta as u8); // add r8,imm8
+        }
+    }else{
+        sx_byte(t,q,73);sx_byte(t,q,184);bs_le(t,q,p.delta,8); // movabs r8,imm64
+        sx_byte(t,q,73);sx_byte(t,q,1);sx_byte(t,q,208); // add r8,rdx
+    }
+    if p.delta!=0{
+        sx_byte(t,q,115);sx_byte(t,q,2);sx_byte(t,q,15);sx_byte(t,q,11); // jnc +2; ud2
+    }
+    sx_byte(t,q,73);sx_byte(t,q,57);sx_byte(t,q,240); // cmp r8,rsi
+    sx_byte(t,q,114);sx_byte(t,q,2);sx_byte(t,q,15);sx_byte(t,q,11); // jb +2; ud2
+    sx_byte(t,q,137);sx_byte(t,q,200); // mov eax,ecx; intentionally zero upper bits
+    if p.shift!=0{
+        if p.shift==1{sx_byte(t,q,209);sx_byte(t,q,232);} // shr eax,1
+        else{sx_byte(t,q,193);sx_byte(t,q,232);sx_byte(t,q,p.shift);} // shr eax,imm8
+    }
+    if p.mask!=4294967295{
+        if p.mask<=127||p.mask>=4294967168{
+            sx_byte(t,q,131);sx_byte(t,q,224);sx_byte(t,q,(p.mask&255) as u8); // and eax,sign-extended imm8
+        }else{sx_byte(t,q,37);bs_le(t,q,p.mask as usize,4);} // and eax,imm32
+    }
+    sx_byte(t,q,66);sx_byte(t,q,136);sx_byte(t,q,4);sx_byte(t,q,7); // mov [rdi+r8],al (explicit truncation)
+}
+pub fn compile_byte_stores(s:&[u8],wanted:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
+    if wanted.len==0||wanted.len>128{return -1;}
+    let used:i32=dt_scan(s,scratch);
+    if used<0{return -1;}
+    let id:i32=te_root(s,scratch,wanted);
+    if id<0{return -1;}
+    let decl:usize=te_decl_at(scratch,id as u32);
+    if dt_u32(scratch,decl+24)!=3||(dt_u32(scratch,decl+28)&255)!=0
+        ||dt_u32(scratch,decl+40)!=7||dt_u32(scratch,decl+56)!=4||dt_u32(scratch,decl+72)!=3{return -1;}
+    let base:usize=used as usize;
+    // All code is staged beyond the validated declaration tape until the unit succeeds.
+    var q:SXCode=SXCode{next:base,limit:scratch.len,formal:decl+32,typ:3,depth:0,bad:false};
+    var c:LexCursor=LexCursor{next:dt_u32(scratch,decl+16) as usize,line:1,col:1};
+    var e:LexEvent=LexEvent{tag:0,start:0,len:0,line:0,col:0};
+    if !dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,123){return -1;}
+    var count:usize=0;
+    while !dt_symbol(s,&e,125){
+        var stmt:BSStore=BSStore{delta:0,shift:0,mask:4294967295};
+        if count==16||!bs_stmt(s,scratch,&mut c,&mut e,decl,&mut stmt){return -1;}
+        bs_emit(scratch,&mut q,&stmt);
+        if q.bad{return -1;}
+        count=count+1;
+    }
+    if count==0||e.start+1!=(dt_u32(scratch,decl+20) as usize){return -1;}
+    sx_byte(scratch,&mut q,195);
+    let n:usize=q.next-base;
+    if q.bad||n>out.len{return -1;}
+    var i:usize=0;while i<n{out[i]=scratch[base+i];i=i+1;}
+    return n as i32;
+}
+
+
+// Compact immutable text templates. Only self-contained lowercase hex
+// literals emitted from the original byte constants reach this helper.
+// Each caller has already checked the full destination length. We keep
+// dynamic metadata-derived patches and all validation at their old sites.
+fn lc_hex_nibble(c:u8) u8 {
+    if c<58{return c-48;}
+    return c-87;
+}
+fn lc_hex_copy(out:&mut [u8],start:usize,hex:&[u8]) {
+    var i:usize=0;var at:usize=start;
+    while i<hex.len {
+        out[at]=(lc_hex_nibble(hex[i])<<4)|lc_hex_nibble(hex[i+1]);
+        at=at+1;i=i+2;
+    }
 }
