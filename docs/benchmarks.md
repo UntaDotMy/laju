@@ -54,6 +54,8 @@ Verify output equivalence, include both distributions and the absolute
 time saved, and report each target and workload separately. Keep any
 runtime, memory or size loss visible even when the build is faster.
 
+See the [comparison record template](benchmark-result-record.md) for a reproducible result, including measurements that did not yield a decision.
+
 ### Fair execution and result review
 
 - Keep host, OS and target, CPU/memory, power and thermal conditions, storage and file I/O mode, permissions, dependencies and input/output rules fixed. Pick a stable benchmark host per OS. Do not pool or normalize Linux and Windows into a winner.
@@ -139,8 +141,9 @@ result is claimed before then.
 
 - Each workload declares its input, its expected output checksum, and
   the dimensions it measures. A run whose output checksum differs
-  from the expected value is a correctness failure and its timing is
-  discarded, never averaged in.
+  from the expected value is a correctness failure. Keep the raw record
+  and mark it invalid. Do not average it or qualify the comparison until
+  both arms pass correctness.
 - Opponents are interleaved or randomized in order so thermal drift
   and cache state affect every arm. All runs of one arm followed by
   all runs of another is not a valid comparison.
@@ -148,8 +151,10 @@ result is claimed before then.
   runs. Cold-cache and warm-cache conditions are separate results.
 - Every comparison first measures an A/A noise floor: the same binary
   measured against itself. A claimed difference must exceed the noise
-  floor and the confidence interval of the ratio of medians; a
-  difference inside the noise floor is reported as a tie.
+  floor, with a confidence interval that supports the claimed margin.
+  A difference inside the noise floor is reported as **inconclusive**, not
+  as equivalence. An equivalence claim requires a predeclared equivalence
+  margin and a suitable confidence interval wholly inside that margin.
 - Results are recorded as distributions: raw samples, median, 95th
   percentile, and a confidence interval. A single run is never a
   result.
