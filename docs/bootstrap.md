@@ -34,6 +34,33 @@ Stage 2 artifacts and the CI gates in [seed-manifest.md](seed-manifest.md).
 The Linux development compiler described above does not yet accept its own
 source and does not meet that gate.
 
+## Shared frontend bootstrap milestone
+
+The existing lexer and arena parser are Laju source, but the shared
+entry point does not yet run them as a pipeline. The Linux Stage 0
+build above and standalone lexer experiments are separate evidence.
+This is a development milestone, not an install or build guide.
+
+1. First build the unchanged [token module](../src/compiler/token.laju)
+   through a pinned module build. Call its existing `token_end` from
+   Laju and check the end byte offset for a real `Token`. This isolates
+   the exported `TokenKind` enum, the `Token` record, and its `usize`
+   source positions without requiring the whole parser.
+2. Then connect the existing [lexer](../src/compiler/lexer.laju) to the
+   [parser](../src/compiler/parser.laju) over the same source bytes. To
+   build these modules unchanged, the build must resolve their imports
+   and support the actual `Vec` arenas, `Result` values, and typed token
+   slices at their interfaces. From a clean, pinned build, pass the
+   lexer's real token output to the parser for an ordinary fixture such
+   as [exit42](../tests/exit42.laju). Check the enclosing function and
+   return nodes, their source anchors, and the end-of-input token.
+   A hand-built token list or a separate recognizer does not close
+   this gate.
+
+Passing this milestone would verify only the shared frontend for the
+tested inputs. It would not change the frozen Stage 0 subset, verify
+lowering or code generation, or establish self-hosting.
+
 ## Bootstrap subset
 
 The first self-hosted compiler uses a deliberately small subset:
