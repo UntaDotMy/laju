@@ -1,0 +1,122 @@
+// Experimental bounded CSV. All validation read-only; no allocation or writes.
+// Internal positions are absolute; internal failure is -(absolute offset+1).
+fn cv_bad(at:i32) i32 {return 0-at-1;}
+fn cv_byte(at:i32,end:i32) i32 {return if at<end {std::bootstrap_workspace_read(at)} else {256};}
+fn cv_width(at:i32,end:i32) i32 {
+    let c:i32=cv_byte(at,end);
+    return if c>=128 {if c<256 {utf8_step(at,end-at)} else {0}} else {
+        if c==9 {1} else {if c==10 {1} else {if c==13 {1} else {
+            if c>=32 {if c<=126 {1} else {0}} else {0}
+        }}}
+    };
+}
+fn cv_quoted(begin:i32,end:i32) i32 {
+    var at:i32=begin+1;
+    var c:i32=0;
+    var pair:i32=0;
+    var width:i32=0;
+    var done:i32=0;
+    while done==0 {
+        c=cv_byte(at,end);
+        pair=if c==34 {if cv_byte(at+1,end)==34 {1} else {0}} else {0};
+        width=if c==34 {1+pair} else {cv_width(at,end)};
+        done=if width==0 {1} else {if c==34 {if pair==0 {1} else {0}} else {0}};
+        at=if width==0 {cv_bad(at)} else {at+width};
+    }
+    return at;
+}
+fn cv_plain(begin:i32,end:i32) i32 {
+    var at:i32=begin;
+    var c:i32=0;
+    var stop:i32=0;
+    var width:i32=0;
+    while stop==0 {
+        c=cv_byte(at,end);
+        stop=if c==256 {1} else {if c==44 {1} else {if c==10 {1} else {if c==13 {1} else {0}}}};
+        width=if stop==1 {0} else {if c==34 {0} else {cv_width(at,end)}};
+        at=if stop==1 {at} else {if width==0 {cv_bad(at)} else {at+width}};
+        stop=if width==0 {1} else {stop};
+    }
+    return at;
+}
+// 0 end of slice, 1 comma, 2 LF, 3 CRLF; negative is syntax error.
+fn cv_sep(at:i32,end:i32) i32 {
+    let c:i32=cv_byte(at,end);
+    return if c==256 {0} else {if c==44 {1} else {if c==10 {2} else {
+        if c==13 {if cv_byte(at+1,end)==10 {3} else {cv_bad(at)}} else {cv_bad(at)}
+    }}};
+}
+fn cv_extent(kind:i32) i32 {return if kind==0 {0} else {if kind==3 {2} else {1}};}
+fn cv_field(base:i32,end:i32) i32 {
+    return if cv_byte(base,end)==34 {cv_quoted(base,end)} else {cv_plain(base,end)};
+}
+fn cv_record(base:i32,end:i32) i32 {
+    var at:i32=base;
+    var after:i32=0;
+    var sep:i32=0;
+    var fields:i32=1;
+    var status:i32=0;
+    var next:i32=0;
+    while status==0 {
+        after=cv_field(at,end);
+        sep=if after<0 {after} else {cv_sep(after,end)};
+        sep=if sep==1 {if fields==255 {cv_bad(after)} else {sep}} else {sep};
+        status=if sep<0 {sep} else {if sep==1 {0} else {1}};
+        next=if sep<0 {at} else {after+cv_extent(sep)};
+        fields=if sep==1 {fields+1} else {fields};
+        at=next;
+    }
+    return if status<0 {status} else {(at-base)*256+fields};
+}
+fn cv_bounds(base:i32,size:i32) i32 {
+    let cap:i32=std::bootstrap_workspace_capacity();
+    return if base<0 {0} else {if base>cap {0} else {
+        if size<0 {0} else {if size>cap-base {0} else {1}}
+    }};
+}
+fn cv_relative(raw:i32,base:i32) i32 {return raw+base-2;}
+// -1 empty slice/no record; -2 invalid bounds; <=-3 for -(relative offset+3).
+// Positive packing: consumed bytes (including terminator) * 256 + field count.
+fn csv_next_record(base:i32,size:i32) i32 {
+    let packed:i32=if cv_bounds(base,size)==1 {
+        if size==0 {0} else {cv_record(base,base+size)}
+    } else {0};
+    return if cv_bounds(base,size)==0 {0-2} else {
+        if size==0 {0-1} else {if packed<0 {cv_relative(packed,base)} else {packed}}
+    };
+}
+// -2 invalid bounds, <=-3 syntax error. Nonnegative token packing:
+// raw length * 8 + quoted flag (4 if quoted) + separator kind (0..3).
+// Raw span includes the enclosing quotes and doubled-quote escapes if any.
+fn csv_next_field(base:i32,size:i32) i32 {
+    let ok:i32=cv_bounds(base,size);
+    let end:i32=if ok==1 {base+size} else {0};
+    let after:i32=if ok==1 {cv_field(base,end)} else {0};
+    let sep:i32=if ok==1 {if after<0 {after} else {cv_sep(after,end)}} else {0};
+    let quoted:i32=if ok==1 {if cv_byte(base,end)==34 {4} else {0}} else {0};
+    return if ok==0 {0-2} else {if sep<0 {cv_relative(sep,base)} else {(after-base)*8+quoted+sep}};
+}
+fn cv_document(base:i32,end:i32) i32 {
+    var at:i32=base;
+    var n:i32=0;
+    var count:i32=0;
+    var width:i32=0;
+    var pack:i32=0;
+    var bad:i32=0-1;
+    while (if bad>=0 {0} else {if at<end {1} else {0}})!=0 {
+        pack=cv_record(at,end);
+        n=if pack<0 {0} else {pack/256};
+        count=if pack<0 {0} else {pack-n*256};
+        bad=if pack<0 {0-pack-1-base} else {
+            if width==0 {bad} else {if width!=count {at-base} else {bad}}
+        };
+        width=if width==0 {count} else {width};
+        at=at+n;
+    }
+    return bad;
+}
+// Equal-width document: -1 valid, -2 invalid bounds, >=0 relative bad byte.
+// A width mismatch reports the start of that record; EOF can report size.
+fn csv_first_error(base:i32,size:i32) i32 {
+    return if cv_bounds(base,size)==0 {0-2} else {cv_document(base,base+size)};
+}
