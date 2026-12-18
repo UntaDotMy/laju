@@ -1,0 +1,105 @@
+// Numeric inventory, not general CSV. Fixed caller-owned workspace regions:
+// [0,24) table descriptor, [24,28) table result, [32,52) formatter,
+// [52,60) number result/next, [64,8256) 1024 ordered i32 pairs,
+// [8256,32832) staged summary, [65536,131072) immutable input after EOF.
+fn iv_digit(c:i32) i32 {return if c<48 {0} else {if c>57 {0} else {1}};}
+fn iv_peek(at:i32,end:i32) i32 {
+    return if at<end {std::bootstrap_workspace_read(at)} else {0-1};
+}
+// Parse one canonical signed i32 from a trusted fixed input slice.
+// On success write number at 52 and the first non-digit offset at 56.
+fn iv_number(at:i32,end:i32) i32 {
+    let minus:i32=if iv_peek(at,end)==45 {1} else {0};
+    var i:i32=at+minus;
+    var c:i32=iv_peek(i,end);
+    var s:i32=if iv_digit(c)==1 {0} else {65};
+    var x:i32=0;
+    var d:i32=0;
+    var w:i32=0;
+    s=if s==0 {if c==48 {
+        if minus==1 {65} else {if iv_digit(iv_peek(i+1,end))==1 {65} else {0}}
+    } else {0}} else {s};
+    while (if s==0 {iv_digit(c)} else {0})==1 {
+        d=c-48;
+        // Negative accumulation keeps MIN representable; check before multiplying.
+        s=if x<(0-214748364) {67} else {
+            if x==(0-214748364) {if d>7+minus {67} else {0}} else {0}
+        };
+        x=if s==0 {x*10-d} else {x};
+        i=i+1;
+        c=iv_peek(i,end);
+    }
+    w=if s==0 {vv_write(52,if minus==1 {x} else {0-x})} else {0};
+    w=if s==0 {vv_write(56,i)} else {0};
+    return s;
+}
+fn iv_add(id:i32,delta:i32) i32 {
+    let got:i32=i32_table_get(0,id);
+    let old:i32=if got==0 {vv_read(24)} else {0};
+    var s:i32=if got==0 {0} else {if got==(0-4) {0} else {70}};
+    var w:i32=0;
+    s=if s==0 {if delta>0 {
+        if old>2147483647-delta {67} else {0}
+    } else {if delta<0 {
+        if old<(0-2147483647-1)-delta {67} else {0}
+    } else {0}}} else {s};
+    w=if s==0 {vv_write(20,old+delta)} else {0};
+    w=if s==0 {i32_table_upsert(0,id)} else {0};
+    return if s!=0 {s} else {
+        if w==(0-5) {66} else {if w<=0 {70} else {0}}
+    };
+}
+// Parse, check and aggregate all rows before any output becomes observable.
+fn iv_fold(end:i32) i32 {
+    var at:i32=65536;
+    var rows:i32=0;
+    var id:i32=0;
+    var delta:i32=0;
+    var s:i32=0;
+    var w:i32=vv_write(0,64);
+    w=vv_write(4,1024);
+    w=vv_write(12,24);
+    s=if i32_table_init(0)==0 {0} else {70};
+    while (if s==0 {if at<end {1} else {0}} else {0})==1 {
+        s=if rows==4096 {66} else {iv_number(at,end)};
+        id=if s==0 {vv_read(52)} else {0};
+        at=if s==0 {vv_read(56)} else {at};
+        s=if s==0 {if iv_peek(at,end)==44 {iv_number(at+1,end)} else {65}} else {s};
+        delta=if s==0 {vv_read(52)} else {0};
+        at=if s==0 {vv_read(56)} else {at};
+        s=if s==0 {if at==end {0} else {if iv_peek(at,end)==10 {0} else {65}}} else {s};
+        s=if s==0 {iv_add(id,delta)} else {s};
+        at=if s==0 {if at<end {at+1} else {at}} else {at};
+        rows=rows+1;
+    }
+    return s;
+}
+// Reuse the reviewed checked decimal formatter with an empty suffix.
+fn iv_decimal(at:i32,value:i32) i32 {
+    var w:i32=vv_write(32,at);
+    var n:i32=0;
+    w=vv_write(40,32832-at);
+    n=json_append_i32(32,value);
+    return if n<0 {0-1} else {at+n};
+}
+fn iv_punct(at:i32,byte:i32) i32 {
+    let w:i32=if at<8256 {0-1} else {if at>=32832 {0-1} else {
+        std::bootstrap_workspace_write(at,byte)
+    }};
+    return if w==0 {at+1} else {0-1};
+}
+// Only this private application owns the state and traverses its sorted backing.
+fn iv_stage() i32 {
+    let ok:i32=tt_live(0);
+    let pairs:i32=if ok==0 {vv_read(8)} else {0};
+    var i:i32=0;
+    var at:i32=if ok==0 {8256} else {0-1};
+    while i<pairs {
+        at=if at>=8256 {iv_decimal(at,vv_read(64+8*i))} else {at};
+        at=iv_punct(at,44);
+        at=if at>=8256 {iv_decimal(at,vv_read(68+8*i))} else {at};
+        at=iv_punct(at,10);
+        i=i+1;
+    }
+    return at;
+}

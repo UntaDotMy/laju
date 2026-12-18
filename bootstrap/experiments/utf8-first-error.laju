@@ -1,0 +1,49 @@
+// Experimental Laju scalar ABI; caller lends a stable workspace byte slice.
+// -1: valid; -2: invalid slice; otherwise: relative first bad sequence start.
+fn utf8_width(head:i32) i32 {
+    return if head < 128 {1} else {if head < 194 {0} else {
+        if head < 224 {2} else {if head < 240 {3} else {if head < 245 {4} else {0}}}
+    }};
+}
+fn utf8_tail(octet:i32) i32 {
+    return if octet < 128 {0} else {if octet <= 191 {1} else {0}};
+}
+fn utf8_second(head:i32,octet:i32) i32 {
+    return if utf8_tail(octet) == 0 {0} else {
+        if head == 224 {if octet < 160 {0} else {1}} else {
+        if head == 237 {if octet >= 160 {0} else {1}} else {
+        if head == 240 {if octet < 144 {0} else {1}} else {
+        if head == 244 {if octet >= 144 {0} else {1}} else {1}}}}
+    };
+}
+// Private: at is a valid index, and 1 <= remaining <= capacity-at.
+fn utf8_step(at:i32,remaining:i32) i32 {
+    let head:i32=std::bootstrap_workspace_read(at);
+    let width:i32=utf8_width(head);
+    return if width == 1 {1} else {if width == 0 {0} else {
+        if width > remaining {0} else {
+            if utf8_second(head,std::bootstrap_workspace_read(at+1)) == 0 {0} else {
+            if width == 2 {2} else {
+            if utf8_tail(std::bootstrap_workspace_read(at+2)) == 0 {0} else {
+            if width == 3 {3} else {
+            if utf8_tail(std::bootstrap_workspace_read(at+3)) == 0 {0} else {4}}}}}
+        }
+    }};
+}
+fn utf8_scan(base:i32,size:i32) i32 {
+    var at:i32=0;
+    var result:i32=0-1;
+    var width:i32=0;
+    while at < size {
+        width=utf8_step(base+at,size-at);
+        result=if width == 0 {at} else {result};
+        at=if width == 0 {size} else {at+width};
+    }
+    return result;
+}
+fn utf8_first_error(base:i32,size:i32) i32 {
+    let capacity:i32=std::bootstrap_workspace_capacity();
+    return if base < 0 {0-2} else {if base > capacity {0-2} else {
+        if size < 0 {0-2} else {if size > capacity-base {0-2} else {utf8_scan(base,size)}}
+    }};
+}
