@@ -1,0 +1,12 @@
+fn diff(a:i32,b:i32)i32{return a - b;}
+fn main()i32{let m0:i32=2;
+let m1:i32=3;
+let m2:i32=4;
+let m3:i32=5;
+let m4:i32=6;
+let m5:i32=7;
+let m6:i32=8;
+let m7:i32=80;
+var m8:i32=87;
+while m8 > m7 {m8=m8 - 1;}
+return diff(m8,m0);}
