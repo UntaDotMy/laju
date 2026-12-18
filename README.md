@@ -20,6 +20,13 @@ Laju is in early development. The repository contains the initial language speci
 
 Supported targets, performance results, and library coverage will be listed only after reproducible tests and benchmarks pass on each target.
 
+## Toolchain names
+
+**Laju** is the language, **`lajuc`** is the planned compiler command,
+and **Jalin** (`jalin`) is the planned project build and dependency tool.
+See the [command design](docs/architecture.md#toolchain-commands) for the
+distinction. Neither command is currently a public release.
+
 ## Example
 
 ```laju
