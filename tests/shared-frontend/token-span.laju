@@ -1,0 +1,13 @@
+use token::{Token, TokenKind, token_end};
+
+// Source contract: build with the unchanged src/compiler/token.laju module.
+// Expected exit 0; not native execution evidence until a pinned stage runs it.
+fn main() i32 {
+    let first: Token = Token { kind: TokenKind::Keyword, start: 0, len: 2, line: 1, col: 1 };
+    if token_end(&first) != 2 { return 1; }
+    let later: Token = Token { kind: TokenKind::Ident, start: 17, len: 5, line: 2, col: 3 };
+    if token_end(&later) != 22 { return 2; }
+    let eof: Token = Token { kind: TokenKind::End, start: 22, len: 0, line: 2, col: 8 };
+    if token_end(&eof) != 22 { return 3; }
+    return 0;
+}
