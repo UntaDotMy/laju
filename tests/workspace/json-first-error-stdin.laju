@@ -1,0 +1,31 @@
+// Public witness: 0 valid; 65 malformed and offset on stdout; 66 oversized; 74 I/O.
+fn emit_offset(n:i32) i32 {
+    var place:i32=1;
+    var rest:i32=n;
+    var s:i32=0;
+    while place <= n/10 {place=place*10;}
+    while place >= 1 {
+        s=if s == 0 {std::write_stdout_byte_buffered(48+rest/place)} else {s};
+        rest=rest-(rest/place)*place;
+        place=place/10;
+    }
+    s=if s == 0 {std::write_stdout_byte_buffered(10)} else {s};
+    return if s == 0 {std::flush_stdout()} else {s};
+}
+fn main() i32 {
+    var bad:i32=0;
+    var n:i32=0;
+    var c:i32=std::read_stdin_byte_buffered();
+    var s:i32=0;
+    while c >= 0 {
+        s=if n == std::bootstrap_workspace_capacity() {66} else {
+            std::bootstrap_workspace_write(n,c)
+        };
+        n=if s == 0 {n+1} else {n};
+        c=if s == 0 {std::read_stdin_byte_buffered()} else {0-3};
+    }
+    bad=if s == 0 {if c == (0-1) {json_first_error(0,n)} else {0-3}} else {0-3};
+    return if s == 66 {66} else {if bad == (0-1) {0} else {
+        if bad < 0 {74} else {if emit_offset(bad) == 0 {65} else {74}}
+    }};
+}

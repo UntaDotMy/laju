@@ -1,0 +1,191 @@
+// RFC 8259 structural preview. No heap, recursion, writes, or host parsing.
+// Internal scanners return next absolute offset, or -(first bad offset+1).
+fn jbad(at:i32) i32 {return 0-at-1;}
+fn jbyte(at:i32,end:i32) i32 {return if at < end {std::bootstrap_workspace_read(at)} else {256};}
+fn jspace(c:i32) i32 {
+    return if c == 32 {1} else {if c == 9 {1} else {if c == 10 {1} else {if c == 13 {1} else {0}}}};
+}
+fn jskip(start:i32,end:i32) i32 {
+    var at:i32=start;
+    while jspace(jbyte(at,end)) != 0 {at=at+1;}
+    return at;
+}
+fn jdigit(c:i32) i32 {return if c >= 48 {if c <= 57 {1} else {0}} else {0};}
+fn jdigits(start:i32,end:i32) i32 {
+    var at:i32=start;
+    while jdigit(jbyte(at,end)) != 0 {at=at+1;}
+    return at;
+}
+fn jhex(c:i32) i32 {
+    return if jdigit(c) != 0 {c-48} else {
+        if c >= 65 {if c <= 70 {c-55} else {if c >= 97 {if c <= 102 {c-87} else {0-1}} else {0-1}}} else {0-1}
+    };
+}
+fn jhex4(start:i32,end:i32) i32 {
+    var at:i32=start;
+    var acc:i32=0;
+    var d:i32=0;
+    while at < start+4 {
+        d=jhex(jbyte(at,end));
+        acc=if d < 0 {jbad(at)} else {16*acc+d};
+        at=if d < 0 {start+4} else {at+1};
+    }
+    return acc;
+}
+fn jpair(start:i32,end:i32) i32 {
+    let follower:i32=if jbyte(start+6,end) == 92 {
+        if jbyte(start+7,end) == 117 {jhex4(start+8,end)} else {0-1}
+    } else {0-1};
+    return if follower < 56320 {jbad(start)} else {if follower >= 57344 {jbad(start)} else {start+12}};
+}
+fn jescape(slash:i32,end:i32) i32 {
+    let c:i32=jbyte(slash+1,end);
+    let unit:i32=if c == 117 {jhex4(slash+2,end)} else {0};
+    return if c == 117 {
+        if unit < 0 {unit} else {if unit < 55296 {slash+6} else {
+            if unit < 56320 {jpair(slash,end)} else {if unit < 57344 {jbad(slash)} else {slash+6}}
+        }}
+    } else {
+        if c == 34 {slash+2} else {if c == 92 {slash+2} else {if c == 47 {slash+2} else {
+        if c == 98 {slash+2} else {if c == 102 {slash+2} else {if c == 110 {slash+2} else {
+        if c == 114 {slash+2} else {if c == 116 {slash+2} else {jbad(slash+1)}}}}}}}}
+    };
+}
+fn jchar(at:i32,end:i32) i32 {
+    let c:i32=jbyte(at,end);
+    let width:i32=if c >= 128 {if c < 256 {utf8_step(at,end-at)} else {0}} else {0};
+    return if c == 92 {jescape(at,end)} else {
+        if c < 32 {jbad(at)} else {if c < 128 {at+1} else {
+            if width == 0 {jbad(at)} else {at+width}
+        }}
+    };
+}
+fn jstring(quote:i32,end:i32) i32 {
+    var at:i32=quote+1;
+    var c:i32=jbyte(at,end);
+    while (if at >= 0 {if c == 34 {0} else {1}} else {0}) != 0 {
+        at=jchar(at,end);
+        c=if at >= 0 {jbyte(at,end)} else {256};
+    }
+    return if at < 0 {at} else {at+1};
+}
+fn jrequired_digits(at:i32,end:i32) i32 {
+    let next:i32=jdigits(at,end);
+    return if next == at {jbad(at)} else {next};
+}
+fn jfraction(at:i32,end:i32) i32 {
+    return if jbyte(at,end) == 46 {jrequired_digits(at+1,end)} else {at};
+}
+fn jexponent(at:i32,end:i32) i32 {
+    let c:i32=jbyte(at,end);
+    let first:i32=if c == 69 {at+1} else {if c == 101 {at+1} else {at}};
+    let sign:i32=jbyte(first,end);
+    let digits:i32=if sign == 43 {first+1} else {if sign == 45 {first+1} else {first}};
+    return if first == at {at} else {jrequired_digits(digits,end)};
+}
+fn jnumber(start:i32,end:i32) i32 {
+    let first:i32=if jbyte(start,end) == 45 {start+1} else {start};
+    let whole:i32=if jbyte(first,end) == 48 {first+1} else {jrequired_digits(first,end)};
+    let frac:i32=if whole < 0 {whole} else {jfraction(whole,end)};
+    return if frac < 0 {frac} else {jexponent(frac,end)};
+}
+fn jliteral_body(c:i32,i:i32) i32 {
+    return if c == 116 {if i == 1 {114} else {if i == 2 {117} else {101}}} else {
+        if c == 102 {if i == 1 {97} else {if i == 2 {108} else {if i == 3 {115} else {101}}}} else {
+            if i == 1 {117} else {108}
+        }
+    };
+}
+fn jliteral(at:i32,end:i32) i32 {
+    let c:i32=jbyte(at,end);
+    let n:i32=if c == 102 {5} else {4};
+    var i:i32=1;
+    var result:i32=at+n;
+    while i<n {
+        result=if jbyte(at+i,end) != jliteral_body(c,i) {jbad(at+i)} else {result};
+        i=if result < 0 {n} else {i+1};
+    }
+    return result;
+}
+fn jatom(at:i32,end:i32) i32 {
+    let c:i32=jbyte(at,end);
+    return if c == 34 {jstring(at,end)} else {
+        if c == 116 {jliteral(at,end)} else {
+        if c == 102 {jliteral(at,end)} else {
+        if c == 110 {jliteral(at,end)} else {
+        if c == 45 {jnumber(at,end)} else {
+        if jdigit(c) != 0 {jnumber(at,end)} else {jbad(at)}}}}}
+    };
+}
+fn jsuffix(at:i32,end:i32) i32 {
+    let after:i32=jskip(at,end);
+    return if jbyte(after,end) == 58 {after+1} else {jbad(after)};
+}
+fn jkey(at:i32,end:i32) i32 {
+    let quoted:i32=if jbyte(at,end) == 34 {jstring(at,end)} else {jbad(at)};
+    return if quoted >= 0 {jsuffix(quoted,end)} else {quoted};
+}
+fn jclose(kind:i32) i32 {return if kind == 1 {125} else {93};}
+// phase: 0 value, 1 value completed, 2 object member key, 3 stop.
+// Stack contains a sentinel high bit and one low bit per container (1 object).
+// At depth 30 stack >= 2^30, reject next opener before multiplying.
+fn jvalidate(base:i32,end:i32) i32 {
+    var at:i32=base;
+    var phase:i32=0;
+    var stack:i32=1;
+    var kind:i32=0;
+    var c:i32=0;
+    var enter:i32=0;
+    var scan:i32=0;
+    var full:i32=0;
+    var close:i32=0;
+    var comma:i32=0;
+    var next:i32=0;
+    var bad:i32=0-1;
+    while phase < 3 {
+        at=jskip(at,end);
+        c=jbyte(at,end);
+        enter=if phase==0 {if c==91 {1} else {if c==123 {1} else {0}}} else {0};
+        full=if enter==1 {if stack>=1073741824 {1} else {0}} else {0};
+        scan=if phase==2 {1} else {if phase==0 {if enter==0 {1} else {0}} else {0}};
+        next=if scan==1 {if phase==2 {jkey(at,end)} else {jatom(at,end)}} else {at};
+        kind=if enter==1 {if c==123 {1} else {0}} else {stack-(stack/2)*2};
+        at=if enter==1 {if full==0 {jskip(at+1,end)} else {at}} else {at};
+        c=if enter==1 {if full==0 {jbyte(at,end)} else {c}} else {c};
+        close=if c==jclose(kind) {if enter==1 {1} else {
+            if phase==1 {if stack>1 {1} else {0}} else {0}
+        }} else {0};
+        comma=if phase==1 {if stack>1 {if c==44 {1} else {0}} else {0}} else {0};
+        bad=if full==1 {at} else {if next<0 {0-next-1} else {
+            if phase==1 {if stack==1 {if at==end {bad} else {at}} else {
+                if close==1 {bad} else {if comma==1 {bad} else {at}}
+            }} else {bad}
+        }};
+        phase=if bad>=0 {3} else {
+            if close==1 {1} else {
+                if enter==1 {if kind==1 {2} else {0}} else {
+                if comma==1 {if kind==1 {2} else {0}} else {
+                if phase==2 {0} else {if phase==0 {1} else {3}}}}
+            }
+        };
+        stack=if bad>=0 {stack} else {
+            if enter==1 {if close==0 {stack*2+kind} else {stack}} else {
+            if close==1 {stack/2} else {stack}}
+        };
+        at=if bad>=0 {at} else {
+            if close==1 {at+1} else {
+                if comma==1 {at+1} else {if scan==1 {next} else {at}}
+            }
+        };
+    }
+    return bad;
+}
+// -1 valid, -2 invalid borrowed slice, nonnegative relative byte offset
+// of first syntax or policy error (size itself when input ends too early).
+fn json_first_error(base:i32,size:i32) i32 {
+    let cap:i32=std::bootstrap_workspace_capacity();
+    let at:i32=if base<0 {0-2} else {if base>cap {0-2} else {
+        if size<0 {0-2} else {if size>cap-base {0-2} else {jvalidate(base,base+size)}}
+    }};
+    return if at<0 {at} else {at-base};
+}
