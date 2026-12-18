@@ -19,6 +19,37 @@ claimed only when its tests pass on a claimed target. Library quality
 is measured by the correctness and benchmark gates in
 [benchmarks.md](benchmarks.md), not by module count.
 
+## First real-project library profile
+
+Treat Rust as a behavior and quality reference, not a package-count
+target. The first useful profile should cover building and installing a
+small real project on **both Linux x86-64 and Windows x64** through the
+documented toolchain. Each item below is a target, not a claim of current
+support. A standalone native prototype may prove an algorithm, but only
+an import built by the release compiler and exercised by a real program
+qualifies a library API.
+
+| Priority | Usable floor | Evidence before marking available |
+| --- | --- | --- |
+| Files and paths | Open/read/write/close, path handling and basic metadata | Native tests on both systems for missing paths, short I/O, errors, file versus directory and non-ASCII path examples; document platform differences and overwrite policy. |
+| UTF-8 text | Allocation-free validation and scalar iteration over bytes | Match the [UTF-8 validity rules](https://www.rfc-editor.org/info/rfc3629); verify empty, truncated, overlong, surrogate and out-of-range encodings with a distinct oracle. Naming Unicode normalization or grapheme support requires separate tests. |
+| Collections | Slice utilities, growable vector and string/buffer construction | Verify empty input, bounds, growth, allocation failure and mutation rules. Report allocator and time/space cost. |
+| JSON and CSV | Read/write JSON and a named CSV dialect usable by a real data tool | Test malformed input, round trips and large/boundary fixtures. Document JSON number, depth and duplicate-key policy using [RFC 8259](https://www.rfc-editor.org/info/rfc8259); document quoting, newline and header behavior relative to [RFC 4180](https://www.rfc-editor.org/info/rfc4180). Do not pass a restricted CSV proof off as a full-format implementation. |
+
+Run the inventory data tool through the candidate's documented build
+and install flow. Match a pinned Rust implementation on the same
+accepted inputs, output bytes and error cases before comparing speed,
+memory and output size under the [benchmark protocol](benchmarks.md).
+When Rust users would rely on a third-party crate for equivalent
+behavior, pin and identify that dependency rather than treating its
+features as part of Rust `std`.
+
+Networking, HTTP/TLS, concurrency and a wider package catalogue come
+after these foundations. Keep the standard library, local Jalin
+dependencies and any later public registry distinct in the support
+documentation. A provisional parser, hash routine, platform stub or
+separate test harness is not a packaged cross-platform library.
+
 ## Tier 0: core (no allocation, no operating system)
 
 Required by the compiler itself, so this tier lands first:
