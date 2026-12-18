@@ -1,0 +1,19 @@
+struct Record { padding: u8, value: i32, untouched: i32 }
+fn inspect(r:&Record) i32 { return r.value; }
+fn delta(r:&Record) i32 { return r.untouched; }
+fn accumulate(p:&mut Record, times:i32) i32 {
+    var index:i32 = 0;
+    while index < times {
+        p.value = p.value + 1;
+        index = index + 1;
+    }
+    return 17;
+}
+fn main() i32 {
+    var r: Record = Record {
+        value:std::read_stdin_byte(), untouched:std::read_stdin_byte(), padding:67
+    };
+    let n:i32=delta(&r);
+    let marker:i32=accumulate(&mut r,n);
+    return inspect(&r) + marker;
+}
