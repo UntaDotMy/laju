@@ -1,0 +1,77 @@
+// LCF1: experimental x86-64 SysV layout proof, not a source compiler.
+// Offsets in the wire format are relative to the bounded image base.
+// Both absolute arguments to this arithmetic helper are unsigned 32-bit
+// section positions. Widen before calculating the next instruction or delta.
+fn rel_word(target:u32,field:u32) i64 {
+    let disp:i64=(target as i64)-((field as i64)+4);
+    if disp < -2147483647-1 || disp > 2147483647 { return -1; }
+    if disp < 0 { return disp + 4294967296; }
+    return disp;
+}
+fn put_word(out:&mut [u8],p:usize,x:u32) {
+    out[p]=(x & 255) as u8;
+    out[p+1]=((x >> 8) & 255) as u8;
+    out[p+2]=((x >> 16) & 255) as u8;
+    out[p+3]=(x >> 24) as u8;
+}
+fn known_body(s:&[u8],p:usize,base:u8) bool {
+    // if n<=0 return base; else return callee(n-1). One canonical call.
+    // Align RSP to 16 before call; restore it before returning to caller.
+    var t:[u8;27]=[133,255,126,17,131,239,1,72,131,236,8,232,0,0,0,0,72,131,196,8,195,184,0,0,0,0,195];
+    t[22]=base;
+    var j:usize=0;
+    while j<27 { if s[p+j]!=t[j] { return false; } j=j+1; }
+    return true;
+}
+pub fn compile_standalone(source:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
+    if source.len<8 { return -1; }
+    if source[0]!=76 || source[1]!=67 || source[2]!=70 || source[3]!=49 ||
+        source[5]!=1 || source[6]!=0 || source[7]!=0 { return -1; }
+    let n:usize=source[4] as usize;
+    if n==0 || n>32 {return -1;}
+    let image:usize=8+n*8;
+    let size:usize=n*27;
+    if image+size!=source.len || out.len<size || scratch.len<n*4 {return -1;}
+    var i:usize=0;
+    while i<n {
+        let row:usize=8+i*8;
+        let id:u8=source[row];
+        let sig:u8=source[row+1];
+        let base:u8=source[row+2];
+        let owner:u8=source[row+3];
+        let field:usize=(source[row+4] as usize)+(source[row+5] as usize)*256;
+        let target:u8=source[row+6];
+        let needs:u8=source[row+7];
+        if id==0 || id!=owner || sig!=1 || needs!=1 || base>1 {return -1;}
+        // Layout is contiguous and all templates are exactly 27 bytes.
+        // This also rejects duplicate fields, incorrect owner spans and
+        // E8 bytes embedded in other instructions or immediates.
+        if field!=i*27+12 || !known_body(source,image+i*27,base) {return -1;}
+        var j:usize=0;
+        var found:usize=n;
+        while j<n {
+            let d:usize=8+j*8;
+            if j!=i && source[d]==id {return -1;}
+            if source[d]==target {
+                if found!=n || source[d+1]!=needs {return -1;}
+                found=j;
+            }
+            j=j+1;
+        }
+        if found==n {return -1;}
+        let w:i64=rel_word((found*27) as u32,field as u32);
+        if w<0 {return -1;}
+        put_word(scratch,i*4,w as u32);
+        i=i+1;
+    }
+    // Commit output only after every record, body and resolved word passes.
+    i=0;
+    while i<size {out[i]=source[image+i];i=i+1;}
+    i=0;
+    while i<n {
+        var j:usize=0;
+        while j<4 {out[i*27+12+j]=scratch[i*4+j];j=j+1;}
+        i=i+1;
+    }
+    return size as i32;
+}
