@@ -479,8 +479,8 @@ fn dt_decl(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,tape:&mut [u8],d:&mut DeclPa
     return dt_pop(s,c,e);
 }
 
-pub fn compile_standalone(source:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
-    if source.len==0||source.len>65536||scratch.len<8||out.len<8{return -1;}
+fn dt_scan(source:&[u8],scratch:&mut [u8]) i32 {
+    if source.len==0||source.len>65536||scratch.len<8{return -1;}
     var cur:LexCursor=LexCursor{next:0,line:1,col:1};
     var tok:LexEvent=LexEvent{tag:0,start:0,len:0,line:1,col:1};
     var d:DeclPass=DeclPass{at:8,count:0,had_function:false};
@@ -488,9 +488,112 @@ pub fn compile_standalone(source:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
     while tok.tag!=5 {
         if !dt_decl(source,&mut cur,&mut tok,scratch,&mut d){return -1;}
     }
-    if d.count==0||d.at>out.len{return -1;}
+    if d.count==0{return -1;}
     lex_store_word(scratch,0,0x3154444C);lex_store_word(scratch,4,d.count);
-    var i:usize=0;
-    while i<d.at{out[i]=scratch[i];i=i+1;}
     return d.at as i32;
+}
+
+// Experimental first lowering from the validated unit metadata: a
+// read-only byte-slice accessor with a usize cursor in a mixed record.
+// The 24-byte output is a SysV x86-64 leaf, not an ELF or full compiler.
+fn pk_name(s:&[u8],e:&LexEvent,tape:&[u8],at:usize) bool {
+    let a:usize=dt_u32(tape,at) as usize;
+    let n:usize=dt_u32(tape,at+4) as usize;
+    return e.tag==0&&e.len==n&&dt_same(s,a,e.start,n);
+}
+fn pk_punct(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,p:u8) bool {
+    return dt_symbol(s,e,p)&&dt_pop(s,c,e);
+}
+fn pk_word(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,w:&[u8]) bool {
+    return dt_word(s,e,w)&&dt_pop(s,c,e);
+}
+fn pk_offset(s:&[u8],tape:&[u8],record:usize,target:&LexEvent) i32 {
+    let n:usize=dt_u32(tape,record+24) as usize;
+    var i:usize=0;
+    var offset:usize=0;
+    while i<n{
+        let at:usize=record+32+i*16;
+        let kind:u32=dt_u32(tape,at+8);
+        var size:usize=1;
+        if kind==2||kind==3{size=4;}
+        if kind==4{size=8;}
+        offset=((offset+size-1)/size)*size;
+        if pk_name(s,target,tape,at){
+            if kind!=4{return -1;}
+            return offset as i32;
+        }
+        offset=offset+size;i=i+1;
+    }
+    return -1;
+}
+fn pk_body(s:&[u8],tape:&[u8],decl:usize,record:usize) i32 {
+    let pos:usize=dt_u32(tape,decl+16) as usize;
+    let source_param:usize=decl+32;
+    let record_param:usize=decl+48;
+    var c:LexCursor=LexCursor{next:pos,line:1,col:1};
+    var e:LexEvent=LexEvent{tag:0,start:0,len:0,line:1,col:1};
+    if !dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,123)||!pk_word(s,&mut c,&mut e,"if"){return -1;}
+    if !pk_name(s,&e,tape,record_param)||!dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,46){return -1;}
+    let field_start:usize=e.start;let field_len:usize=e.len;
+    let field:i32=pk_offset(s,tape,record,&e);
+    if field<0||!dt_pop(s,&mut c,&mut e)||e.tag!=4||e.len!=2
+        ||s[e.start]!=61||s[e.start+1]!=61{return -1;}
+    if !dt_pop(s,&mut c,&mut e)||!pk_name(s,&e,tape,source_param)
+        ||!dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,46)
+        ||!pk_word(s,&mut c,&mut e,"len")||!pk_punct(s,&mut c,&mut e,123)
+        ||!pk_word(s,&mut c,&mut e,"return"){return -1;}
+    if e.tag!=2||e.len!=1||s[e.start]!=48||!dt_pop(s,&mut c,&mut e)
+        ||!pk_punct(s,&mut c,&mut e,59)||!pk_punct(s,&mut c,&mut e,125)
+        ||!pk_word(s,&mut c,&mut e,"return")||!pk_name(s,&e,tape,source_param)
+        ||!dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,91)||!pk_name(s,&e,tape,record_param)
+        ||!dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,46){return -1;}
+    if e.tag!=0||e.len!=field_len||!dt_same(s,field_start,e.start,field_len)
+        ||!dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,93)
+        ||!pk_punct(s,&mut c,&mut e,59)||!dt_symbol(s,&e,125)
+        ||e.start+1!=(dt_u32(tape,decl+20) as usize){return -1;}
+    return field;
+}
+pub fn compile_peek_leaf(source:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
+    if out.len<24{return -1;}
+    let count:i32=dt_scan(source,scratch);
+    if count<0{return -1;}
+    var at:usize=8;
+    var declaration:usize=0;
+    while at<(count as usize){
+        let name:usize=dt_u32(scratch,at+4) as usize;
+        let n:usize=dt_u32(scratch,at+8) as usize;
+        if dt_u32(scratch,at)==2&&n==4&&source[name]==112&&source[name+1]==101
+            &&source[name+2]==101&&source[name+3]==107 {
+            declaration=at; break;
+        }
+        at=at+32+(dt_u32(scratch,at+24) as usize)*16;
+    }
+    if declaration==0||dt_u32(scratch,declaration+24)!=2
+        ||(dt_u32(scratch,declaration+28)&255)!=1||dt_u32(scratch,declaration+40)!=6{return -1;}
+    let ref:u32=dt_u32(scratch,declaration+56);
+    if ref<16||ref%2!=0{return -1;}
+    var ordinal:u32=0;
+    var record:usize=8;
+    while ordinal<(ref-16)/2{
+        if record>=declaration||dt_u32(scratch,record)!=1{return -1;}
+        record=record+32+(dt_u32(scratch,record+24) as usize)*16;ordinal=ordinal+1;
+    }
+    if record>=declaration||dt_u32(scratch,record)!=1{return -1;}
+    let field:i32=pk_body(source,scratch,declaration,record);
+    if field<0{return -1;}
+    out[0]=72;out[1]=139;out[2]=130;lex_store_word(out,3,field as u32); // mov rax,[rdx+disp32]
+    out[7]=72;out[8]=57;out[9]=240;out[10]=116;out[11]=7;out[12]=119;out[13]=8;
+    out[14]=15;out[15]=182;out[16]=4;out[17]=7;out[18]=195;
+    out[19]=49;out[20]=192;out[21]=195;out[22]=15;out[23]=11; // equality returns 0; OOB traps
+    return 24;
+}
+
+// The normal experimental declaration adapter continues to emit LDT1.
+pub fn compile_standalone(source:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
+    if out.len<8{return -1;}
+    let size:i32=dt_scan(source,scratch);
+    if size<0||(size as usize)>out.len{return -1;}
+    var i:usize=0;
+    while i<(size as usize){out[i]=scratch[i];i=i+1;}
+    return size;
 }

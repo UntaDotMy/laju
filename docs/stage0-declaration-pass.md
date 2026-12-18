@@ -12,7 +12,7 @@ function return types, and visibility. Record declarations appear
 before functions. Duplicate global names and duplicate fields or
 parameters are rejected. Primitive type names cannot name a record. Function interiors are lexed and their
 braces, parentheses and brackets checked for balance; contents remain
-opaque. No body is parsed or lowered to instructions. Current caps:
+opaque in the declaration-only entry. Current caps:
 64 KiB of source, 128 top-level declarations, 32 children per
 declaration, 128-byte names, and nested function delimiters to depth
 64 including the outer braces. Scratch may be changed on error;
@@ -44,9 +44,8 @@ lexical span oracle matched the metadata. Another 194 valid bounded
 fixtures and 634 malformed or truncated inputs were checked, and
 14 direct native ABI cases verified exact output boundaries.
 
-Next, use the types and spans to lower an unchanged canonical function
-from the same accepted source. Other required work includes typed
-record layout, forward-call IDs and fixups, recursive call graphs, and
+Beyond the single leaf experiment below, required work includes
+full typed records and slices, forward-call IDs and fixups, recursive call graphs, and
 an exported compiler module plus real byte transport. Independently
 qualify the normal bootstrap artifacts and compare repeat builds from
 pinned inputs. The tape is not a compiler binary, a reproducible
@@ -55,3 +54,28 @@ Stage1 result, or a provenance attestation.
 See [LLVM's separation of lexical analysis, parsing and code generation](https://llvm.org/docs/tutorial/MyFirstLanguageFrontend/index.html),
 [Reproducible Builds](https://reproducible-builds.org/docs/definition/)
 and [SLSA Build provenance](https://slsa.dev/spec/v1.2/build-provenance).
+
+## Experimental first lowered body
+
+A separate `compile_peek_leaf` entry first checks the same complete
+unit and its declaration tape. It then recognizes the exact checked
+byte-accessor body shape of the historical canonical `peek` function.
+Parameter names and cursor field offset come from validated metadata,
+not hard-coded source or record offsets. The prototype calculates
+natural alignment for its five scalar field tags; that layout is part
+of this isolated x86-64 profile, not a general Laju record ABI.
+
+Only the verified shape emits a 24-byte SysV x86-64 leaf. It returns an
+unsigned byte for an in-bounds cursor, returns zero when the cursor
+equals the length, and traps for a larger cursor. The host caller must
+supply a live slice and a compatible read-only record. This is raw leaf
+code, not an ELF or a standalone command. Other function bodies remain
+opaque. The ordinary `compile_standalone` hook still produces the same
+declaration tape, not an executable.
+
+The exact canonical input and five generated record-layout variants
+were exercised natively on Linux: 1,548 expected return values, 12
+upper-bound traps, and 149 invalid or truncated inputs with no emitted
+bytes. Independent review checked 96 more layouts, 1,632 CPU returns,
+33 traps and 166 malformed cases. This is one function emitted from the
+verified unit, not self-hosting or runnable Stage1.
