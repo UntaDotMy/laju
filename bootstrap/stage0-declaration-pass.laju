@@ -1252,3 +1252,118 @@ pub fn compile_lookup_closure(s:&[u8],scratch:&mut [u8],out:&mut [u8]) i32 {
     lex_store_word(out,44+off_lookup+200,c as u32);lex_store_word(out,44+off_lookup+230,d as u32);
     return 387;
 }
+
+// Bounded source-to-native lowering, one unsigned scalar parameter, bool result.
+struct SXCode { next:usize, limit:usize, formal:usize, typ:u32, depth:usize, bad:bool }
+fn sx_byte(t:&mut [u8],q:&mut SXCode,b:u8) {
+    if q.next>=q.limit {q.bad=true;return;}
+    t[q.next]=b;q.next=q.next+1;
+}
+fn sx_op(s:&[u8],e:&LexEvent,a:u8,b:u8) bool {
+    return e.tag==4&&e.len==2&&s[e.start]==a&&s[e.start+1]==b;
+}
+fn sx_cc(s:&[u8],e:&LexEvent) u8 {
+    if sx_op(s,e,61,61){return 148;}
+    if sx_op(s,e,33,61){return 149;}
+    if sx_op(s,e,60,61){return 150;}
+    if sx_op(s,e,62,61){return 147;}
+    if dt_symbol(s,e,60){return 146;}
+    if dt_symbol(s,e,62){return 151;}
+    return 0;
+}
+fn sx_branch(t:&mut [u8],q:&mut SXCode,cc:u8) usize {
+    sx_byte(t,q,133);sx_byte(t,q,192); // test eax,eax
+    sx_byte(t,q,15);sx_byte(t,q,cc); // jz/jnz rel32
+    let slot:usize=q.next;
+    var i:usize=0;
+    while i<4{sx_byte(t,q,0);i=i+1;}
+    return slot;
+}
+fn sx_fill(t:&mut [u8],q:&SXCode,slot:usize) bool {
+    if q.bad||slot+4>q.next{return false;}
+    // All skips are local positive displacements of at most 2048 bytes.
+    lex_store_word(t,slot,(q.next-slot-4) as u32);
+    return true;
+}
+fn sx_atom(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],q:&mut SXCode) bool {
+    if dt_symbol(s,e,40) {
+        if q.depth==16||!dt_pop(s,c,e){return false;}
+        q.depth=q.depth+1;
+        if !sx_or(s,c,e,t,q)||!pk_punct(s,c,e,41){return false;}
+        q.depth=q.depth-1;return true;
+    }
+    let truth:bool=dt_word(s,e,"true");
+    if truth||dt_word(s,e,"false"){
+        sx_byte(t,q,184);var b:u8=0;if truth{b=1;}
+        sx_byte(t,q,b);sx_byte(t,q,0);sx_byte(t,q,0);sx_byte(t,q,0);
+        return !q.bad&&dt_pop(s,c,e);
+    }
+    if !pk_name(s,e,t,q.formal)||!dt_pop(s,c,e){return false;}
+    let op:u8=sx_cc(s,e);
+    if op==0||!dt_pop(s,c,e)||e.tag!=2||e.len==0||e.len>20{return false;}
+    let hi:usize=4294967295;var max:usize=(hi<<32)|hi;
+    if q.typ==1{max=255;}if q.typ==3{max=4294967295;}
+    var x:usize=0;var i:usize=0;
+    while i<e.len {
+        let ch:u8=s[e.start+i];if ch<48||ch>57{return false;}
+        let d:usize=(ch-48) as usize;
+        if x>(max-d)/10{return false;}
+        x=x*10+d;i=i+1;
+    }
+    sx_byte(t,q,72);sx_byte(t,q,184); // movabs rax, imm64
+    i=0;while i<8{sx_byte(t,q,(x&255) as u8);x=x>>8;i=i+1;}
+    sx_byte(t,q,72);sx_byte(t,q,57);sx_byte(t,q,199); // cmp rdi,rax
+    sx_byte(t,q,15);sx_byte(t,q,op);sx_byte(t,q,192); // setcc al
+    sx_byte(t,q,15);sx_byte(t,q,182);sx_byte(t,q,192); // movzx eax,al
+    return !q.bad&&dt_pop(s,c,e);
+}
+fn sx_and(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],q:&mut SXCode) bool {
+    if !sx_atom(s,c,e,t,q){return false;}
+    while sx_op(s,e,38,38){
+        let f:usize=sx_branch(t,q,132);
+        if q.bad||!dt_pop(s,c,e)||!sx_atom(s,c,e,t,q)||!sx_fill(t,q,f){return false;}
+    }
+    return true;
+}
+fn sx_or(s:&[u8],c:&mut LexCursor,e:&mut LexEvent,t:&mut [u8],q:&mut SXCode) bool {
+    if !sx_and(s,c,e,t,q){return false;}
+    while sx_op(s,e,124,124){
+        let f:usize=sx_branch(t,q,133);
+        if q.bad||!dt_pop(s,c,e)||!sx_and(s,c,e,t,q)||!sx_fill(t,q,f){return false;}
+    }
+    return true;
+}
+pub fn compile_scalar_expr(s:&[u8],wanted:&[u8],t:&mut [u8],out:&mut [u8]) i32 {
+    if wanted.len==0||wanted.len>128{return -1;}
+    let used:i32=dt_scan(s,t);
+    if used<0{return -1;}
+    let base:usize=used as usize;
+    var decl:usize=0;var at:usize=8;
+    while at<base {
+        if dt_u32(t,at)==2&&(dt_u32(t,at+8) as usize)==wanted.len{
+            let p:usize=dt_u32(t,at+4) as usize;var i:usize=0;
+            while i<wanted.len&&s[p+i]==wanted[i]{i=i+1;}
+            if i==wanted.len{decl=at;break;}
+        }
+        at=at+32+(dt_u32(t,at+24) as usize)*16;
+    }
+    if decl==0||dt_u32(t,decl+24)!=1||(dt_u32(t,decl+28)&255)!=5{return -1;}
+    let typ:u32=dt_u32(t,decl+40);
+    if typ!=1&&typ!=3&&typ!=4{return -1;}
+    var limit:usize=base+2048;if limit>t.len{limit=t.len;}
+    var q:SXCode=SXCode{next:base,limit:limit,formal:decl+32,typ:typ,depth:0,bad:false};
+    if typ==1{sx_byte(t,&mut q,64);sx_byte(t,&mut q,15);sx_byte(t,&mut q,182);sx_byte(t,&mut q,255);}
+    if typ==3{sx_byte(t,&mut q,137);sx_byte(t,&mut q,255);}
+    let body:usize=dt_u32(t,decl+16) as usize;
+    var c:LexCursor=LexCursor{next:body,line:1,col:1};
+    var e:LexEvent=LexEvent{tag:0,start:0,len:0,line:1,col:1};
+    if q.bad||!dt_pop(s,&mut c,&mut e)||!pk_punct(s,&mut c,&mut e,123)
+        ||!pk_word(s,&mut c,&mut e,"return")||!sx_or(s,&mut c,&mut e,t,&mut q)
+        ||!pk_punct(s,&mut c,&mut e,59)||!dt_symbol(s,&e,125)
+        ||e.start+1!=(dt_u32(t,decl+20) as usize){return -1;}
+    sx_byte(t,&mut q,195);
+    let size:usize=q.next-base;
+    if q.bad||size>out.len{return -1;}
+    var i:usize=0;while i<size{out[i]=t[base+i];i=i+1;}
+    return size as i32;
+}

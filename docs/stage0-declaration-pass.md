@@ -182,3 +182,38 @@ cases and 13 malformed private fixups were rejected as expected. The
 existing declaration and scanner outputs
 remained byte-identical. This is not a general backend, a native
 Windows qualification, or a runnable Stage1.
+
+## Reusable scalar-expression subset
+
+`compile_scalar_expr` selects a function by its actual declaration
+name and checks its formal and return type from the declaration tape.
+It is not tied to specific function names or complete source bodies.
+The original canonical `digit` and `letter` use the same parser and
+instructions as newly written functions.
+
+The profile accepts one unsigned `u8`, `u32` or `usize` argument,
+a Boolean result, and a single return expression. Operands can be
+Boolean constants, nested parentheses, or an unsigned comparison
+of the formal to a bounded decimal literal. It supports the six
+comparison operators and short-circuit `&&` and `||`; conjunction
+binds more tightly. It rejects other syntax, signed arithmetic,
+additional statements and calls. A branch that won't run still has
+to parse and type-check. The depth limit is 16 parentheses, and
+the emitted x86-64 leaf is at most 2,048 bytes.
+
+The SysV Linux profile normalizes the low bits for narrow integer
+arguments and returns a canonical Boolean. Code is staged in scratch
+after the declaration tape and is copied to output only after the
+whole body and capacity pass. Buffers must be disjoint. There is no
+ELF, loader, function linking, or portable toolchain in this entry.
+
+Independent replay matched 67 complete code images to GNU assembler,
+including the two unchanged canonical bodies and 60 generated
+expression trees. It verified 11,805 native results, 35 malformed
+inputs, 65 successful output-tail canaries and two short-capacity
+guards. A separate exact-capacity check emitted 2,048 bytes and
+rejected 2,049 with no output. This establishes a reusable Linux
+subset, not a compiler that can build Stage1 or a qualified release.
+
+See the [AMD64 argument convention](https://gitlab.com/x86-psABIs/x86-64-ABI/-/raw/master/x86-64-ABI/low-level-sys-info.tex)
+and [Intel instruction reference](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html).
