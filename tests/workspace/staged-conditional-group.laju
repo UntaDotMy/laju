@@ -1,0 +1,6 @@
+fn main()i32{var r:i32=0;
+var v:i32=0;
+let lim:i32=4;
+while r < lim {v=v + (if r < 2 { 3 } else { 5 }) * 2;
+r=r + 1;}
+return v;}
