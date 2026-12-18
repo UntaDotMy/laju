@@ -1,0 +1,421 @@
+// Streaming SHA-256 migration proof, FIPS 180-4 sec. 6.2.
+// Incoming [0,64), pending [64,128), phase byte 128, total word
+// [132,136), pending-used byte 136. Exact old K/H/W/logic/digest slots.
+// No path reads, crypto libraries, host hashing or integration.
+fn byte(at:i32) i32 {return std::bootstrap_workspace_read(at);}
+fn put(at:i32,value:i32) i32 {return std::bootstrap_workspace_write(at,value);}
+fn rem(v:i32,by:i32) i32 {return v-(v/by)*by;}
+
+// A signed i32 is a transport for an unsigned SHA word. Decode to two
+// nonnegative 16-bit halves before arithmetic; checked signed overflow
+// is never needed. For negatives, this subtracts the unsigned high bit.
+fn untop(x:i32) i32 {
+    return if x < 0 {x+2147483647+1} else {x};
+}
+fn low16(x:i32) i32 {return rem(untop(x),65536);}
+fn high16(x:i32) i32 {
+    return if x < 0 {32768+untop(x)/65536} else {x/65536};
+}
+fn word32(lo:i32,hi:i32) i32 {
+    return if hi >= 32768 {((hi-32768)*65536+lo)-2147483647-1}
+           else {hi*65536+lo};
+}
+fn plus32(a:i32,b:i32) i32 {
+    let low:i32=low16(a)+low16(b);
+    let carry:i32=if low >= 65536 {1} else {0};
+    let high:i32=high16(a)+high16(b)+carry;
+    return word32(rem(low,65536),rem(high,65536));
+}
+fn read_word(at:i32) i32 {
+    return word32(byte(at)+256*byte(at+1),byte(at+2)+256*byte(at+3));
+}
+fn write_word(at:i32,x:i32) i32 {
+    let lo:i32=low16(x);
+    let hi:i32=high16(x);
+    var status:i32=put(at,rem(lo,256));
+    status=put(at+1,lo/256);
+    status=put(at+2,rem(hi,256));
+    status=put(at+3,hi/256);
+    return status;
+}
+fn init_k() i32 {
+    var status:i32=0;
+    status=write_word(65536,word32(12184,17034)); // 428a2f98
+    status=write_word(65540,word32(17553,28983)); // 71374491
+    status=write_word(65544,word32(64463,46528)); // b5c0fbcf
+    status=write_word(65548,word32(56229,59829)); // e9b5dba5
+    status=write_word(65552,word32(49755,14678)); // 3956c25b
+    status=write_word(65556,word32(4593,23025)); // 59f111f1
+    status=write_word(65560,word32(33444,37439)); // 923f82a4
+    status=write_word(65564,word32(24277,43804)); // ab1c5ed5
+    status=write_word(65568,word32(43672,55303)); // d807aa98
+    status=write_word(65572,word32(23297,4739)); // 12835b01
+    status=write_word(65576,word32(34238,9265)); // 243185be
+    status=write_word(65580,word32(32195,21772)); // 550c7dc3
+    status=write_word(65584,word32(23924,29374)); // 72be5d74
+    status=write_word(65588,word32(45566,32990)); // 80deb1fe
+    status=write_word(65592,word32(1703,39900)); // 9bdc06a7
+    status=write_word(65596,word32(61812,49563)); // c19bf174
+    status=write_word(65600,word32(27073,58523)); // e49b69c1
+    status=write_word(65604,word32(18310,61374)); // efbe4786
+    status=write_word(65608,word32(40390,4033)); // 0fc19dc6
+    status=write_word(65612,word32(41420,9228)); // 240ca1cc
+    status=write_word(65616,word32(11375,11753)); // 2de92c6f
+    status=write_word(65620,word32(33962,19060)); // 4a7484aa
+    status=write_word(65624,word32(43484,23728)); // 5cb0a9dc
+    status=write_word(65628,word32(35034,30457)); // 76f988da
+    status=write_word(65632,word32(20818,38974)); // 983e5152
+    status=write_word(65636,word32(50797,43057)); // a831c66d
+    status=write_word(65640,word32(10184,45059)); // b00327c8
+    status=write_word(65644,word32(32711,48985)); // bf597fc7
+    status=write_word(65648,word32(3059,50912)); // c6e00bf3
+    status=write_word(65652,word32(37191,54695)); // d5a79147
+    status=write_word(65656,word32(25425,1738)); // 06ca6351
+    status=write_word(65660,word32(10599,5161)); // 14292967
+    status=write_word(65664,word32(2693,10167)); // 27b70a85
+    status=write_word(65668,word32(8504,11803)); // 2e1b2138
+    status=write_word(65672,word32(28156,19756)); // 4d2c6dfc
+    status=write_word(65676,word32(3347,21304)); // 53380d13
+    status=write_word(65680,word32(29524,25866)); // 650a7354
+    status=write_word(65684,word32(2747,30314)); // 766a0abb
+    status=write_word(65688,word32(51502,33218)); // 81c2c92e
+    status=write_word(65692,word32(11397,37490)); // 92722c85
+    status=write_word(65696,word32(59553,41663)); // a2bfe8a1
+    status=write_word(65700,word32(26187,43034)); // a81a664b
+    status=write_word(65704,word32(35696,49739)); // c24b8b70
+    status=write_word(65708,word32(20899,51052)); // c76c51a3
+    status=write_word(65712,word32(59417,53650)); // d192e819
+    status=write_word(65716,word32(1572,54937)); // d6990624
+    status=write_word(65720,word32(13701,62478)); // f40e3585
+    status=write_word(65724,word32(41072,4202)); // 106aa070
+    status=write_word(65728,word32(49430,6564)); // 19a4c116
+    status=write_word(65732,word32(27656,7735)); // 1e376c08
+    status=write_word(65736,word32(30540,10056)); // 2748774c
+    status=write_word(65740,word32(48309,13488)); // 34b0bcb5
+    status=write_word(65744,word32(3251,14620)); // 391c0cb3
+    status=write_word(65748,word32(43594,20184)); // 4ed8aa4a
+    status=write_word(65752,word32(51791,23452)); // 5b9cca4f
+    status=write_word(65756,word32(28659,26670)); // 682e6ff3
+    status=write_word(65760,word32(33518,29839)); // 748f82ee
+    status=write_word(65764,word32(25455,30885)); // 78a5636f
+    status=write_word(65768,word32(30740,33992)); // 84c87814
+    status=write_word(65772,word32(520,36039)); // 8cc70208
+    status=write_word(65776,word32(65530,37054)); // 90befffa
+    status=write_word(65780,word32(27883,42064)); // a4506ceb
+    status=write_word(65784,word32(41975,48889)); // bef9a3f7
+    status=write_word(65788,word32(30962,50801)); // c67178f2
+    return status;
+}
+fn reset_h() i32 {
+    var status:i32=0;
+    status=write_word(65792,word32(58983,27145)); // 6a09e667
+    status=write_word(65796,word32(44677,47975)); // bb67ae85
+    status=write_word(65800,word32(62322,15470)); // 3c6ef372
+    status=write_word(65804,word32(62778,42319)); // a54ff53a
+    status=write_word(65808,word32(21119,20750)); // 510e527f
+    status=write_word(65812,word32(26764,39685)); // 9b05688c
+    status=write_word(65816,word32(55723,8067)); // 1f83d9ab
+    status=write_word(65820,word32(52505,23520)); // 5be0cd19
+    return status;
+}
+
+// Build 16-by-16 tables with integer arithmetic in Laju. Entries are
+// nibble XOR and AND; neither table contains message-dependent results.
+fn make_nibbles() i32 {
+    var index:i32=0;
+    var x:i32=0;
+    var y:i32=0;
+    var xb:i32=0;
+    var yb:i32=0;
+    var i:i32=0;
+    var unit:i32=0;
+    var both:i32=0;
+    var either:i32=0;
+    var status:i32=0;
+    while index < 256 {
+        x=index/16;
+        y=rem(index,16);
+        both=0;
+        either=0;
+        unit=1;
+        i=0;
+        while i < 4 {
+            xb=rem(x,2);
+            yb=rem(y,2);
+            both=both+unit*xb*yb;
+            either=either+unit*rem(xb+yb,2);
+            x=x/2;
+            y=y/2;
+            unit=2*unit;
+            i=i+1;
+        }
+        status=put(66080+index,either);
+        status=put(66336+index,both);
+        index=index+1;
+    }
+    return status;
+}
+fn make_powers() i32 {
+    var i:i32=0;
+    var n:i32=1;
+    var status:i32=0;
+    while i <= 16 {
+        status=write_word(66592+4*i,n);
+        n=n+n;
+        i=i+1;
+    }
+    return status;
+}
+// A nonnegative packed first operand encodes the AND flag as +65536.
+fn logic16(left:i32,right:i32) i32 {
+    let table:i32=if left >= 65536 {66336} else {66080};
+    var x:i32=rem(left,65536);
+    var y:i32=right;
+    var i:i32=0;
+    var multiplier:i32=1;
+    var total:i32=0;
+    while i < 4 {
+        total=total+multiplier*byte(table+16*rem(x,16)+rem(y,16));
+        x=x/16;
+        y=y/16;
+        multiplier=16*multiplier;
+        i=i+1;
+    }
+    return total;
+}
+fn xor32(x:i32,y:i32) i32 {
+    return word32(logic16(low16(x),low16(y)),logic16(high16(x),high16(y)));
+}
+fn and32(x:i32,y:i32) i32 {
+    return word32(logic16(65536+low16(x),low16(y)),logic16(65536+high16(x),high16(y)));
+}
+fn rotate_right(x:i32,steps:i32) i32 {
+    let p:i32=read_word(66592+4*rem(steps,16));
+    let q:i32=65536/p;
+    let lo:i32=if steps >= 16 {high16(x)} else {low16(x)};
+    let hi:i32=if steps >= 16 {low16(x)} else {high16(x)};
+    return word32(lo/p+q*rem(hi,p),hi/p+q*rem(lo,p));
+}
+fn shift_right(x:i32,steps:i32) i32 {
+    let p:i32=read_word(66592+4*rem(steps,16));
+    let hi:i32=high16(x);
+    return if steps >= 16 {word32(hi/p,0)} else {
+        word32(low16(x)/p+(65536/p)*rem(hi,p),hi/p)
+    };
+}
+fn sigma_small0(x:i32) i32 {
+    return xor32(xor32(rotate_right(x,7),rotate_right(x,18)),shift_right(x,3));
+}
+fn sigma_small1(x:i32) i32 {
+    return xor32(xor32(rotate_right(x,17),rotate_right(x,19)),shift_right(x,10));
+}
+fn sigma_large0(x:i32) i32 {
+    return xor32(xor32(rotate_right(x,2),rotate_right(x,13)),rotate_right(x,22));
+}
+fn sigma_large1(x:i32) i32 {
+    return xor32(xor32(rotate_right(x,6),rotate_right(x,11)),rotate_right(x,25));
+}
+fn pending_word(pos:i32) i32 {
+    let hi:i32=byte(64+pos)*256+byte(65+pos);
+    let lo:i32=byte(66+pos)*256+byte(67+pos);
+    return word32(lo,hi);
+}
+fn schedule_pending() i32 {
+    var i:i32=0;
+    var status:i32=0;
+    var pos:i32=0;
+    while i < 16 {
+        status=write_word(65824+i*4,pending_word(i*4));
+        i=i+1;
+    }
+    while i < 64 {
+        pos=65824+i*4;
+        status=write_word(pos,plus32(
+            plus32(sigma_small1(read_word(pos-8)),read_word(pos-28)),
+            plus32(sigma_small0(read_word(pos-60)),read_word(pos-64))));
+        i=i+1;
+    }
+    return status;
+}
+fn compress() i32 {
+    var aa:i32=read_word(65792);
+    var bb:i32=read_word(65796);
+    var cc:i32=read_word(65800);
+    var dd:i32=read_word(65804);
+    var ee:i32=read_word(65808);
+    var ff:i32=read_word(65812);
+    var gg:i32=read_word(65816);
+    var hh:i32=read_word(65820);
+    var first:i32=0;
+    var second:i32=0;
+    var select:i32=0;
+    var majority:i32=0;
+    var i:i32=0;
+    var status:i32=0;
+    while i < 64 {
+        // Ch(e,f,g) = g XOR (e AND (f XOR g)).
+        // Maj(a,b,c) = (a AND b) XOR (c AND (a XOR b)).
+        select=xor32(gg,and32(ee,xor32(ff,gg)));
+        majority=xor32(and32(aa,bb),and32(cc,xor32(aa,bb)));
+        first=plus32(plus32(plus32(hh,sigma_large1(ee)),select),
+                     plus32(read_word(65536+i*4),read_word(65824+i*4)));
+        second=plus32(sigma_large0(aa),majority);
+        hh=gg;
+        gg=ff;
+        ff=ee;
+        ee=plus32(dd,first);
+        dd=cc;
+        cc=bb;
+        bb=aa;
+        aa=plus32(first,second);
+        i=i+1;
+    }
+    status=write_word(65792,plus32(read_word(65792),aa));
+    status=write_word(65796,plus32(read_word(65796),bb));
+    status=write_word(65800,plus32(read_word(65800),cc));
+    status=write_word(65804,plus32(read_word(65804),dd));
+    status=write_word(65808,plus32(read_word(65808),ee));
+    status=write_word(65812,plus32(read_word(65812),ff));
+    status=write_word(65816,plus32(read_word(65816),gg));
+    status=write_word(65820,plus32(read_word(65820),hh));
+    return status;
+}
+fn snapshot_digest() i32 {
+    var i:i32=0;
+    var at:i32=0;
+    var s:i32=0;
+    while i < 32 {
+        at=65792+(i/4)*4+3-rem(i,4);
+        s=put(66672+i,byte(at));
+        i=i+1;
+    }
+    return s;
+}
+fn block() i32 {
+    let s:i32=schedule_pending();
+    return if s == 0 {compress()} else {s};
+}
+fn poison(code:i32) i32 {
+    let s:i32=put(128,3);
+    return code;
+}
+fn stream_reset() i32 {
+    var status:i32=put(128,0);
+    status=init_k();
+    status=reset_h();
+    status=make_nibbles();
+    status=make_powers();
+    status=write_word(132,0);
+    status=put(136,0);
+    status=put(128,1);
+    return status;
+}
+fn state_ok(total:i32,used:i32) i32 {
+    return if total < 0 {0} else {
+        if total > 262144 {0} else {
+            if used > 63 {0} else {if rem(total,64) == used {1} else {0}}
+        }
+    };
+}
+fn absorb_ok(amount:i32,total:i32) i32 {
+    var used:i32=byte(136);
+    var i:i32=0;
+    var status:i32=0;
+    while i < amount {
+        status=put(64+used,byte(i));
+        used=used+1;
+        status=if used == 64 {block()} else {status};
+        used=if used == 64 {0} else {used};
+        i=if status == 0 {i+1} else {amount};
+    }
+    status=if status == 0 {write_word(132,total+amount)} else {status};
+    status=if status == 0 {put(136,used)} else {status};
+    return if status == 0 {0} else {poison(status)};
+}
+fn stream_absorb(amount:i32) i32 {
+    let total:i32=read_word(132);
+    let used:i32=byte(136);
+    return if byte(128) != 1 {poison(72)} else {
+        if state_ok(total,used) != 1 {poison(70)} else {
+            if amount < 0 {poison(65)} else {if amount > 64 {poison(65)} else {
+                if total > 262144-amount {poison(65)} else {absorb_ok(amount,total)}
+            }}
+        }
+    };
+}
+fn zero_tail(from:i32) i32 {
+    var i:i32=from;
+    var s:i32=0;
+    while i < 64 {
+        s=put(64+i,0);
+        i=i+1;
+    }
+    return s;
+}
+fn second_padding_block() i32 {
+    let s:i32=block();
+    return if s == 0 {zero_tail(0)} else {s};
+}
+fn write_bit_length(bits:i32) i32 {
+    // For 262144 bytes at most 0x200000 bits. Earlier five length bytes
+    // are guaranteed zero by zero_tail, including a second pad block.
+    var s:i32=put(125,bits/65536);
+    s=put(126,rem(bits/256,256));
+    s=put(127,rem(bits,256));
+    return s;
+}
+fn finish_ok(total:i32,used:i32) i32 {
+    var s:i32=put(64+used,128);
+    s=if s == 0 {zero_tail(used+1)} else {s};
+    s=if s == 0 {if used >= 56 {second_padding_block()} else {0}} else {s};
+    s=if s == 0 {write_bit_length(total*8)} else {s};
+    s=if s == 0 {block()} else {s};
+    s=if s == 0 {snapshot_digest()} else {s};
+    s=if s == 0 {put(128,2)} else {s};
+    return if s == 0 {0} else {poison(s)};
+}
+fn stream_finish(cap:i32) i32 {
+    let total:i32=read_word(132);
+    let used:i32=byte(136);
+    return if byte(128) != 1 {poison(72)} else {
+        if cap != 32 {poison(71)} else {
+            if state_ok(total,used) != 1 {poison(70)} else {finish_ok(total,used)}
+        }
+    };
+}
+fn fill_chunk() i32 {
+    var n:i32=0;
+    var c:i32=std::read_stdin_byte_buffered();
+    var s:i32=0;
+    while c >= 0 {
+        s=put(n,c);
+        n=n+1;
+        c=if n < 64 {std::read_stdin_byte_buffered()} else {0-3};
+    }
+    return if n == 64 {n} else {if c == (0-1) {n} else {0-74}};
+}
+fn emit_final() i32 {
+    var i:i32=0;
+    var s:i32=0;
+    while i < 32 {
+        s=if s == 0 {std::write_stdout_byte_buffered(byte(66672+i))} else {s};
+        i=i+1;
+    }
+    s=if s == 0 {std::flush_stdout()} else {s};
+    return if s == 0 {0} else {74};
+}
+fn publish_digest() i32 {
+    return if byte(128) == 2 {emit_final()} else {72};
+}
+fn main() i32 {
+    var s:i32=stream_reset();
+    var done:i32=if s == 0 {0} else {1};
+    var n:i32=0;
+    while done == 0 {
+        n=fill_chunk();
+        s=if n < 0 {poison(0-n)} else {stream_absorb(n)};
+        done=if s != 0 {1} else {if n < 64 {1} else {0}};
+    }
+    s=if s == 0 {stream_finish(32)} else {s};
+    return if s == 0 {publish_digest()} else {s};
+}
