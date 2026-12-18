@@ -1,0 +1,9 @@
+fn even(value: i32) i32 {
+    if value <= 0 { return 11; }
+    return odd(value - 1);
+}
+
+fn odd(value: i32) i32 {
+    if value <= 0 { return 42; }
+    return even(value - 1);
+}
