@@ -1,0 +1,8 @@
+fn diff(a:i32,b:i32)i32{return a - b;}
+fn main()i32{var i:i32=0;
+var sum:i32=0;
+let n:i32=4;
+let pivot:i32=2;
+while i < n {sum=if i < pivot { if diff(i,pivot) < -1 { sum + 6 } else { sum + 9 } } else { if i <= pivot { sum + 12 } else { sum + 15 } };
+i=i + 1;}
+return sum;}
