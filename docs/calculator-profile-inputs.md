@@ -5,13 +5,14 @@ the [dual-platform calculator proof](dual-platform-calculator-proof.md), plus
 the same 191-line application. It does not build a compiler, run a binary, or
 download a seed. No compiler implementation is copied here.
 
-Use a full clone containing the three pinned commits (a shallow or
-single-branch clone may not have them). From a checkout containing this
-recipe, run the block with a Linux shell, Git, standard text utilities
-and `sha256sum`. Git reads local objects, not the working tree for those
-three revisions: no network, Git hooks, target toolchain or checkout
-line-ending conversion is required. Use an absolute `TMPDIR` if overriding
-it. Eight hashes must report `OK` before using either profile.
+Use a full clone containing the four pinned commits (a shallow or
+single-branch clone may not have them). Run the block with a Linux
+shell, Git, standard text utilities and `sha256sum`. Every input, including
+the Windows entry and the expected checksum list, comes from a local
+[Git blob](https://git-scm.com/docs/git-cat-file), not the working tree.
+Local edits or checkout line endings therefore cannot change the assembled
+bytes. No network, Git hooks or target toolchain are required. Use an
+absolute `TMPDIR` if overriding it. All eight hashes must report `OK`.
 
 ```sh
 (
@@ -21,7 +22,8 @@ export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
 linux=3cf259d98b3ecdc274068739521e0242530ca0a2
 win=e6192355773201e763c248fb23b926312f3c3b28
 app=5caa433812ee3b0dcbfc38d137206169fdfcd8a8
-for ref in "$linux" "$win" "$app"; do
+profile=f66e0e38d9909455818e2b73594c7ffafed950a5
+for ref in "$linux" "$win" "$app" "$profile"; do
     git -C "$repo" cat-file -e "$ref^{commit}"
 done
 
@@ -29,7 +31,7 @@ done
 out=$(mktemp -d "${TMPDIR:-/tmp}/laju-profile.XXXXXXXX")
 cd "$out"
 ok=no
-trap 'if [ "$ok" != yes ]; then rm -f -- calculator.laju linux-profile.laju win-core.laju win-writer.laju win-literal.laju win-computed.laju win-unadapted.laju windows-profile.laju; fi' EXIT
+trap 'if [ "$ok" != yes ]; then rm -f -- calculator.laju linux-profile.laju win-core.laju win-writer.laju win-literal.laju win-computed.laju win-unadapted.laju windows-profile.laju sources.sha256; fi' EXIT
 blob() { git -C "$repo" cat-file blob "$1"; }
 blob "$app:examples/calculator.laju" > calculator.laju
 blob "$linux:bootstrap/stage0.laju" > linux-profile.laju
@@ -45,9 +47,10 @@ test "$(grep -c '^pub fn compile_standalone(' win-unadapted.laju)" -eq 1
 {
     sed 's/^pub fn compile_standalone(/pub fn compile_standalone_elf(/' win-unadapted.laju
     printf '\n'
-    cat "$repo/bootstrap/profile-inputs/windows-entry.laju"
+    blob "$profile:bootstrap/profile-inputs/windows-entry.laju"
 } > windows-profile.laju
-sha256sum --check "$repo/bootstrap/profile-inputs/sources.sha256" || exit 1
+blob "$profile:bootstrap/profile-inputs/sources.sha256" > sources.sha256
+sha256sum --check sources.sha256 || exit 1
 ok=yes
 printf 'Verified source directory: %s\n' "$out"
 )
@@ -56,7 +59,7 @@ printf 'Verified source directory: %s\n' "$out"
 `linux-profile.laju` is the exact Linux ELF compiler core, 50,622 bytes.
 `windows-profile.laju` is the 111,932-byte Windows PE target core. Its
 four source blobs also remain available individually in the output
-directory. The one target-specific source transformation renames the ELF
+directory, along with the pinned checksum list for rechecking. The one target-specific source transformation renames the ELF
 entry declaration and appends a Laju function that selects the computed PE
 emitter. The source-only entry wrapper does **not** implement the native
 Windows file adapter. This recipe pins a canonical combined source; it does not
