@@ -1,0 +1,152 @@
+// Experimental x86_64 Android-compatible ELF64 relocatable object.
+// Single public no-argument laju_value returning a signed i32 decimal.
+// Derived parser from pinned public ARM profile f0466156, unchanged there.
+// This object must be linked; it is not an APK, ET_EXEC, or a toolchain.
+struct X64Source { at: usize, number: i32 }
+
+fn x_space(c: u8) bool {
+    return c == 32 || c == 9 || c == 10 || c == 13;
+}
+
+fn x_lead(c: u8) bool {
+    return c >= 97 && c <= 122;
+}
+
+fn x_tail(c: u8) bool {
+    return x_lead(c) || c == 95 || (c >= 48 && c <= 57);
+}
+
+fn x_skip(source: &[u8], cursor: &mut X64Source) {
+    while cursor.at < source.len {
+        if !x_space(source[cursor.at]) { return; }
+        cursor.at = cursor.at + 1;
+    }
+}
+
+fn x_keyword(source: &[u8], cursor: &mut X64Source, word: &[u8]) bool {
+    x_skip(source, cursor);
+    if word.len > source.len - cursor.at { return false; }
+    var i: usize = 0;
+    while i < word.len {
+        if source[cursor.at + i] != word[i] { return false; }
+        i = i + 1;
+    }
+    let after: usize = cursor.at + word.len;
+    if after < source.len && x_tail(source[after]) { return false; }
+    cursor.at = after;
+    return true;
+}
+
+fn x_punct(source: &[u8], cursor: &mut X64Source, byte: u8) bool {
+    x_skip(source, cursor);
+    if cursor.at == source.len || source[cursor.at] != byte { return false; }
+    cursor.at = cursor.at + 1;
+    return true;
+}
+
+fn x_digit(c: u8) bool {
+    return c >= 48 && c <= 57;
+}
+
+fn x_number(source: &[u8], cursor: &mut X64Source) bool {
+    x_skip(source, cursor);
+    if cursor.at == source.len { return false; }
+    let first: u8 = source[cursor.at];
+    var negative: i32 = 0;
+    var limit: i32 = 0 - 2147483647;
+    if first == 45 {
+        negative = 1;
+        cursor.at = cursor.at + 1;
+        limit = (0 - 2147483647 - 1);
+    }
+    var value: i32 = 0;
+    var digits: usize = 0;
+    while cursor.at < source.len && x_digit(source[cursor.at]) {
+        let c: u8 = source[cursor.at];
+        digits = digits + 1;
+        if digits > 10 || value < limit / 10 { return false; }
+        value = value * 10;
+        let digit: i32 = (c as i32) - 48;
+        if value < limit + digit { return false; }
+        value = value - digit;
+        cursor.at = cursor.at + 1;
+    }
+    if digits == 0 { return false; }
+    cursor.number = value;
+    if negative == 0 { cursor.number = 0 - value; }
+    return true;
+}
+
+fn x_parse(source: &[u8], cursor: &mut X64Source) bool {
+    if source.len == 0 || source.len > 512 { return false; }
+    if !x_keyword(source,cursor,"pub") || !x_keyword(source,cursor,"fn")
+        || !x_keyword(source,cursor,"laju_value"){return false;}
+    if !x_punct(source,cursor,40)||!x_punct(source,cursor,41)
+        ||!x_keyword(source,cursor,"i32")||!x_punct(source,cursor,123)
+        ||!x_keyword(source,cursor,"return")||!x_number(source,cursor){return false;}
+    if !x_punct(source,cursor,59)||!x_punct(source,cursor,125){return false;}
+    x_skip(source,cursor);
+    return cursor.at == source.len;
+}
+
+fn x_put32(out: &mut [u8], at: usize, word: u32) {
+    out[at] = (word & 255) as u8;
+    out[at+1] = ((word >> 8) & 255) as u8;
+    out[at+2] = ((word >> 16) & 255) as u8;
+    out[at+3] = (word >> 24) as u8;
+}
+
+fn x_name(out: &mut [u8], at: usize, name: &[u8]) {
+    var i: usize = 0;
+    while i < name.len {out[at+i] = name[i]; i = i+1;}
+}
+
+fn x_section(out: &mut [u8], at: usize, name: u32, kind: u32, start: u32, size: u32, align: u32) {
+    x_put32(out,at,name);
+    x_put32(out,at+4,kind);
+    x_put32(out,at+24,start);
+    x_put32(out,at+32,size);
+    x_put32(out,at+48,align);
+}
+
+fn x_literal(out: &mut [u8], number: i32) {
+    var wide: i64 = number as i64;
+    if wide < 0 {wide = wide+4294967296;}
+    // MOV EAX, imm32; RET. No arguments, absolute addresses or relocations.
+    out[64]=184; x_put32(out,65,wide as u32); out[69]=195;
+}
+
+// Source, scratch and output must be disjoint. Scratch is unused. No
+// output writes happen on rejection. Larger outputs retain the tail.
+pub fn compile_standalone(source: &[u8], scratch: &mut [u8], out: &mut [u8]) i32 {
+    if out.len<592{return -1;}
+    var plan: X64Source=X64Source{at:0,number:0};
+    if !x_parse(source,&mut plan){return -1;}
+    var i:usize=0;
+    while i<592{out[i]=0;i=i+1;}
+
+    // ELF64 LSB SYSV, ET_REL, EM_X86_64, no program headers or entry point.
+    out[0]=127; x_name(out,1,"ELF");
+    out[4]=2; out[5]=1; out[6]=1;out[16]=1;out[18]=62;out[20]=1;
+    x_put32(out,40,208);
+    out[52]=64;out[58]=64;out[60]=6;out[62]=4;
+    x_literal(out,plan.number);
+
+    // Symbols: undefined zero, local section, global default-visible FUNC.
+    // X86 has no AArch64 mapping symbol. st_value=0 means .text start.
+    out[100]=3;out[102]=1;
+    out[120]=1;out[124]=18;out[126]=1;out[136]=6;
+    x_name(out,145,"laju_value");
+    x_name(out,157,".text");x_name(out,163,".symtab");
+    x_name(out,171,".strtab");x_name(out,179,".shstrtab");
+    x_name(out,189,".note.GNU-stack");
+
+    // Section headers: NULL, executable read-only text, symbols, strings,
+    // section strings, then empty non-executable GNU stack marker.
+    x_section(out,272,1,1,64,6,16);out[280]=6;
+    x_section(out,336,7,2,72,72,8);out[376]=3;out[380]=2;out[392]=24;
+    x_section(out,400,15,3,144,12,1);
+    x_section(out,464,23,3,156,49,1);
+    x_section(out,528,33,1,208,0,1);
+    return 592;
+}
