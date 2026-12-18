@@ -1,0 +1,57 @@
+# Experimental Stage0 declaration pass
+
+This is a read-only analysis of an immutable source snapshot, with
+a transactional output tape. It is **not** the compiler's body parser,
+a type checker for expressions or statements, a code generator, or a
+self-hosting result. It does not change the frozen Stage0 source or
+the seed.
+
+The lexer yields one bounded event at a time. The pass recognizes
+scalar fields, record and byte-slice reference parameters, optional
+function return types, and visibility. Record declarations appear
+before functions. Duplicate global names and duplicate fields or
+parameters are rejected. Primitive type names cannot name a record. Function interiors are lexed and their
+braces, parentheses and brackets checked for balance; contents remain
+opaque. No body is parsed or lowered to instructions. Current caps:
+64 KiB of source, 128 top-level declarations, 32 children per
+declaration, 128-byte names, and nested function delimiters to depth
+64 including the outer braces. Scratch may be changed on error;
+output is not written unless the entire stream is accepted and fits.
+
+## Tape layout
+
+`LDT1` followed by a little-endian u32 declaration count. Each
+declaration uses eight little-endian u32 words: kind (1 record, 2
+function), name offset and length, source start, opening brace
+offset, exclusive declaration end, child count, and return type (0
+for none) plus bit 8 for public functions. Each child uses four u32
+words: name offset, name length, type tag, and source type offset.
+Primitive tags are `u8=1`, `i32=2`, `u32=3`, `usize=4`, `bool=5`.
+Byte-slice references are 6 read-only or 7 mutable. Record reference
+tags start at 16, with two tags per preceding record in source order
+(read-only first). The source, scratch and output must be disjoint.
+The tape is experimental and not a public ABI.
+
+## Evidence and next gate
+
+Two Linux builds of the experimental pass returned the same bytes
+for the exact 50,622-byte historical canonical Stage0 source pinned in
+commit `3cf259d98b3ecdc274068739521e0242530ca0a2`. The source SHA-256
+starts `302be15f48df4662`. Its 5,000-byte tape has two record definitions
+and 60 function headers; the sole public function is
+`compile_standalone`. There is no program `main`. An independent
+lexical span oracle matched the metadata. Another 194 valid bounded
+fixtures and 634 malformed or truncated inputs were checked, and
+14 direct native ABI cases verified exact output boundaries.
+
+Next, use the types and spans to lower an unchanged canonical function
+from the same accepted source. Other required work includes typed
+record layout, forward-call IDs and fixups, recursive call graphs, and
+an exported compiler module plus real byte transport. Independently
+qualify the normal bootstrap artifacts and compare repeat builds from
+pinned inputs. The tape is not a compiler binary, a reproducible
+Stage1 result, or a provenance attestation.
+
+See [LLVM's separation of lexical analysis, parsing and code generation](https://llvm.org/docs/tutorial/MyFirstLanguageFrontend/index.html),
+[Reproducible Builds](https://reproducible-builds.org/docs/definition/)
+and [SLSA Build provenance](https://slsa.dev/spec/v1.2/build-provenance).

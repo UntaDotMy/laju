@@ -1,0 +1,6 @@
+struct u8 {
+    value: u8,
+}
+
+fn borrow(value: &u8) {
+}

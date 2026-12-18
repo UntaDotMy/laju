@@ -1,0 +1,11 @@
+struct Buffer {
+    cursor: usize,
+    done: bool,
+}
+
+pub fn peek(source: &[u8], buffer: &Buffer) u8 {
+    if buffer.cursor == source.len {
+        return 0;
+    }
+    return source[buffer.cursor];
+}
