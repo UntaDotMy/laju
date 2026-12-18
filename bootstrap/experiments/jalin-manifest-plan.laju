@@ -1,0 +1,345 @@
+// Experimental Jalin manifest parser, in plain Laju scalar/bootstrap grammar.
+// Source [0,4096), roles/spans [4096,4124), lexer constants [4608,4683),
+// staged canonical output [8192,9086). No host paths, SHA or registry API.
+fn b(at:i32) i32 { return std::bootstrap_workspace_read(at); }
+fn put(at:i32, value:i32) i32 { return std::bootstrap_workspace_write(at,value); }
+fn rem(v:i32, by:i32) i32 { return v - (v / by) * by; }
+fn word_set(at:i32, value:i32) i32 {
+    var i:i32 = 0;
+    var x:i32 = value;
+    var s:i32 = 0;
+    while i < 4 {
+        s = put(at+i,rem(x,256));
+        x = x/256;
+        i = i+1;
+    }
+    return s;
+}
+fn word_get(at:i32) i32 {
+    return b(at)+256*b(at+1)+65536*b(at+2)+16777216*b(at+3);
+}
+fn span(lo:i32, hi:i32) i32 { return 8192*lo+(hi-lo); }
+fn start(s:i32) i32 { return s/8192; }
+fn width(s:i32) i32 { return rem(s,8192); }
+fn compare(a:i32, z:i32) i32 {
+    let aw:i32 = width(a);
+    let zw:i32 = width(z);
+    let ast:i32 = start(a);
+    let zst:i32 = start(z);
+    let n:i32 = if aw < zw { aw } else { zw };
+    var i:i32 = 0;
+    var result:i32 = 0;
+    while i < n {
+        result = b(ast+i)-b(zst+i);
+        i = if result == 0 { i+1 } else { n };
+    }
+    return if result == 0 { aw-zw } else { result };
+}
+fn alpha(c:i32) i32 {
+    return if c < 65 { 0 } else { if c <= 90 { 1 } else {
+        if c < 97 { 0 } else { if c <= 122 { 1 } else { 0 } }
+    }};
+}
+fn identifier_head(c:i32) i32 { return if c == 95 { 1 } else { alpha(c) }; }
+fn ident_byte(c:i32) i32 {
+    return if c < 48 { 0 } else { if c <= 57 { 1 } else { identifier_head(c) } };
+}
+fn value_byte(c:i32) i32 {
+    return if c == 45 { 1 } else { if c == 46 { 1 } else {
+        if c == 47 { 1 } else { ident_byte(c) }
+    }};
+}
+fn hspace(c:i32) i32 { return if c == 32 { 1 } else { if c == 9 { 1 } else { 0 } }; }
+fn allowed_byte(c:i32) i32 {
+    return if c == 9 { 1 } else { if c == 10 { 1 } else { if c == 13 { 1 } else {
+        if c < 32 { 0 } else { if c <= 126 { 1 } else { 0 } }
+    }}};
+}
+fn seed_text() i32 {
+    // [package], [dependencies], name, root, .laju, root , dependency .
+    var s:i32 = put(4608,91);
+    s=put(4609,112);s=put(4610,97);s=put(4611,99);s=put(4612,107);
+    s=put(4613,97);s=put(4614,103);s=put(4615,101);s=put(4616,93);
+    s=put(4620,91);s=put(4621,100);s=put(4622,101);s=put(4623,112);
+    s=put(4624,101);s=put(4625,110);s=put(4626,100);s=put(4627,101);
+    s=put(4628,110);s=put(4629,99);s=put(4630,105);s=put(4631,101);s=put(4632,115);s=put(4633,93);
+    s=put(4640,110);s=put(4641,97);s=put(4642,109);s=put(4643,101);
+    s=put(4648,114);s=put(4649,111);s=put(4650,111);s=put(4651,116);
+    s=put(4656,46);s=put(4657,108);s=put(4658,97);s=put(4659,106);s=put(4660,117);
+    s=put(4664,114);s=put(4665,111);s=put(4666,111);s=put(4667,116);s=put(4668,32);
+    s=put(4672,100);s=put(4673,101);s=put(4674,112);s=put(4675,101);
+    s=put(4676,110);s=put(4677,100);s=put(4678,101);s=put(4679,110);
+    s=put(4680,99);s=put(4681,121);s=put(4682,32);
+    return s;
+}
+fn collect() i32 {
+    var n:i32 = 0;
+    var c:i32 = std::read_stdin_byte_buffered();
+    var status:i32 = 0;
+    while c >= 0 {
+        status = if n >= 4096 {65} else {put(n,c)};
+        n = if status == 0 {n+1} else {n};
+        c = if status == 0 {std::read_stdin_byte_buffered()} else {0-3};
+    }
+    return if status != 0 {0-status} else {if c == (0-1) {n} else {0-74}};
+}
+fn validate_bytes(n:i32) i32 {
+    var i:i32 = 0;
+    var c:i32 = 0;
+    var prev:i32 = 0;
+    var status:i32 = 0;
+    while i < n {
+        c=b(i);
+        status = if allowed_byte(c) == 0 {65} else {
+            if prev == 13 {if c == 10 {0} else {65}} else {0}
+        };
+        prev=c;
+        i=if status == 0 {i+1} else {n};
+    }
+    return if status != 0 {status} else {if prev == 13 {65} else {0}};
+}
+fn skip(p:i32, end:i32) i32 {
+    var i:i32 = p;
+    var on:i32 = if p < end { hspace(b(p)) } else { 0 };
+    while on == 1 {
+        i = i+1;
+        on = if i < end { hspace(b(i)) } else { 0 };
+    }
+    return i;
+}
+fn rtrim(begin:i32, end:i32) i32 {
+    var i:i32 = end;
+    var on:i32 = if i > begin { hspace(b(i-1)) } else { 0 };
+    while on == 1 {
+        i = i-1;
+        on = if i > begin { hspace(b(i-1)) } else { 0 };
+    }
+    return i;
+}
+fn find_lf(p:i32,end:i32) i32 {
+    var i:i32 = p;
+    var on:i32 = if i < end { if b(i) == 10 {0} else {1} } else {0};
+    while on == 1 {
+        i = i+1;
+        on = if i < end { if b(i) == 10 {0} else {1} } else {0};
+    }
+    return i;
+}
+fn find_comment(p:i32,end:i32) i32 {
+    var i:i32 = p;
+    var on:i32 = if i < end { if b(i) == 35 {0} else {1} } else {0};
+    while on == 1 {
+        i = i+1;
+        on = if i < end { if b(i) == 35 {0} else {1} } else {0};
+    }
+    return i;
+}
+fn find_key_end(p:i32,end:i32) i32 {
+    var i:i32 = p;
+    var on:i32 = if i < end { identifier_head(b(i)) } else {0};
+    while on == 1 {
+        i = i+1;
+        on = if i < end { ident_byte(b(i)) } else {0};
+    }
+    return i;
+}
+fn find_value_end(p:i32,end:i32) i32 {
+    var i:i32 = p;
+    var on:i32 = if i < end { value_byte(b(i)) } else {0};
+    while on == 1 {
+        i = i+1;
+        on = if i < end { value_byte(b(i)) } else {0};
+    }
+    return i;
+}
+fn package_value(key:i32,value:i32) i32 {
+    let slot:i32 = if compare(key,span(4640,4644)) == 0 {4100} else {
+        if compare(key,span(4648,4652)) == 0 {4104} else {0}
+    };
+    return if slot == 0 {65} else { if word_get(slot) != 0 {65} else { word_set(slot,value) } };
+}
+fn store_dep(next:i32,key:i32) i32 {
+    var s:i32 = word_set(4108+next*8,key);
+    s=put(4099,next+1);
+    return s;
+}
+fn dependency_value(key:i32,value:i32) i32 {
+    let n:i32 = b(4099);
+    let dupe:i32 = if n == 1 { if compare(word_get(4108),key) == 0 {1} else {0} } else {0};
+    var s:i32 = if n == 2 {65} else { if dupe == 1 {65} else { store_dep(n,key) } };
+    s = if s == 0 {word_set(4112+n*8,value)} else {s};
+    return s;
+}
+fn assignment(begin:i32,end:i32) i32 {
+    let key_end:i32 = find_key_end(begin,end);
+    let eq:i32 = skip(key_end,end);
+    let quote:i32 = if eq < end { if b(eq) == 61 { skip(eq+1,end) } else { end } } else { end };
+    let head:i32 = if quote < end { if b(quote) == 34 {quote+1} else {end} } else {end};
+    let tail:i32 = find_value_end(head,end);
+    let good:i32 = if key_end <= begin {0} else {if key_end-begin > 32 {0} else {
+        if tail <= head {0} else {if tail >= end {0} else {
+            if b(tail) != 34 {0} else {if skip(tail+1,end) != end {0} else {1}}
+        }}
+    }};
+    return if good == 0 {65} else {
+        if b(4096) == 1 { package_value(span(begin,key_end),span(head,tail)) } else {
+            if b(4096) == 2 { dependency_value(span(begin,key_end),span(head,tail)) } else {65}
+        }
+    };
+}
+fn section(kind:i32) i32 {
+    let seen:i32 = b(4096+kind);
+    var s:i32 = if seen == 0 {put(4096+kind,1)} else {65};
+    s = if s == 0 {put(4096,kind)} else {s};
+    return s;
+}
+fn line(p:i32,end:i32) i32 {
+    let nocr:i32 = if end > p {if b(end-1) == 13 {end-1} else {end}} else {end};
+    let first:i32 = skip(p,nocr);
+    let last:i32 = rtrim(first,find_comment(first,nocr));
+    let token:i32 = span(first,last);
+    return if first == last {0} else {
+        if compare(token,span(4608,4617)) == 0 {section(1)} else {
+            if compare(token,span(4620,4634)) == 0 {section(2)} else {assignment(first,last)}
+        }
+    };
+}
+fn clear_metadata() i32 {
+    var s:i32=word_set(4096,0);
+    s=word_set(4100,0);s=word_set(4104,0);
+    s=word_set(4108,0);s=word_set(4112,0);
+    s=word_set(4116,0);s=word_set(4120,0);
+    return s;
+}
+fn inventory(n:i32) i32 {
+    var s:i32 = clear_metadata();
+    var p:i32 = 0;
+    var end:i32 = 0;
+    s=seed_text();
+    while p < n {
+        end = find_lf(p,n);
+        s = line(p,end);
+        p = if s == 0 {end+1} else {n};
+    }
+    return s;
+}
+fn valid_name(m:i32) i32 {
+    let st:i32 = start(m);
+    let w:i32 = width(m);
+    return if w == 0 {0} else {if w > 32 {0} else {
+        if find_key_end(st,st+w) == st+w {1} else {0}
+    }};
+}
+fn correct_path(m:i32) i32 {
+    let n:i32 = width(m);
+    let from:i32 = start(m);
+    let end:i32 = from+n;
+    var i:i32 = from;
+    var parts:i32 = 1;
+    var depth:i32 = 0;
+    var c:i32 = 0;
+    var s:i32 = if n > 255 {65} else {0};
+    i = if s == 0 { i } else { end };
+    while i < end {
+        c=b(i);
+        s = if c == 47 {
+            if depth == 0 {65} else {if parts >= 8 {65} else {0}}
+        } else {
+            if depth == 0 {if ident_byte(c) == 0 {65} else {0}} else {
+                if depth >= 64 {65} else {if value_byte(c) == 0 {65} else {0}}
+            }
+        };
+        parts = if c == 47 {parts+1} else {parts};
+        depth = if c == 47 {0} else {depth+1};
+        i = if s == 0 {i+1} else {end};
+    }
+    return if s != 0 {0} else {if depth <= 5 {0} else {
+        if compare(span(end-5,end),span(4656,4661)) == 0 {1} else {0}
+    }};
+}
+fn valid_roles() i32 {
+    let package_name:i32=word_get(4100);
+    let root_path:i32=word_get(4104);
+    let a:i32=word_get(4108);
+    let ax:i32=word_get(4112);
+    let z:i32=word_get(4116);
+    let zx:i32=word_get(4120);
+    var s:i32 = if b(4097) != 1 {65} else {if b(4098) != 1 {65} else {
+        if b(4099) != 2 {65} else {if root_path == 0 {65} else {
+            if valid_name(package_name) != 1 {65} else {
+                if compare(package_name,a) == 0 {65} else {if compare(package_name,z) == 0 {65} else {0}}
+            }
+        }}
+    }};
+    s = if s != 0 {s} else {
+        if compare(root_path,ax) == 0 {66} else { if compare(root_path,zx) == 0 {66} else {
+            if compare(ax,zx) == 0 {66} else {0}
+        }}
+    };
+    return if s != 0 {s} else {
+        if correct_path(root_path) != 1 {65} else {
+            if correct_path(ax) != 1 {65} else { if correct_path(zx) != 1 {65} else {0}}
+        }
+    };
+}
+fn copy(out:i32,m:i32) i32 {
+    let src:i32 = start(m);
+    let n:i32 = width(m);
+    var i:i32=0;
+    var s:i32=0;
+    while i < n {
+        s=put(out+i,b(src+i));
+        i=i+1;
+    }
+    return out+i;
+}
+fn row(out:i32,slot:i32) i32 {
+    let text:i32 = if slot == 4100 {span(4664,4669)} else {span(4672,4683)};
+    var cur:i32 = copy(out,text);
+    var status:i32 = 0;
+    cur=copy(cur,word_get(slot));
+    status=put(cur,32);
+    cur=copy(cur+1,word_get(slot+4));
+    status=put(cur,10);
+    return cur+1;
+}
+fn normalized_size() i32 {
+    return 33+width(word_get(4100))+width(word_get(4104))+width(word_get(4108))+
+        width(word_get(4112))+width(word_get(4116))+width(word_get(4120));
+}
+fn render() i32 {
+    let first:i32 = if compare(word_get(4108),word_get(4116)) < 0 {4108} else {4116};
+    let last:i32 = if first == 4108 {4116} else {4108};
+    var p:i32=row(8192,4100);
+    p=row(p,first);
+    p=row(p,last);
+    return p-8192;
+}
+fn plan(source_len:i32,out_cap:i32) i32 {
+    var status:i32 = if source_len < 0 {65} else {
+        if source_len > 4096 {65} else {validate_bytes(source_len)}
+    };
+    var bytes:i32 = 0;
+    status = if status == 0 {inventory(source_len)} else {status};
+    status = if status == 0 {valid_roles()} else {status};
+    bytes = if status == 0 {normalized_size()} else {0};
+    status = if status != 0 {status} else {
+        if out_cap < bytes {71} else {if out_cap > 894 {71} else {0}}
+    };
+    return if status == 0 { render() } else {0-status};
+}
+fn publish_output(n:i32) i32 {
+    var i:i32=0;
+    var s:i32=0;
+    while i < n {
+        s = if s == 0 { std::write_stdout_byte_buffered(b(8192+i)) } else {s};
+        i=i+1;
+    }
+    s = if s == 0 {std::flush_stdout()} else {s};
+    return if s == 0 {0} else {74};
+}
+fn main() i32 {
+    let n:i32=collect();
+    let plan_bytes:i32=if n < 0 {n} else {plan(n,894)};
+    return if plan_bytes < 0 {0-plan_bytes} else {publish_output(plan_bytes)};
+}
