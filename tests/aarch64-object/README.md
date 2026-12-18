@@ -20,3 +20,10 @@ Valid output is a 624-byte AArch64 ELF relocatable file. Expect
 other effects. The invalid signature must return 65 with no bytes in
 this private profile harness. The profile neither links nor runs the
 object. See the [architecture proof and its boundaries](../../docs/aarch64-object-smoke.md).
+
+The same reviewed fixtures can be passed to the experimental
+`compile_ios_object` entry through an approved private development
+harness. Run `llvm-objdump --macho --private-headers --syms` on its
+output and independently check the device platform, function symbol,
+and exact AArch64 instructions. The [iOS experiment](../../docs/ios-object-smoke.md)
+does not change the normal ELF profile or qualify an iOS app.

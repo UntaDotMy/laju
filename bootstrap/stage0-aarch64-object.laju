@@ -1,4 +1,4 @@
-// Experimental source-to-ELF64 AArch64 relocatable object.
+// Experimental AArch64 relocatable objects: ELF64 and iOS-device Mach-O.
 // Single public no-arg function named laju_value, with a signed i32 literal.
 // This is not the normal compiler or a standalone/mobile executable.
 struct ArmSource { at: usize, number: i32 }
@@ -108,13 +108,13 @@ fn a_section(out: &mut [u8], at: usize, name: u32, kind: u32, start: u32, size: 
     a_put32(out,at+48,align);
 }
 
-fn a_literal(out: &mut [u8], number: i32) {
+fn a_literal(out: &mut [u8], at: usize, number: i32) {
     var wide: i64 = number as i64;
     if wide < 0 {wide = wide+4294967296;}
     let bits: u32 = wide as u32;
-    a_put32(out,64,0x52800000|((bits&65535)<<5)); // movz w0,low
-    a_put32(out,68,0x72A00000|(((bits>>16)&65535)<<5)); // movk w0,high,lsl #16
-    a_put32(out,72,0xD65F03C0); // ret
+    a_put32(out,at,0x52800000|((bits&65535)<<5)); // movz w0,low
+    a_put32(out,at+4,0x72A00000|(((bits>>16)&65535)<<5)); // movk w0,high,lsl #16
+    a_put32(out,at+8,0xD65F03C0); // ret
 }
 
 // A source snapshot, scratch and output must be disjoint. Only commit
@@ -132,7 +132,7 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], out: &mut [u8]) i32
     a_put32(out,40,240);
     out[52]=64; out[58]=64; out[60]=6; out[62]=4;
 
-    a_literal(out,plan.number);
+    a_literal(out,64,plan.number);
 
     // Symbol table: undefined, .text section, code mapping, global FUNC.
     out[108]=3; out[110]=1;
@@ -150,4 +150,40 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], out: &mut [u8]) i32
     a_section(out,496,23,3,191,49,1);
     a_section(out,560,33,1,240,0,1);
     return 624;
+}
+
+// Separate experiment: a relocatable iOS *device* object, never a
+// simulator, macOS binary, app bundle, or signing implementation.
+pub fn compile_ios_object(source: &[u8], scratch: &mut [u8], out: &mut [u8]) i32 {
+    if out.len < 360 {return -1;}
+    var plan: ArmSource = ArmSource {at: 0, number: 0};
+    if !a_parse(source,&mut plan){return -1;}
+    var i: usize = 0;
+    while i < 360 {out[i]=0;i=i+1;}
+
+    a_put32(out,0,0xFEEDFACF);   // MH_MAGIC_64
+    a_put32(out,4,0x0100000C);   // CPU_TYPE_ARM64, CPU_SUBTYPE_ARM64_ALL
+    a_put32(out,12,1);           // MH_OBJECT
+    a_put32(out,16,4);a_put32(out,20,280);
+    a_put32(out,24,0x2000);      // MH_SUBSECTIONS_VIA_SYMBOLS
+
+    a_put32(out,32,0x19);a_put32(out,36,152); // LC_SEGMENT_64 plus one section
+    a_put32(out,64,12);a_put32(out,72,312);a_put32(out,80,12);
+    a_put32(out,88,5);a_put32(out,92,5);a_put32(out,96,1);
+    a_name(out,104,"__text");a_name(out,120,"__TEXT");
+    a_put32(out,144,12);a_put32(out,152,312);a_put32(out,156,2);
+    a_put32(out,168,0x80000400); // pure code, no relocations
+
+    a_put32(out,184,0x32);a_put32(out,188,24); // LC_BUILD_VERSION
+    a_put32(out,192,2);a_put32(out,196,0x000F0000); // iOS device 15.0 min
+    a_put32(out,208,2);a_put32(out,212,24); // LC_SYMTAB
+    a_put32(out,216,328);a_put32(out,220,1);
+    a_put32(out,224,344);a_put32(out,228,16);
+    a_put32(out,232,0xB);a_put32(out,236,80); // LC_DYSYMTAB
+    a_put32(out,252,1);a_put32(out,256,1); // one external defined, no undefined
+
+    a_literal(out,312,plan.number);
+    a_put32(out,328,1);out[332]=15;out[333]=1; // N_SECT | N_EXT
+    a_name(out,345,"_laju_value");
+    return 360;
 }
