@@ -1,0 +1,44 @@
+// Test witness: P/W byte selects policy; path follows. Four native results:
+// validated path status, root information, first and second component span.
+fn pd_emit(raw:i32) i32 {
+    var x:i32=if raw>=0 {raw*2} else {(0-raw)*2-1};
+    var s:i32=0;
+    var low:i32=0;
+    var i:i32=0;
+    while i<4 {
+        low=x-(x/256)*256;
+        s=if s==0 {std::write_stdout_byte_buffered(low)} else {s};
+        i=i+1;
+        x=x/256;
+    }
+    return s;
+}
+fn main() i32 {
+    let mode:i32=std::read_stdin_byte_buffered();
+    var n:i32=0;
+    var b:i32=if mode==80 {std::read_stdin_byte_buffered()} else {if mode==87 {std::read_stdin_byte_buffered()} else {0-3}};
+    var s:i32=0;
+    var r:i32=0;
+    var at:i32=0;
+    var item:i32=0;
+    var k:i32=0;
+    var used:i32=0;
+    var second:i32=0;
+    while b>=0 {
+        s=if n==4096 {66} else {std::bootstrap_workspace_write(n,b)};
+        n=if s==0 {n+1} else {n};
+        b=if s==0 {std::read_stdin_byte_buffered()} else {0-3};
+    }
+    r=if b==(0-1) {if mode==80 {path_posix_validate(0,n)} else {path_windows_validate(0,n)}} else {0-2};
+    at=if r==(0-1) {if mode==80 {path_posix_root(0,n)} else {path_windows_root(0,n)}} else {0-2};
+    item=if r==(0-1) {if mode==80 {path_posix_next(at/8,n-at/8)} else {path_windows_next(at/8,n-at/8)}} else {0-2};
+    k=if item>=0 {item/4} else {0};
+    used=if item>=0 {at/8+k/8192+k-8192*(k/8192)} else {0};
+    second=if item>=0 {if mode==80 {path_posix_next(used,n-used)} else {path_windows_next(used,n-used)}} else {0-2};
+    s=if b==(0-1) {pd_emit(r)} else {if s==66 {66} else {74}};
+    s=if s==0 {pd_emit(at)} else {s};
+    s=if s==0 {pd_emit(item)} else {s};
+    s=if s==0 {pd_emit(second)} else {s};
+    s=if s==0 {std::flush_stdout()} else {s};
+    return if s==0 {0} else {if s==66 {66} else {74}};
+}
