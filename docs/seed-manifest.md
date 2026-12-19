@@ -74,6 +74,90 @@ The gate is fail-closed:
 - A Linux gate does not support a cross-platform claim. Windows and macOS
   require separate target slices, outputs, and results.
 
+## Compare captured bytes in the verification job
+
+After three independently identified Linux build jobs have produced artifacts,
+archive the **actual raw source passed to the compiler** as `exit42.laju` and
+the **actual output** as `exit42.elf` from each job. Give each capture its own
+directory on the verifier. Keep each directory paired with its build log and
+provenance. Do not copy the verifier's fixtures into a build's output or
+expose the golden to a compiler.
+
+From a trusted checkout at the revision under test, run this read-only check
+with Git, Python 3.9+ and a POSIX shell (replace the three paths). It reads
+Git blobs rather than a text-mode checkout and never executes the captures.
+This is verifier tooling, not a Laju bootstrap dependency.
+
+```sh
+python3 - /captures/worker-a /captures/worker-b /captures/worker-c <<'PY'
+import hashlib
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+def reject(why):
+    raise SystemExit("byte check failed: " + why)
+
+def git(*args):
+    return subprocess.check_output(["git", *args])
+
+def compare(path, expected):
+    if path.is_symlink() or not path.is_file():
+        reject(f"expected a regular capture, not a link or missing file: {path}")
+    with path.open("rb") as stream:
+        actual = stream.read(len(expected) + 1)
+    if len(actual) != len(expected):
+        reject(f"{path}: expected exactly {len(expected)} bytes")
+    if actual != expected:
+        at = next(i for i, (a, b) in enumerate(zip(actual, expected)) if a != b)
+        reject(f"{path}: first byte mismatch at offset {at}")
+
+if len(sys.argv) != 4:
+    reject("supply three capture directories")
+revision = git("rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+source = git("cat-file", "blob", revision + ":tests/exit42.laju")
+spec = git("cat-file", "blob", revision + ":docs/vertical-slice.md")
+source_sha = "46da79b7d85c7b481854c4c58f3708ad2512fb89b7d6569d6fc4a10f780d10ad"
+output_sha = "de7c40a2373b1f7e6c4a42113cea1a4c3d2f19aabd9ce559cb535c70e0453179"
+if len(source) != 33 or hashlib.sha256(source).hexdigest() != source_sha:
+    reject("pinned source changed")
+fence = b"`" * 3
+block = re.search(rb"(?m)^" + fence + rb"text\n([0-9a-f\n]+?)^" + fence + rb"$", spec)
+if not block:
+    reject("missing published golden block")
+try:
+    golden = bytes.fromhex(block.group(1).decode("ascii"))
+except ValueError:
+    reject("malformed golden hex")
+if len(golden) != 132 or hashlib.sha256(golden).hexdigest() != output_sha:
+    reject("pinned golden changed")
+
+seen = []
+try:
+    for directory in map(Path, sys.argv[1:]):
+        compare(directory / "exit42.laju", source)
+        output = directory / "exit42.elf"
+        compare(output, golden)
+        if any(output.samefile(previous) for previous in seen):
+            reject(f"{output}: repeated output file")
+        seen.append(output)
+except OSError as error:
+    reject(str(error))
+
+print(f"byte comparison only: revision={revision} captures=3"
+      f" source_sha256={source_sha} output_bytes=132 output_sha256={output_sha}")
+PY
+```
+
+Exit zero means only that all three captured inputs and outputs match their
+pinned bytes. Distinct paths are not proof of independent workers or of what
+ran. As in the [reproducible-builds definition](https://reproducible-builds.org/docs/definition/),
+compare independently produced artifacts under the same declared inputs.
+Keep the comparison output with the worker records. Do **not** set
+`gate.exit42` to `pass` on this check alone: the provenance, sandboxed
+exit status and empty streams, canary and sentinel checks above still apply.
+
 ## Permitted wording before acceptance
 
 Continuous integration audits the pinned 132-byte exit42 fixture. It does
