@@ -22,6 +22,7 @@ Laju is experimental. **There is no supported public installer, compiler release
 
 - [Compiler architecture](architecture.md), [bootstrap and self-hosting](bootstrap.md), and [the first ELF64 vertical slice](vertical-slice.md).
 - [Dual-platform calculator proof](dual-platform-calculator-proof.md) and [benchmark method](benchmarks.md). App correctness, reproducible compiler builds, and comparative performance are different claims.
+- [Planned Jalin release test workflow gate](JALIN_TEST_RELEASE_GATE.md) specifies equivalent test coverage and how to compare the full optimized workflows.
 - [Roadmap](roadmap.md), [research notes](research.md), [design records](../rfcs/README.md), and [development and release gates](release-gates.md).
 
 The four sections follow [Diátaxis](https://diataxis.fr/): learning, completing a task, looking up facts, and understanding a design are different reading needs. A design page does not serve as installation or API documentation.
