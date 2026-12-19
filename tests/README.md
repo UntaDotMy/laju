@@ -67,3 +67,7 @@ compiler stage, and that distinction is part of the record. The first
 executable acceptance test, once a pinned seed exists, is byte
 equality between the Laju implementation output and the golden bytes,
 followed by exit status 42 on Linux x86-64.
+
+The [persistent inventory acceptance fixture](inventory-workflow/README.md)
+uses the same two synthetic data sets for Android, web and native CLI. Its
+source/data contract is not an application execution result.

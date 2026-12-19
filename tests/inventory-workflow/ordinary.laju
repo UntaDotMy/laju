@@ -1,0 +1,50 @@
+// Source-level companion to README.md. Link in the example's inventory
+// functions or place their unchanged source before this fixture in one
+// compilation unit. The snapshots are fixed oracles, not persistence proof.
+fn stock_added(history: &[u8], sku: &[u8], units: i32, wanted: i32, row: &[u8]) bool {
+    let got: StockAddition = stock_add(history, sku, units);
+    if got.total != wanted || row.len != 8 { return false; }
+    var i: usize = 0;
+    while i < 8 {
+        if got.row[i] != row[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn main() i32 {
+    let empty: &[u8] = "LI1\n";
+    let a1: &[u8] = "LI1\nTEH 007\n";
+    let a2: &[u8] = "LI1\nTEH 007\nKOP 019\n";
+    let a3: &[u8] = "LI1\nTEH 007\nKOP 019\nTEH 005\n";
+    let b1: &[u8] = "LI1\nPEN 103\n";
+    let b2: &[u8] = "LI1\nPEN 103\nMUG 002\n";
+    let b3: &[u8] = "LI1\nPEN 103\nMUG 002\nPEN 112\n";
+
+    if stock_find(empty, "TEH") != 0 { return 1; }
+    if !stock_added(empty, "TEH", 7, 7, "TEH 007\n") { return 2; }
+    if !stock_added(a1, "KOP", 19, 19, "KOP 019\n") { return 3; }
+    if stock_find(a2, "TEH") != 7 { return 4; }
+    if stock_find(a2, "KOP") != 19 { return 5; }
+    if stock_find(a2, "GUL") != 0 { return 6; }
+    if !stock_added(a2, "TEH", 5, 12, "TEH 005\n") { return 7; }
+    if stock_find(a3, "TEH") != 12 { return 8; }
+    if stock_find(a3, "KOP") != 19 { return 9; }
+
+    if stock_find(empty, "PEN") != 0 { return 10; }
+    if !stock_added(empty, "PEN", 103, 103, "PEN 103\n") { return 11; }
+    if !stock_added(b1, "MUG", 2, 2, "MUG 002\n") { return 12; }
+    if stock_find(b2, "PEN") != 103 { return 13; }
+    if stock_find(b2, "MUG") != 2 { return 14; }
+    if stock_find(b2, "BAG") != 0 { return 15; }
+    if !stock_added(b2, "PEN", 112, 215, "PEN 112\n") { return 16; }
+    if stock_find(b3, "PEN") != 215 { return 17; }
+    if stock_find(b3, "MUG") != 2 { return 18; }
+    // Reject invalid requests and malformed logs; a bad log must not look empty.
+    let bad: StockAddition = stock_add(empty, "TEH", 1000);
+    if bad.total != -1 { return 19; }
+    if stock_find("LI1\nTEH 000\n", "PEN") != -1 { return 20; }
+    if stock_find(a3, "teh") != -1 { return 21; }
+    if stock_find("LI1\nTEH 007\nMUG 01", "TEH") != -1 { return 22; }
+    return 0;
+}
