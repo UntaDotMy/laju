@@ -56,6 +56,9 @@ runtime, memory or size loss visible even when the build is faster.
 
 See the [comparison record template](benchmark-result-record.md) for a reproducible result, including measurements that did not yield a decision.
 
+Use the [release run record](release-benchmark-run.md) for the fixed case IDs,
+read-only input preflight and evidence bundle that accompany the comparison.
+
 ### Fair execution and result review
 
 - Keep host, OS and target, CPU/memory, power and thermal conditions, storage and file I/O mode, permissions, dependencies and input/output rules fixed. Pick a stable benchmark host per OS. Do not pool or normalize Linux and Windows into a winner.
