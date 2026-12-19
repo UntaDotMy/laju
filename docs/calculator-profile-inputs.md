@@ -3,12 +3,17 @@
 This **source-only** check assembles the pinned public compiler sources behind
 the [dual-platform calculator proof](dual-platform-calculator-proof.md), plus
 the same 191-line application. It does not build a compiler, run a binary, or
-download a seed. No compiler implementation is copied here.
+download a seed. The frozen Linux compiler core is the Git blob included
+in the tracked [Stage 0 source snapshot](stage0-linux-build-evidence.md).
+The check uses that exact blob even if the current Stage 0 file later changes.
 
-Use a full clone containing the four pinned commits (a shallow or
-single-branch clone may not have them). Run the block with a Linux
-shell, Git, standard text utilities and `sha256sum`. Every input, including
-the Windows entry and the expected checksum list, comes from a local
+For the full eight-file check, the frozen Linux blob and the three pinned
+historical commits for the Windows core, application, and profile metadata
+must exist locally. A shallow or single-branch clone may not contain them.
+A shallow checkout of the snapshot commit can inspect the Linux core alone
+without the old refs. Run the block with a Linux shell, Git, standard text
+utilities and `sha256sum`. Every input, including the Windows entry and the
+expected checksum list, comes from a local
 [Git blob](https://git-scm.com/docs/git-cat-file), not the working tree.
 Local edits or checkout line endings therefore cannot change the assembled
 bytes. No network, Git hooks or target toolchain are required. Use an
@@ -19,11 +24,12 @@ absolute `TMPDIR` if overriding it. All eight hashes must report `OK`.
 set -eu
 repo=$(git rev-parse --show-toplevel)
 export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=file
-linux=3cf259d98b3ecdc274068739521e0242530ca0a2
+linux_blob=3c13f3116050baba34545a8312febc5cc4d2bb4f
 win=e6192355773201e763c248fb23b926312f3c3b28
 app=5caa433812ee3b0dcbfc38d137206169fdfcd8a8
 profile=f66e0e38d9909455818e2b73594c7ffafed950a5
-for ref in "$linux" "$win" "$app" "$profile"; do
+git -C "$repo" cat-file -e "$linux_blob^{blob}"
+for ref in "$win" "$app" "$profile"; do
     git -C "$repo" cat-file -e "$ref^{commit}"
 done
 
@@ -34,7 +40,7 @@ ok=no
 trap 'if [ "$ok" != yes ]; then rm -f -- calculator.laju linux-profile.laju win-core.laju win-writer.laju win-literal.laju win-computed.laju win-unadapted.laju windows-profile.laju sources.sha256; fi' EXIT
 blob() { git -C "$repo" cat-file blob "$1"; }
 blob "$app:examples/calculator.laju" > calculator.laju
-blob "$linux:bootstrap/stage0.laju" > linux-profile.laju
+blob "$linux_blob" > linux-profile.laju
 blob "$win:bootstrap/stage0.laju" > win-core.laju
 blob "$win:src/compiler/executable_pe64.laju" > win-writer.laju
 blob "$win:bootstrap/stage0-pe64.laju" > win-literal.laju
