@@ -1,0 +1,2 @@
+struct Repeated { marker: bool, same: bool, same: i32 }
+fn read_marker(x: &Repeated) bool { return x.marker; }
