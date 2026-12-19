@@ -1,0 +1,55 @@
+// Arithmetic and wire-format rules for the inventory acceptance sample.
+// The host owns the journal and publishes a successful addition only after
+// the returned eight bytes are durably recorded. No test data or I/O here.
+pub struct StockAddition {
+    total: i32,
+    row: [u8; 8],
+}
+
+fn stock_upper(c: u8) bool {
+    return c >= 65 && c <= 90;
+}
+
+fn stock_digit(c: u8) i32 {
+    if c < 48 || c > 57 { return -1; }
+    return (c as i32) - 48;
+}
+
+// A positive total is a hit; zero is a miss; -1 is invalid input/history.
+pub fn stock_find(history: &[u8], sku: &[u8]) i32 {
+    if sku.len != 3 || history.len < 4 || history.len > 1028 { return -1; }
+    if !stock_upper(sku[0]) || !stock_upper(sku[1]) || !stock_upper(sku[2]) { return -1; }
+    if history[0] != 76 || history[1] != 73 || history[2] != 49 || history[3] != 10 { return -1; }
+    if (history.len - 4) % 8 != 0 { return -1; }
+
+    var at: usize = 4;
+    var total: i32 = 0;
+    while at < history.len {
+        let a: u8 = history[at];
+        let b: u8 = history[at + 1];
+        let c: u8 = history[at + 2];
+        if !stock_upper(a) || !stock_upper(b) || !stock_upper(c) { return -1; }
+        if history[at + 3] != 32 || history[at + 7] != 10 { return -1; }
+        let h: i32 = stock_digit(history[at + 4]);
+        let t: i32 = stock_digit(history[at + 5]);
+        let o: i32 = stock_digit(history[at + 6]);
+        if h < 0 || t < 0 || o < 0 { return -1; }
+        let units: i32 = 100 * h + 10 * t + o;
+        if units == 0 { return -1; }
+        if a == sku[0] && b == sku[1] && c == sku[2] { total = total + units; }
+        at = at + 8;
+    }
+    return total;
+}
+
+// Appending is limited to 128 records. A rejected result has no usable row.
+pub fn stock_add(history: &[u8], sku: &[u8], units: i32) StockAddition {
+    let before: i32 = stock_find(history, sku);
+    if before < 0 || history.len == 1028 || units < 1 || units > 999 {
+        return StockAddition { total: -1, row: [0, 0, 0, 0, 0, 0, 0, 0] };
+    }
+    let h: u8 = (48 + units / 100) as u8;
+    let t: u8 = (48 + (units / 10) % 10) as u8;
+    let o: u8 = (48 + units % 10) as u8;
+    return StockAddition { total: before + units, row: [sku[0], sku[1], sku[2], 32, h, t, o, 10] };
+}
