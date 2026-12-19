@@ -1,17 +1,24 @@
 # Exact canonical Stage 0 build and Linux runtime gate
 
-The frozen development seed compiles the complete, unchanged
-`bootstrap/stage0.laju` from development commit
-`3cf259d98b3ecdc274068739521e0242530ca0a2` directly. The source blob is
-`3c13f3116050baba34545a8312febc5cc4d2bb4f`; the file is not on the default
-branch at this checkpoint. A checkout with that commit can extract it with
-`git show 3cf259d98b3ecdc274068739521e0242530ca0a2:bootstrap/stage0.laju`. No subset extraction, source rewrite, adapter,
-environment variable, cached producer or host instruction choice stands
-between the pinned source and the compiler executable. The resulting
-compiler consumes Laju source on stdin and writes genuine ELF bytes to
-stdout. This is a seed-built canonical Stage 0 executable, not proof
-that Stage 0 can compile itself. These local exit-42 runs do not make the
-formal [published artifact gate](stage0.md) pass.
+The frozen development seed compiled the complete, unchanged
+[`bootstrap/stage0.laju`](../bootstrap/stage0.laju) from development commit
+`3cf259d98b3ecdc274068739521e0242530ca0a2`. The tracked file here is
+**the same Git blob**, `3c13f3116050baba34545a8312febc5cc4d2bb4f`,
+not a new implementation or a new build. From a checkout containing this
+snapshot, verify the source without fetching historical branches:
+
+```sh
+git cat-file blob HEAD:bootstrap/stage0.laju | sha256sum
+```
+
+The expected digest is listed below. This source defines only the
+buffer-to-buffer Linux x86-64 `compile_standalone` core. It is not
+the shared frontend in `src/compiler/`, an executable driver, a seed,
+or the planned `lajuc` or `jalin` tool. The previously recorded
+development builder produced a compiler that consumes Laju source on
+stdin and writes ELF bytes to stdout. The development builder and host
+packaging are **not** supplied by checking out this source. The earlier
+local exit-42 runs do not qualify a [published artifact](stage0.md).
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
