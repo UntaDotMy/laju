@@ -50,6 +50,39 @@ dependencies and any later public registry distinct in the support
 documentation. A provisional parser, hash routine, platform stub or
 separate test harness is not a packaged cross-platform library.
 
+## Creating a new output without replacing an existing file
+
+`OpenMode::CreateNew` is a write intent which requires an absent destination.
+For an otherwise permitted open of an existing ordinary file, return `IoError::AlreadyExists` without opening
+it for writing. Retrying that name is not a recovery policy. Other open modes
+retain their existing contracts; the new variant is not a silent change to
+`Write`. The [mode fixture](../tests/io-create-new.laju) checks the enum
+predicates only. There is no public file-opening implementation in this module.
+
+**Native acceptance gate, not yet run.** Use the same fixture on native Windows
+x64 and Linux x86-64. In a fresh test-owned directory on a local filesystem,
+create an empty `Ruang Kopi` subdirectory before the first open. Use the path
+components `Ruang Kopi` and `café-📦.txt` (U+00E9 for the accented character and
+U+1F4E6 for the box). Do not change the name or content between systems.
+
+1. Open the absent file with `CreateNew`, write the four bytes
+   `4c 00 0a 7f`, then close. Reopen for reading, verify the exact bytes, and
+   close the reader.
+2. With both handles closed and without deleting the file, try `CreateNew`
+   again. Expect `AlreadyExists`, no writable handle, and the same four bytes
+   and length afterward.
+3. Using an independent native observation, record the entries in `Ruang Kopi`
+   and confirm the expected name, not a substituted or split path.
+
+The Windows adapter should use the wide path and `CREATE_NEW` disposition of
+[CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew).
+On Linux the corresponding exclusive-create operation is
+[`open` with `O_CREAT | O_EXCL`](https://pubs.opengroup.org/onlinepubs/9799919799/functions/open.html).
+Do not probe existence and then open for writing in a second step. This gate
+qualifies creating an ordinary file, not atomic publication of a completed
+build, durability after power loss, arbitrary path encodings, or a release
+benchmark.
+
 ## Tier 0: core (no allocation, no operating system)
 
 Required by the compiler itself, so this tier lands first:

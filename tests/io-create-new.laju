@@ -1,0 +1,22 @@
+// Source contract only. Link with src/std/io.laju as module io.
+// Exit zero means intent/error classification, not native file creation.
+use io::{IoError, OpenMode, is_retryable, open_mode_requires_absent, open_mode_writes};
+
+fn main() i32 {
+    if open_mode_writes(OpenMode::Read) { return 1; }
+    if !open_mode_writes(OpenMode::Write) { return 2; }
+    if !open_mode_writes(OpenMode::Append) { return 3; }
+    if !open_mode_writes(OpenMode::ReadWrite) { return 4; }
+    if !open_mode_writes(OpenMode::CreateNew) { return 5; }
+
+    if open_mode_requires_absent(OpenMode::Read) { return 6; }
+    if open_mode_requires_absent(OpenMode::Write) { return 7; }
+    if open_mode_requires_absent(OpenMode::Append) { return 8; }
+    if open_mode_requires_absent(OpenMode::ReadWrite) { return 9; }
+    if !open_mode_requires_absent(OpenMode::CreateNew) { return 10; }
+
+    if is_retryable(IoError::AlreadyExists) { return 11; }
+    if !is_retryable(IoError::Interrupted) { return 12; }
+    if !is_retryable(IoError::WouldBlock) { return 13; }
+    return 0;
+}

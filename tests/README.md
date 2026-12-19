@@ -11,6 +11,7 @@ pass result is claimed for them.
 | `arithmetic.laju` | 0 |
 | `fib.laju` | 55 |
 | `while.laju` | 0 |
+| [`io-create-new.laju`](io-create-new.laju) with the `io` module | 0 (source contract for mode/error classification only) |
 
 ## Diagnostic contract cases
 
