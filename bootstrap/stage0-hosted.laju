@@ -1,0 +1,22 @@
+// Buffer-only Linux x86-64 hosting boundary for the frozen stage0.laju.
+// Compile in the same Laju unit as the unmodified core. No heap or host I/O
+// is needed here. The caller owns three disjoint slices.
+
+pub fn hosted_stage0_elf_bound(scratch_bytes: usize) usize {
+    // The shortest accepted program needs 888 bytes through the header
+    // reservation plus 12 bytes for a literal exit. The first 768 bytes
+    // are private scratch, not part of the emitted ELF.
+    if scratch_bytes < 900 || scratch_bytes > 65536 { return 0; }
+    return scratch_bytes - 768;
+}
+
+// Positive: the number of ELF bytes written. -2: invalid buffer envelope.
+// -1: the core rejected this program or lacked capacity for its output.
+// Output is unchanged on either negative result. Scratch may be modified.
+pub fn hosted_stage0_compile_linux_x64(
+    source: &[u8], scratch: &mut [u8], output: &mut [u8]
+) i32 {
+    if source.len > 65536 || hosted_stage0_elf_bound(scratch.len) == 0
+        || output.len < 132 { return -2; }
+    return compile_standalone(source, scratch, output);
+}
