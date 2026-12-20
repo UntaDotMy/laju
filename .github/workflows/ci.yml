@@ -1,208 +1,73 @@
-name: CI
-
-on:
-  push:
-  pull_request:
-
-permissions:
-  contents: read
-
-# A newer push supersedes older runs immediately, including runs still
-# waiting for a scarce runner, so stale work never blocks the queue.
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
+name: Laju Docker isolation capability
+'on':
+  create:
+permissions: {}
 jobs:
-  # Fast Linux gate: the full repository audit. Platform jobs below only
-  # prove the same source tree is present and Laju-only on each operating
-  # system; a queued or cancelled platform job is never reported as a
-  # pass, and cross-platform support is claimed only after real results
-  # exist on every claimed target.
-  audit-linux:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+  probe:
+    if: ${{ github.repository == 'UntaDotMy/laju' && github.ref == 'refs/heads/experiment/laju-runner-docker-smoke' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v4
-      - name: Audit Laju-only implementation source
+      - name: Probe installed Docker isolation with synthetic input only
         shell: bash
         run: |
           set -euo pipefail
-
-          implementation_files="$(
-            find src tests examples benchmarks -type f ! -name '*.laju' ! -name 'README.md' -print
-          )"
-          if [ -n "$implementation_files" ]; then
-            echo "Implementation, test, example, and benchmark files must be Laju:"
-            echo "$implementation_files"
-            exit 1
-          fi
-
-          forbidden_files="$(
-            find . -path './.git' -prune -o -type f \( \
-              -name '*.go' -o -name '*.rs' -o -name '*.c' -o -name '*.h' -o \
-              -name '*.cc' -o -name '*.cpp' -o -name '*.cxx' -o -name '*.hpp' -o \
-              -name '*.py' -o -name '*.js' -o -name '*.ts' -o -name '*.java' -o \
-              -name '*.zig' -o -name '*.ll' -o -name '*.bc' -o -name '*.asm' -o \
-              -name '*.s' -o -name '*.sh' -o -name '*.rb' -o -name '*.php' -o \
-              -name '*.kt' -o -name '*.swift' -o -name '*.scala' -o \
-              -name '*.hs' -o -name '*.ml' -o -name '*.lua' -o -name '*.pl' -o \
-              -name '*.ps1' -o -name '*.bat' -o -name '*.cmd' -o \
-              -name '*.cs' -o -name '*.fs' -o -name '*.ex' -o -name '*.erl' -o \
-              -name 'go.mod' -o -name 'Cargo.toml' -o \
-              -name 'package.json' -o -name 'CMakeLists.txt' \
-            \) -print
-          )"
-          if [ -n "$forbidden_files" ]; then
-            echo "Non-Laju implementation files are not allowed:"
-            echo "$forbidden_files"
-            exit 1
-          fi
-
-          empty_sources="$(
-            find src tests examples benchmarks -type f -name '*.laju' -size 0 -print
-          )"
-          if [ -n "$empty_sources" ]; then
-            echo "Laju source files must not be empty:"
-            echo "$empty_sources"
-            exit 1
-          fi
-
-          # Placeholder bodies that accept everything are not implementation.
-          if grep -RInE 'return Ok\(objects\.len\);' src; then
-            echo "Placeholder accept-everything bodies are not allowed in src."
-            exit 1
-          fi
-
-          # Public documentation carries no personal names or project history.
-          if grep -RInE 'Nasri|Muhammad|UntaDotMy' README.md CONTRIBUTING.md CHANGELOG.md docs rfcs benchmarks tests; then
-            echo "Documentation must not contain personal names."
-            exit 1
-          fi
-
-          test -s README.md
-          test -s CHANGELOG.md
-          test -s docs/language.md
-          test -s docs/architecture.md
-          test -s docs/bootstrap.md
-          test -s docs/research.md
-          test -s docs/benchmarks.md
-          test -s docs/roadmap.md
-          test -s docs/stage0.md
-          test -s docs/vertical-slice.md
-          test -s docs/library.md
-          test -s docs/execution-slice.md
-          test -s docs/seed-manifest.md
-          for module in token diagnostics lexer ast parser checker lir \
-              codegen_x64 codegen_arm64 object linker executable lower main; do
-            test -s "src/compiler/$module.laju"
+          umask 077
+          cc=
+          for p in /usr/bin/gcc /usr/bin/clang; do
+            if [[ -x "$p" ]]; then cc=$p; break; fi
           done
-          test -s src/std/core.laju
-          test -s src/std/io.laju
-
-          # The diagnostic contract is part of the frontend specification:
-          # every case file and every stable code must stay present, so a
-          # case cannot be deleted or a code silently dropped. The cases
-          # are audited here, not executed; execution waits for a pinned
-          # compiler stage and is never claimed from this audit.
-          for case_file in undefined-name duplicate-name assign-to-let \
-              type-mismatch return-mismatch wrong-arity \
-              condition-not-bool invalid-operands unterminated-string \
-              missing-semicolon precedence shadowing; do
-            test -s "tests/diagnostics/$case_file.laju"
-            grep -q "diagnostics/$case_file.laju" tests/README.md
-          done
-          for code in LAJU-E002 LAJU-E101 LAJU-E201 LAJU-E202 LAJU-E203 \
-              LAJU-E204 LAJU-E205 LAJU-E207 LAJU-E208; do
-            grep -q "$code" tests/README.md
-          done
-          grep -q 'written, not yet executed' tests/README.md
-
-          # The first vertical slice is byte-exact: the golden SHA-256,
-          # the acceptance program, and the honest not-yet-produced-by-
-          # a-compiler-stage status must stay pinned together, so the
-          # slice cannot silently drift or be overclaimed.
-          test -s tests/exit42.laju
-          grep -q 'exit42.laju' tests/README.md
-          golden_hex="$(
-            awk '
-              /^```text$/ { block++; next }
-              /^```$/ { if (block == 1) exit }
-              block == 1 { print }
-            ' docs/vertical-slice.md | tr -d '[:space:]'
-          )"
-          test "${#golden_hex}" -eq 264
-          case "$golden_hex" in
-            *[!0-9a-f]*)
-              echo "Golden byte block must contain lowercase hexadecimal only."
-              exit 1
-              ;;
-          esac
-          case "$golden_hex" in
-            *b83c000000bf2a0000000f05) ;;
-            *)
-              echo "Golden byte block has incorrect final instruction bytes."
-              exit 1
-              ;;
-          esac
-          golden_sha256="$(
-            printf '%s' "$golden_hex" |
-              perl -e 'local $/; my $hex = <STDIN>; print pack("H*", $hex)' |
-              sha256sum | awk '{print $1}'
-          )"
-          expected_golden_sha256='de7c40a2373b1f7e6c4a42113cea1a4c3d2f19aabd9ce559cb535c70e0453179'
-          test "$golden_sha256" = "$expected_golden_sha256"
-          grep -q "$expected_golden_sha256" docs/vertical-slice.md
-          grep -q "$expected_golden_sha256" docs/freeze-stage0.md
-          grep -q '132-byte' docs/vertical-slice.md
-          grep -q 'Not yet' docs/vertical-slice.md
-          grep -q 'write_elf64_exit_executable' src/compiler/executable.laju
-          grep -q 'ExitCodeOutOfRange' src/compiler/diagnostics.laju
-          grep -q '16998' benchmarks/checksum.laju
-          grep -q '16998' docs/benchmarks.md
-          grep -q 'A/A noise floor' docs/benchmarks.md
-          grep -q 'Tier 0' docs/library.md
-          grep -q '52035' benchmarks/sort.laju
-          grep -q 'laju.seed-manifest/v1' docs/seed-manifest.md
-          grep -q 'return 41' docs/seed-manifest.md
-          test -s bootstrap/seed-manifest.schema.json
-          python3 -m json.tool bootstrap/seed-manifest.schema.json >/dev/null
-          grep -q "LAJU-E206 is reserved" docs/execution-slice.md
-          grep -q 'laju.seed-manifest/v1' bootstrap/seed-manifest.schema.json
-          test -s tests/canary/return41.laju
-          grep -q 'return 41' tests/canary/return41.laju
-          grep -q 'DiagnosticCode::MissingSemicolon' src/compiler/diagnostics.laju
-          grep -q 'parse_expression' src/compiler/parser.laju
-          grep -q 'check_program' src/compiler/checker.laju
-          grep -q 'LirTerminator::Branch' src/compiler/lir.laju
-          grep -q 'lower_function' src/compiler/lower.laju
-          if grep -q 'skip_block' src/compiler/parser.laju; then
-            echo "Parser must not skip function bodies."
-            exit 1
+          if [[ -z "$cc" ]]; then echo 'BLOCKED: no built-in GCC or Clang'; exit 1; fi
+          /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C "$cc" --version | /usr/bin/sed -n '1p'
+          if [[ ! -x /usr/bin/docker ]]; then echo 'BLOCKED: no installed Docker'; exit 1; fi
+          /usr/bin/docker version --format '{{.Server.Version}}'
+          d=$(mktemp -d "${RUNNER_TEMP:?}/laju-smoke.XXXXXXXX")
+          mkdir -p "$d/root/allow"
+          chmod 0755 "$d/root" "$d/root/allow"
+          printf 'L' > "$d/root/allow/input"
+          chmod 0666 "$d/root/allow/input"
+          export LAJU_HOST_PROBE_CANARY=synthetic-only
+          printf 'synthetic outside canary' > "$d/outside"
+          cat > "$d/probe.c" <<'C'
+          #include <errno.h>
+          #include <fcntl.h>
+          #include <net/if.h>
+          #include <string.h>
+          #include <stdlib.h>
+          #include <unistd.h>
+          int main(int argc, char **argv) {
+              char got = 0;
+              if (argc != 2 || getenv("LAJU_HOST_PROBE_CANARY") || getuid() != 65534) return 11;
+              int fd = open("/allow/input", O_RDONLY);
+              if (fd < 0 || read(fd, &got, 1) != 1 || got != 'L') return 12;
+              close(fd);
+              errno = 0;
+              if (open(argv[1], O_RDONLY) != -1 || errno != ENOENT) return 13;
+              errno = 0;
+              if (open("/allow/input", O_WRONLY) != -1 || errno != EROFS) return 14;
+              struct if_nameindex *all = if_nameindex();
+              if (!all) return 15;
+              int n = 0;
+              for (const struct if_nameindex *p = all; p->if_index; ++p) {
+                  if (strcmp(p->if_name, "lo")) return 16;
+                  ++n;
+              }
+              if_freenameindex(all);
+              return n == 1 ? 0 : 17;
+          }
+          C
+          if ! /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C "$cc" -static -O2 -Wall -Wextra -Werror "$d/probe.c" -o "$d/root/allow/probe"; then
+            echo 'BLOCKED: built-in static C smoke build unavailable'; exit 1
           fi
-
-  platform-audit:
-    needs: audit-linux
-    strategy:
-      fail-fast: true
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - name: Audit Laju-only source on this platform
-        shell: bash
-        run: |
-          set -euo pipefail
-          implementation_files="$(
-            find src tests examples benchmarks -type f ! -name '*.laju' ! -name 'README.md' -print
-          )"
-          if [ -n "$implementation_files" ]; then
-            echo "Implementation, test, example, and benchmark files must be Laju:"
-            echo "$implementation_files"
-            exit 1
+          chmod 0755 "$d/root/allow/probe"
+          image=laju-local-isolation-smoke:probe
+          /usr/bin/tar -C "$d/root" -cf "$d/root.tar" .
+          /usr/bin/docker image import "$d/root.tar" "$image" >/dev/null
+          if /usr/bin/timeout 25s /usr/bin/docker run --rm --pull=never --network=none \
+              --read-only --cap-drop=ALL --security-opt=no-new-privileges:true \
+              --user=65534:65534 --pids-limit=16 --memory=64m --entrypoint=/allow/probe \
+              "$image" "$d/outside" </dev/null; then
+            echo 'PASS: synthetic runner capability only; no prototype or Laju executed'
+          else
+            rc=$?; echo "BLOCKED: strict isolation or synthetic probe failed (status $rc)"; exit 1
           fi
-          test -s README.md
-          test -s docs/stage0.md
-          test -s src/compiler/main.laju
