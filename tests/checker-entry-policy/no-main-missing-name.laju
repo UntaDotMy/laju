@@ -1,0 +1,2 @@
+fn helper() i32 { return missing; }
+fn test_good() i32 { return 0; }

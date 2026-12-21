@@ -1,0 +1,120 @@
+use ast::Program;
+use checker::{LocalBinding, check_discovered_test_unit, check_program};
+use diagnostics::{Diagnostic, DiagnosticCode, LexError, ParseError, Span, error_diagnostic};
+use lexer::lex;
+use parser::{Parser, parse_program};
+use token::{Token, TokenKind};
+
+pub struct EntryPolicyFixtureWork {
+    tokens: Vec<Token>,
+    program: Program,
+    parse_diagnostics: Vec<Diagnostic>,
+    strict_locals: Vec<LocalBinding>,
+    opt_in_locals: Vec<LocalBinding>,
+    strict_diagnostics: Vec<Diagnostic>,
+    opt_in_diagnostics: Vec<Diagnostic>,
+}
+
+// Stage an exact caller-owned token array. End this write borrow before
+// giving the same array as the fixture's immutable view; no Vec coercion.
+pub fn stage_entry_policy_view(source: &[u8], fresh: &mut Vec<Token>, out: &mut [Token]) usize {
+    if fresh.len != 0 || source.len == 0 || source.len > 16384 { return 0; }
+    match lex(source, fresh) {
+        Err(error) => { return 0; }
+        Ok(count) => {
+            if count == 0 || count != fresh.len || count != out.len { return 0; }
+            var i: usize = 0;
+            while i < count {
+                out[i] = fresh[i];
+                i = i + 1;
+            }
+            return count;
+        }
+    }
+}
+
+fn same_token(a: &Token, b: &Token) bool {
+    return a.kind == b.kind && a.start == b.start && a.len == b.len
+        && a.line == b.line && a.col == b.col;
+}
+
+fn same_diagnostic(a: &Diagnostic, b: &Diagnostic) bool {
+    return a.code == b.code && a.severity == b.severity && a.span.start == b.span.start
+        && a.span.len == b.span.len && a.label == b.label && a.message == b.message && a.help == b.help;
+}
+
+fn fresh_program(program: &Program) bool {
+    return program.functions.len == 0 && program.exprs.len == 0 && program.stmts.len == 0
+        && program.types.len == 0 && program.params.len == 0;
+}
+
+// Exact expected rows are built with error_diagnostic and the spans in the
+// README. Exercise both public APIs on one genuinely parsed immutable AST.
+pub fn check_entry_policy_fixture(
+    source: &[u8], view: &[Token], work: &mut EntryPolicyFixtureWork,
+    expect_missing: bool, missing_at: usize, expected: &[Diagnostic],
+) i32 {
+    if source.len == 0 || source.len > 16384 || work.tokens.len != 0
+        || !fresh_program(&work.program) || work.parse_diagnostics.len != 0
+        || work.strict_locals.len != 0 || work.opt_in_locals.len != 0
+        || work.strict_diagnostics.len != 0 || work.opt_in_diagnostics.len != 0 {
+        return 1;
+    }
+    match lex(source, &mut work.tokens) {
+        Err(error) => { return 2; }
+        Ok(count) => {
+            if count == 0 || count != work.tokens.len || count != view.len { return 3; }
+        }
+    }
+    var i: usize = 0;
+    let end: usize = view.len - 1;
+    while i < view.len {
+        if !same_token(&view[i], &work.tokens[i]) { return 3; }
+        if view[i].kind == TokenKind::End {
+            if i != end || view[i].start != source.len || view[i].len != 0 { return 3; }
+        } else if i == end { return 3; }
+        i = i + 1;
+    }
+    var parser: Parser = Parser { position: 0, error_count: 0 };
+    match parse_program(source, view, &mut parser, &mut work.program, &mut work.parse_diagnostics) {
+        Err(error) => { return 4; }
+        Ok(count) => {
+            if count == 0 || count != work.program.functions.len || parser.position != end
+                || parser.error_count != 0 || work.parse_diagnostics.len != 0 { return 4; }
+        }
+    }
+
+    let strict_ok: bool = check_program(
+        source, &work.program, &mut work.strict_locals, &mut work.strict_diagnostics,
+    );
+    let opt_ok: bool = check_discovered_test_unit(
+        source, &work.program, &mut work.opt_in_locals, &mut work.opt_in_diagnostics,
+    );
+    let opt_count: usize = expected.len;
+    var strict_count: usize = opt_count;
+    if expect_missing {
+        if missing_at > opt_count { return 5; }
+        strict_count = strict_count + 1;
+    }
+    if work.strict_diagnostics.len != strict_count || work.opt_in_diagnostics.len != opt_count
+        || strict_ok != (strict_count == 0) || opt_ok != (opt_count == 0)
+        || work.strict_locals.len != 0 || work.opt_in_locals.len != 0 {
+        return 6;
+    }
+
+    let missing: Diagnostic = error_diagnostic(DiagnosticCode::MissingMain, Span { start: 0, len: 0 });
+    var seen: usize = 0;
+    i = 0;
+    while i < strict_count {
+        if expect_missing && i == missing_at {
+            if !same_diagnostic(&work.strict_diagnostics[i], &missing) { return 7; }
+        } else {
+            if seen >= opt_count || !same_diagnostic(&work.strict_diagnostics[i], &expected[seen])
+                || !same_diagnostic(&work.opt_in_diagnostics[seen], &expected[seen]) { return 8; }
+            seen = seen + 1;
+        }
+        i = i + 1;
+    }
+    if seen != opt_count { return 9; }
+    return 0;
+}
