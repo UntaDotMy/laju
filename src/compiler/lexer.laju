@@ -96,7 +96,7 @@ fn is_symbol_byte(c: u8) bool {
         || c == 33 || c == 38 || c == 124 || c == 94 || c == 126 || c == 63;
 }
 
-pub fn lex(source: &[u8], out: &mut Vec<Token>) Result<usize, LexError> {
+fn scan_tokens(source: &[u8], out: &mut Vec<Token>, emit: bool) Result<usize, LexError> {
     var i: usize = 0;
     var line: usize = 1;
     var col: usize = 1;
@@ -150,7 +150,7 @@ pub fn lex(source: &[u8], out: &mut Vec<Token>) Result<usize, LexError> {
             if is_keyword(source, start, len) {
                 kind = TokenKind::Keyword;
             }
-            out.push(Token { kind: kind, start: start, len: len, line: line, col: start_col });
+            if emit { out.push(Token { kind: kind, start: start, len: len, line: line, col: start_col }); }
         } else if is_digit(c) {
             let start: usize = i;
             let start_col: usize = col;
@@ -171,7 +171,7 @@ pub fn lex(source: &[u8], out: &mut Vec<Token>) Result<usize, LexError> {
                     col = col + 1;
                 }
             }
-            out.push(Token { kind: TokenKind::Int, start: start, len: i - start, line: line, col: start_col });
+            if emit { out.push(Token { kind: TokenKind::Int, start: start, len: i - start, line: line, col: start_col }); }
         } else if c == 34 {
             let start: usize = i;
             let start_col: usize = col;
@@ -199,7 +199,7 @@ pub fn lex(source: &[u8], out: &mut Vec<Token>) Result<usize, LexError> {
             if !closed {
                 return Err(LexError::UnterminatedString(Span { start: start, len: i - start }));
             }
-            out.push(Token { kind: TokenKind::String, start: start, len: i - start, line: line, col: start_col });
+            if emit { out.push(Token { kind: TokenKind::String, start: start, len: i - start, line: line, col: start_col }); }
         } else if is_symbol_byte(c) {
             let start: usize = i;
             let start_col: usize = col;
@@ -209,11 +209,28 @@ pub fn lex(source: &[u8], out: &mut Vec<Token>) Result<usize, LexError> {
             }
             i = i + len;
             col = col + len;
-            out.push(Token { kind: TokenKind::Symbol, start: start, len: len, line: line, col: start_col });
+            if emit { out.push(Token { kind: TokenKind::Symbol, start: start, len: len, line: line, col: start_col }); }
         } else {
             return Err(LexError::UnexpectedByte(Span { start: i, len: 1 }));
         }
     }
-    out.push(Token { kind: TokenKind::End, start: i, len: 0, line: line, col: col });
+    if emit { out.push(Token { kind: TokenKind::End, start: i, len: 0, line: line, col: col }); }
     return Ok(out.len);
+}
+
+// The compatibility path still scans once and appends as it scans.
+pub fn lex(source: &[u8], out: &mut Vec<Token>) Result<usize, LexError> {
+    return scan_tokens(source, out, true);
+}
+
+// Validate with the same lexer before making any token visible. Parsing
+// decisions only read source; emit gates the five output writes. With the
+// same immutable source, a successful dry scan cannot become a LexError in
+// the second scan. A success returns the total logical length including
+// the caller's untouched prefix. Allocation failures are outside LexError.
+pub fn lex_complete(source: &[u8], out: &mut Vec<Token>) Result<usize, LexError> {
+    match scan_tokens(source, out, false) {
+        Err(error) => { return Err(error); }
+        Ok(prefix_len) => { return scan_tokens(source, out, true); }
+    }
 }
