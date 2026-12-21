@@ -8,7 +8,7 @@ names/calls, invalid operands, and type/range errors with the same rows
 and spans. No test registration, manifest grammar, host identity, tool
 entry point, or Laju execution is added by this checker API.
 
-The ordinary [Laju checker and entry contract](https://github.com/UntaDotMy/laju/blob/6af1e779414de6a54149c7cb69110dce7666b388/src/compiler/checker.laju#L1251-L1363)
+The ordinary [Laju checker and entry contract](../../src/compiler/checker.laju)
 is the compatibility baseline. The named use case is a future test
 runner's source unit, not a change to the executable rules. For comparison,
 the [Rust reference](https://doc.rust-lang.org/reference/crates-and-source-files.html)
