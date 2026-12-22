@@ -1254,6 +1254,27 @@ pub fn check_program(
     locals: &mut Vec<LocalBinding>,
     diagnostics: &mut Vec<Diagnostic>,
 ) bool {
+    return check_program_entry_policy(source, program, locals, diagnostics, true);
+}
+
+// A discovery unit supplies functions, not the process entry. A main, if
+// present, is still subject to the same signature and body checks.
+pub fn check_discovered_test_unit(
+    source: &[u8],
+    program: &Program,
+    locals: &mut Vec<LocalBinding>,
+    diagnostics: &mut Vec<Diagnostic>,
+) bool {
+    return check_program_entry_policy(source, program, locals, diagnostics, false);
+}
+
+fn check_program_entry_policy(
+    source: &[u8],
+    program: &Program,
+    locals: &mut Vec<LocalBinding>,
+    diagnostics: &mut Vec<Diagnostic>,
+    require_main: bool,
+) bool {
     let initial_diagnostics: usize = diagnostics.len;
     var main_index: usize = program.functions.len;
     var i: usize = 0;
@@ -1278,11 +1299,13 @@ pub fn check_program(
         i = i + 1;
     }
     if main_index >= program.functions.len {
-        report(
-            diagnostics,
-            DiagnosticCode::MissingMain,
-            Span { start: 0, len: 0 },
-        );
+        if require_main {
+            report(
+                diagnostics,
+                DiagnosticCode::MissingMain,
+                Span { start: 0, len: 0 },
+            );
+        }
     } else {
         let main_function = program.functions[main_index];
         var valid_main: bool = main_function.param_count == 0

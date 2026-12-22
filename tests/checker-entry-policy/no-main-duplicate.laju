@@ -1,0 +1,2 @@
+fn test_same() i32 { return 0; }
+fn test_same() i32 { return 1; }
