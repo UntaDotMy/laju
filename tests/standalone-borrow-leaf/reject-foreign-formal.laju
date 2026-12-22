@@ -1,0 +1,7 @@
+struct Item { tag: u8, a: i32, wide: usize, b: i32 }
+fn project(r: &Item) i32 { return item.b; }
+fn probe(v: i32) i32 {
+    let item: Item = Item { b: v + 2, wide: 7, a: v - 3, tag: 9 };
+    return project(&item);
+}
+fn main() i32 { return probe(40); }

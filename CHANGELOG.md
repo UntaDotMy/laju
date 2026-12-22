@@ -41,6 +41,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Architecture, bootstrap, research, benchmark, and roadmap documentation.
 - Design records for language goals, syntax, memory model, native backend, bootstrap, and benchmark claims.
 - Repository audit ensuring implementation, test, example, and benchmark source files use Laju.
+- Added [immutable record arguments](tests/standalone-borrow-leaf/README.md)
+  to the standalone Linux reader for a single leaf returning an `i32`
+  field (#36). Other reference uses still require separate support.
 - Full bootstrap-subset lexer, structure-validating parser, checker layer rejecting duplicate functions and unresolved indices, LIR jump-target validation, expanded x86-64 and AArch64 encoders, ELF64 header writer, and linker input validation, all in Laju.
 - Arithmetic and loop test programs with documented expected exit codes.
 - Stage 0 seed specification with publication record and exit gate, and the first checksum benchmark kernel.

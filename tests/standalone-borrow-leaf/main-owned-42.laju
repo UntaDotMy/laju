@@ -1,0 +1,6 @@
+struct Pair { a: i32, b: i32 }
+fn field(r: &Pair) i32 { return r.b; }
+fn main() i32 {
+    let p: Pair = Pair { b: 42, a: 17 };
+    return field(&p);
+}

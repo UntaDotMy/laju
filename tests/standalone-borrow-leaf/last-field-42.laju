@@ -1,0 +1,6 @@
+struct Large { k0: usize, k1: usize, k2: usize, k3: usize, k4: usize, k5: usize, k6: usize, k7: usize, k8: usize, k9: usize, k10: usize, k11: usize, k12: usize, k13: usize, k14: usize, k15: usize, k16: usize, k17: usize, k18: usize, k19: usize, k20: usize, k21: usize, k22: usize, k23: usize, k24: usize, k25: usize, k26: usize, k27: usize, k28: usize, k29: usize, k30: usize, last: i32 }
+fn field(r: &Large) i32 { return r.last; }
+fn main() i32 {
+    let p: Large = Large { last: 42, k0: 0, k1: 1, k2: 2, k3: 3, k4: 4, k5: 5, k6: 6, k7: 7, k8: 8, k9: 9, k10: 10, k11: 11, k12: 12, k13: 13, k14: 14, k15: 15, k16: 16, k17: 17, k18: 18, k19: 19, k20: 20, k21: 21, k22: 22, k23: 23, k24: 24, k25: 25, k26: 26, k27: 27, k28: 28, k29: 29, k30: 30 };
+    return field(&p);
+}
