@@ -8,6 +8,7 @@ Laju is experimental. **There is no supported public installer, compiler release
 
 ## How-to guides
 
+- [Stage an inventory row in a browser transaction](inventory-workflow/web-transactions.md). Follow the proposed storage and failure checks for the shared inventory example.
 - [Reproduce the calculator compiler inputs](calculator-profile-inputs.md). Assemble and verify public source blobs offline after obtaining their pinned commits; no seed or compiler is downloaded or run.
 - [Troubleshoot, upgrade, and report problems](troubleshooting.md). Distinguish a Git/source issue, fixture failure, and unsupported path.
 - [Contribute](../CONTRIBUTING.md), [inspect test contracts](../tests/README.md), and [verify docs changes](documentation-checks.md).
