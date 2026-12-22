@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Added an offline, hash-checked source assembly recipe for the experimental Linux and Windows calculator compiler profiles. It does not build or distribute a compiler.
 
+- Added a Linux x86-64 [scalar record layout query](tests/record-projection/README.md)
+  with tests for field offsets and write permissions (#22). The `Build` test uses
+  the historical Stage 0 source. Integration and native execution remain pending.
+
 - Executable compiler slice in Laju source: structured diagnostics with
   stable codes and spans, arena syntax tree, recursive-descent parser with
   missing-semicolon recovery, lexical name resolution and exact type

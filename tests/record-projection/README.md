@@ -19,11 +19,16 @@ names and writes through a shared reference produce no partial result.
 
 For a future qualified native test host: provide each file's unmodified
 bytes and the token slice produced by `lexer::lex` of those same bytes to
-the corresponding function in `checks.laju`. Each must return 0:
+the corresponding function in [checks.laju](checks.laju). Each must return 0.
+For `check_frozen_build`, read the exact [historical Linux source](../../docs/stage0-linux-build-evidence.md)
+with `git cat-file blob 3c13f3116050baba34545a8312febc5cc4d2bb4f`.
+Check its 50,622 bytes against the canonical source SHA-256 before lexing.
+The test expects `build: &Build` at token indices 106 through 109. Adding
+a declaration before `peek` in the current reader moves those indices.
 
 | Source | Entry | Expected checks |
 | --- | --- | --- |
-| `bootstrap/stage0.laju` | `check_frozen_build` | 2 shared reads of cursor, exclusive writes to cursor and bad, and 3 refusals |
+| Historical Stage 0 blob above | `check_frozen_build` | 2 shared reads of cursor, exclusive writes to cursor and bad, and 3 refusals |
 | `tests/record-projection/ordinary.laju` | `check_ordinary` | 5 projected fields including width, signedness and padding; 4 refusals |
 | `tests/record-projection/duplicate.laju` | `check_duplicate` | A duplicate after the matching field invalidates the whole declaration |
 
