@@ -182,6 +182,37 @@ fn decimal(source: &[u8], build: &mut Build) i32 {
     return number;
 }
 
+// Stage 0 accepts only unadorned, nonnegative i32 magnitudes. Keep
+// decimal parsing unchanged, and require adjacent digits after 0x or 0X.
+fn hex_digit_value(ch: u8) i32 {
+    if digit(ch) { return (ch - 48) as i32; }
+    if ch >= 65 && ch <= 70 { return (ch - 55) as i32; }
+    if ch >= 97 && ch <= 102 { return (ch - 87) as i32; }
+    return -1;
+}
+
+fn integer_magnitude(source: &[u8], build: &mut Build) i32 {
+    if peek(source, build) != 48 || build.cursor + 1 >= source.len {
+        return decimal(source, build);
+    }
+    let prefix: u8 = source[build.cursor + 1];
+    if prefix != 120 && prefix != 88 { return decimal(source, build); }
+    build.cursor = build.cursor + 2;
+    var d: i32 = hex_digit_value(peek(source, build));
+    if d < 0 { build.bad = true; return 0; }
+    var value: i32 = 0;
+    while d >= 0 {
+        // 2147483647 = 134217727 * 16 + 15; d is between 0 and 15.
+        if value > 134217727 { build.bad = true; return 0; }
+        value = value * 16 + d;
+        build.cursor = build.cursor + 1;
+        d = hex_digit_value(peek(source, build));
+    }
+    // No identifier suffix, type suffix or digit separator in this subset.
+    if letter(peek(source, build)) { build.bad = true; return 0; }
+    return value;
+}
+
 fn parameter_index(source: &[u8], build: &Build) usize {
     if build.parameters > 0 && build.first_parameter_size == build.word_size
         && same(source, build.word_start, source, build.first_parameter_start, build.word_size) {
@@ -247,7 +278,7 @@ fn atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
         return;
     }
     if digit(peek(source, build)) {
-        let number: i32 = decimal(source, build);
+        let number: i32 = integer_magnitude(source, build);
         if build.bad { return; }
         build.known_i32 = true;
         build.known_value = number;
@@ -1174,7 +1205,7 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], output: &mut [u8]) 
     var literal_exit: bool = false;
     var status: i32 = 0;
     if digit(peek(source, &build)) {
-        status = decimal(source, &mut build);
+        status = integer_magnitude(source, &mut build);
         if build.bad { return -1; }
         // Only a complete literal statement qualifies. Discard the probe
         // and parse normally if an operator or anything else follows.
