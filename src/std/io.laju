@@ -1,7 +1,7 @@
 // Standard-library I/O contracts. Allocation and platform errors are
 // explicit: every fallible operation returns a Result, and interrupted
 // operations are reported so callers can retry deliberately.
-pub enum IoError { NotFound, PermissionDenied, Interrupted, WouldBlock, Other }
+pub enum IoError { NotFound, PermissionDenied, Interrupted, WouldBlock, Other, AlreadyExists }
 
 pub struct File {
     handle: usize,
@@ -14,10 +14,13 @@ pub fn is_retryable(error: IoError) bool {
         IoError::NotFound => { return false; }
         IoError::PermissionDenied => { return false; }
         IoError::Other => { return false; }
+        IoError::AlreadyExists => { return false; }
     }
 }
 
-pub enum OpenMode { Read, Write, Append, ReadWrite }
+// CreateNew requests write access to a new regular file. An existing
+// destination must not be opened or truncated by this operation.
+pub enum OpenMode { Read, Write, Append, ReadWrite, CreateNew }
 
 pub enum SeekFrom { Start, Current, End }
 
@@ -32,6 +35,19 @@ pub fn open_mode_writes(mode: OpenMode) bool {
         OpenMode::Write => { return true; }
         OpenMode::Append => { return true; }
         OpenMode::ReadWrite => { return true; }
+        OpenMode::CreateNew => { return true; }
+    }
+}
+
+// Describes only the exclusive-create intent, not how other modes create,
+// truncate or retain files. This predicate does not perform an OS call.
+pub fn open_mode_requires_absent(mode: OpenMode) bool {
+    match mode {
+        OpenMode::Read => { return false; }
+        OpenMode::Write => { return false; }
+        OpenMode::Append => { return false; }
+        OpenMode::ReadWrite => { return false; }
+        OpenMode::CreateNew => { return true; }
     }
 }
 

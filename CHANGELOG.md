@@ -28,6 +28,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   gate remains unpassed.
 - Core allocator/layout/slice/checksum contracts, I/O open-mode and seek
   contracts, and a pinned-checksum sorting benchmark kernel.
+- Defined [exclusive file creation](docs/library.md#creating-a-new-output-without-replacing-an-existing-file)
+  with `OpenMode::CreateNew`, `IoError::AlreadyExists` and a mode classification
+  fixture (#18). Native file adapters and their execution tests remain pending.
 
 ### Fixed
 
