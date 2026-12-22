@@ -7,10 +7,16 @@ pub fn emit_word(word: u32, out: &mut Vec<u8>) {
     out.push((word >> 24) as u8);
 }
 
-// mov w0, #imm16 ; ret  (small immediate subset of the encoder)
+// Return the complete i32 bit pattern in W0. Keep the short form when
+// MOVZ already supplies all 32 bits; otherwise MOVK sets the upper half.
 pub fn emit_return_i32(value: i32, out: &mut Vec<u8>) {
-    let word: u32 = 0x52800000 | (((value as u32) & 0xFFFF) << 5);
-    emit_word(word, out);
+    let bits: u32 = value as u32;
+    let low: u32 = bits & 0xFFFF;
+    let high: u32 = bits >> 16;
+    emit_word(0x52800000 | (low << 5), out);
+    if high != 0 {
+        emit_word(0x72A00000 | (high << 5), out);
+    }
     emit_word(0xD65F03C0, out); // ret
 }
 
