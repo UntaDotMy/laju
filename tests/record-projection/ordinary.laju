@@ -1,0 +1,20 @@
+struct Parcel {
+    live: bool, count: u32, delta: i32, pos: usize, done: bool
+}
+
+struct Ticket {
+    live: bool,
+}
+
+struct Nested {
+    marker: bool, parcel: Parcel,
+}
+
+fn inspect(parcel: &Parcel) usize { return parcel.pos; }
+fn update(parcel: &mut Parcel) {
+    parcel.count = 8;
+    parcel.delta = 2;
+    parcel.done = true;
+}
+fn is_live(ticket: &Ticket) bool { return ticket.live; }
+fn marker(parcel: &Nested) bool { return parcel.marker; }

@@ -1,0 +1,158 @@
+use core::{Layout, align_up_usize};
+use token::{Token, TokenKind};
+
+// Checked pre-lowering query over lexer tokens from one module. The caller
+// selects a resolved declaration, its formal, and a field expression in that
+// formal's scope. This does not resolve imports, aliases or shadowed locals.
+pub struct TokenRange {
+    first: usize,
+    end: usize,
+}
+
+pub struct ProjectionSite64 {
+    declaration: TokenRange,
+    formal: TokenRange,
+    field: TokenRange,
+    write: bool,
+}
+
+pub enum FieldScalar64 { Unsupported, Bool, I32, U32, Usize }
+
+pub struct FieldProjection64 {
+    scalar: FieldScalar64,
+    offset: usize,
+    record: Layout,
+    writable: bool,
+}
+
+fn range_valid(source: &[u8], tokens: &[Token], range: &TokenRange) bool {
+    if range.first >= range.end || range.end > tokens.len { return false; }
+    var previous_end: usize = 0;
+    var i: usize = range.first;
+    while i < range.end {
+        let start: usize = tokens[i].start;
+        let len: usize = tokens[i].len;
+        if len == 0 || start < previous_end || start > source.len { return false; }
+        if len > source.len - start { return false; }
+        previous_end = start + len;
+        i = i + 1;
+    }
+    return true;
+}
+
+// Call only after range_valid. Read through references; no token or source
+// buffer is copied. Token kind comes from the public lexer, not a spelling hash.
+fn token_is(source: &[u8], token: &Token, kind: TokenKind, text: &[u8]) bool {
+    if token.kind != kind || token.len != text.len { return false; }
+    var i: usize = 0;
+    while i < text.len {
+        if source[token.start + i] != text[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn same_ident(source: &[u8], a: &Token, b: &Token) bool {
+    if a.kind != TokenKind::Ident || b.kind != TokenKind::Ident
+        || a.len != b.len { return false; }
+    var i: usize = 0;
+    while i < a.len {
+        if source[a.start + i] != source[b.start + i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn scalar_kind(source: &[u8], token: &Token) FieldScalar64 {
+    if token_is(source, token, TokenKind::Ident, "usize") { return FieldScalar64::Usize; }
+    if token_is(source, token, TokenKind::Ident, "i32") { return FieldScalar64::I32; }
+    if token_is(source, token, TokenKind::Ident, "u32") { return FieldScalar64::U32; }
+    if token_is(source, token, TokenKind::Ident, "bool") { return FieldScalar64::Bool; }
+    return FieldScalar64::Unsupported;
+}
+
+fn scalar_width(kind: FieldScalar64) usize {
+    match kind {
+        FieldScalar64::Unsupported => { return 0; }
+        FieldScalar64::Bool => { return 1; }
+        FieldScalar64::I32 => { return 4; }
+        FieldScalar64::U32 => { return 4; }
+        FieldScalar64::Usize => { return 8; }
+    }
+}
+
+// Accepted ranges, all half open, not including any End token:
+//     struct Name { field: scalar, ... }     p: & [mut] Name     p.field
+// No inferred pointer layout, no nested record, and no new LIR opcode. On
+// false the caller's output is untouched. On true the whole declaration is
+// validated, including fields after the requested one and final tail padding.
+pub fn plan_record_field64(
+    source: &[u8], tokens: &[Token],
+    site: &ProjectionSite64, out: &mut FieldProjection64,
+) bool {
+    if site.declaration.end <= site.declaration.first || site.formal.end <= site.formal.first
+        || site.field.end <= site.field.first { return false; }
+    let n: usize = site.declaration.end - site.declaration.first;
+    let f: usize = site.formal.end - site.formal.first;
+    if n < 7 || n > 260 || (f != 4 && f != 5) || site.field.end - site.field.first != 3 {
+        return false;
+    }
+    if !range_valid(source, tokens, &site.declaration) || !range_valid(source, tokens, &site.formal)
+        || !range_valid(source, tokens, &site.field) { return false; }
+
+    let d: usize = site.declaration.first;
+    let stop: usize = site.declaration.end - 1;
+    let p: usize = site.formal.first;
+    let e: usize = site.field.first;
+    if !token_is(source, &tokens[d], TokenKind::Keyword, "struct")
+        || !token_is(source, &tokens[d + 2], TokenKind::Symbol, "{")
+        || !token_is(source, &tokens[stop], TokenKind::Symbol, "}")
+        || !token_is(source, &tokens[p + 1], TokenKind::Symbol, ":")
+        || !token_is(source, &tokens[p + 2], TokenKind::Symbol, "&")
+        || !token_is(source, &tokens[e + 1], TokenKind::Symbol, ".")
+        || !same_ident(source, &tokens[d + 1], &tokens[site.formal.end - 1])
+        || !same_ident(source, &tokens[p], &tokens[e]) { return false; }
+    let exclusive: bool = f == 5;
+    if exclusive && !token_is(source, &tokens[p + 3], TokenKind::Keyword, "mut") {
+        return false;
+    }
+    if site.write && !exclusive { return false; }
+
+    var next: usize = 0;
+    var alignment: usize = 1;
+    var found_type: usize = stop;
+    var offset: usize = 0;
+    var i: usize = d + 3;
+    while i < stop {
+        if stop - i < 3 || tokens[i].kind != TokenKind::Ident
+            || !token_is(source, &tokens[i + 1], TokenKind::Symbol, ":") { return false; }
+        var earlier: usize = d + 3;
+        while earlier < i {
+            if same_ident(source, &tokens[earlier], &tokens[i]) { return false; }
+            earlier = earlier + 4;
+        }
+        let width: usize = scalar_width(scalar_kind(source, &tokens[i + 2]));
+        if width == 0 { return false; }
+        // At most 64 fields of at most 8 bytes: these align/add operations
+        // and final tail padding fit in 512 bytes on the selected x86-64 ABI.
+        next = align_up_usize(next, width);
+        if same_ident(source, &tokens[i], &tokens[e + 2]) {
+            found_type = i + 2;
+            offset = next;
+        }
+        next = next + width;
+        if width > alignment { alignment = width; }
+        i = i + 3;
+        if i < stop {
+            if !token_is(source, &tokens[i], TokenKind::Symbol, ",") { return false; }
+            i = i + 1;
+        }
+    }
+    if found_type == stop { return false; }
+    out.scalar = scalar_kind(source, &tokens[found_type]);
+    out.offset = offset;
+    out.record.size = align_up_usize(next, alignment);
+    out.record.align = alignment;
+    out.writable = exclusive;
+    return true;
+}
