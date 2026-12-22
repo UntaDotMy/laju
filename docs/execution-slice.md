@@ -23,6 +23,11 @@ returns, branches, loops, calls, indexing, field access, casts, literals,
 and precedence-climbing binary expressions. Unsupported constructs produce
 diagnostics instead of being skipped as success.
 
+Pass `parse_program` one [complete token window](../tests/parser-token-window/README.md).
+It checks the cursor, span bounds, ordering and final `End` before changing
+parser state. An invalid window returns `UnexpectedToken` at the end of the
+source. The caller still has to pair the tokens with the bytes that produced them.
+
 Missing-semicolon recovery reports `LAJU-E101` once at the following token
 and does not consume that token. The following statement is parsed normally,
 which prevents a cascade in the diagnostic contract case.
