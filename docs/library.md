@@ -52,14 +52,28 @@ separate test harness is not a packaged cross-platform library.
 
 ## Creating a new output without replacing an existing file
 
-`OpenMode::CreateNew` is a write intent which requires an absent destination.
-For an otherwise permitted open of an existing ordinary file, return `IoError::AlreadyExists` without opening
-it for writing. Retrying that name is not a recovery policy. Other open modes
-retain their existing contracts; the new variant is not a silent change to
-`Write`. The [mode fixture](../tests/io-create-new.laju) checks the enum
-predicates only. There is no public file-opening implementation in this module.
+Use `OpenMode::CreateNew` when an existing output must survive a collision.
+The [I/O module](../src/std/io.laju) currently classifies the request only.
+The predicates take enum values, run in constant time and perform no I/O or allocation.
 
-**Native acceptance gate, not yet run.** Use the same fixture on native Windows
+| Mode | `open_mode_writes` | `open_mode_requires_absent` |
+| --- | --- | --- |
+| `Read` | false | false |
+| `Write`, `Append`, `ReadWrite` | true | false |
+| `CreateNew` | true | true |
+
+For an otherwise permitted open of an existing ordinary file, the adapter
+must return `IoError::AlreadyExists` without a writable handle. Preserve
+the native code in `IoErrorInfo.platform_code`: `ERROR_FILE_EXISTS` (80)
+on Windows or `EEXIST` on Linux. `is_retryable` returns false for this
+collision. The caller can choose a new destination or report the conflict.
+
+The [mode fixture](../tests/io-create-new.laju) expects exit 0. Codes 1–5
+identify a write classification mismatch, 6–10 an absence requirement
+mismatch, and 11–13 a retry classification mismatch. File creation needs
+a separate native test once the file adapter is available.
+
+**Native acceptance gate, not yet run.** Use the same inputs on native Windows
 x64 and Linux x86-64. In a fresh test-owned directory on a local filesystem,
 create an empty `Ruang Kopi` subdirectory before the first open. Use the path
 components `Ruang Kopi` and `café-📦.txt` (U+00E9 for the accented character and
