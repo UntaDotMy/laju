@@ -8,6 +8,7 @@ pass result is claimed for them.
 | Program | Expected exit code |
 | --- | --- |
 | `exit42.laju` | 42 |
+| [Token spans](shared-frontend/token-span.laju) with the [token module](../docs/bootstrap.md#shared-frontend-bootstrap-milestone) | 0 |
 | `arithmetic.laju` | 0 |
 | `fib.laju` | 55 |
 | `while.laju` | 0 |

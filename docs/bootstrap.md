@@ -42,10 +42,13 @@ build above and standalone lexer experiments are separate evidence.
 This is a development milestone, not an install or build guide.
 
 1. First build the unchanged [token module](../src/compiler/token.laju)
-   through a pinned module build. Call its existing `token_end` from
-   Laju and check the end byte offset for a real `Token`. This isolates
-   the exported `TokenKind` enum, the `Token` record, and its `usize`
-   source positions without requiring the whole parser.
+   with the [token span fixture](../tests/shared-frontend/token-span.laju)
+   using a pinned compiler. `token_end` returns the exclusive byte offset
+   `start + len`. The fixture expects `2` for the first keyword, `22` for
+   the identifier at byte 17 and `22` for the empty end token at byte 22.
+   Run the resulting program and require exit status `0`. Status `1`, `2`
+   or `3` identifies the first mismatching case in that order. This step
+   tests the token module in isolation; its execution remains pending.
 2. Then connect the existing [lexer](../src/compiler/lexer.laju) to the
    [parser](../src/compiler/parser.laju) over the same source bytes. To
    build these modules unchanged, the build must resolve their imports
