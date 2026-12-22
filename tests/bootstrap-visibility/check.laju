@@ -54,5 +54,11 @@ pub fn check_standalone_visibility(scratch: &mut [u8], baseline: &mut [u8],
         scratch, candidate) { return 13; }
     if !visibility_refusal("fn main() i32 { return 42; } pub fn later() i32 { return 1; }",
         scratch, candidate) { return 14; }
+    if visibility_pair(
+        "struct R { a: i32 } fn get(r: &R) i32 { return r.a; } fn main() i32 { let x: R = R { a: 42 }; return get(&x); }",
+        "struct R { a: i32 } pub fn get(r: &R) i32 { return r.a; } pub fn main() i32 { let x: R = R { a: 0x2a }; return get(&x); }",
+        scratch, baseline, candidate) <= 132 { return 15; }
+    if !visibility_refusal("pub struct R { a: i32 } fn main() i32 { return 42; }",
+        scratch, candidate) { return 16; }
     return 0;
 }

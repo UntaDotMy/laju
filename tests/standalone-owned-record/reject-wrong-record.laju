@@ -1,0 +1,7 @@
+struct Item { tag: u8, a: i32, wide: usize, b: i32 }
+struct Other { x: i32 }
+fn pick(v: i32) i32 {
+    let item: Item = Other { b: v + 2, wide: 7, a: v - 3, tag: 9 };
+    return item.b;
+}
+fn main() i32 { return pick(40); }

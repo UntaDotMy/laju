@@ -12,13 +12,15 @@ single-module ELF does not publish a module symbol table.
 prebuilt executable. A qualified builder should compile it **with the
 candidate** `bootstrap/stage0.laju` and invoke
 `check_standalone_visibility` with disjoint buffers of 4096, 1024 and
-1024 bytes. A zero result requires four matched public/plain cases and
-eight refusals that preserve the entire destination. No emitted binary
+1024 bytes. A zero result requires five matched public/plain cases and
+nine refusals that preserve the entire destination. No emitted binary
 has to be run for this check. The first pair also checks the historic
 exit-42 image length and selected instruction bytes; the independent
 full golden still applies to the public and private spellings alike.
 
-This is a source candidate. It does not implement public modules,
-structs, reference or slice ABIs, full parsing of the compiler source,
-a bootstrap seed, or a release. The unmodified historical input, still
+The fifth pair calls a public leaf through an immutable record reference
+and supplies its field as a hexadecimal literal. Visibility applies only
+to functions. A nonempty record that would otherwise be valid must fail
+with a `pub` prefix. General module exports and self-hosting remain open.
+The unmodified historical input, still
 tracked byte for byte, is under `bootstrap/snapshots/`.

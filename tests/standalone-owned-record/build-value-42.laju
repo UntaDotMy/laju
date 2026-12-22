@@ -1,0 +1,54 @@
+struct Build {
+    cursor: usize,
+    word_start: usize,
+    word_size: usize,
+    next: usize,
+    limit: usize,
+    functions: usize,
+    stack: usize,
+    depth: usize,
+    bad: bool,
+    known_i32: bool,
+    known_value: i32,
+    parameters: usize,
+    first_parameter_start: usize,
+    first_parameter_size: usize,
+    second_parameter_start: usize,
+    second_parameter_size: usize,
+    locals: usize,
+    mutable_locals: u32,
+    buffered_stdio: bool,
+}
+
+struct Comparison {
+    known: bool,
+    value: bool,
+    jump: usize,
+}
+
+fn probe(v: i32) i32 {
+    let state: Build = Build {
+        buffered_stdio: false,
+        mutable_locals: 0,
+        locals: 0,
+        second_parameter_size: 0,
+        second_parameter_start: 0,
+        first_parameter_size: 0,
+        first_parameter_start: 0,
+        parameters: 0,
+        known_value: v + 1,
+        known_i32: false,
+        bad: false,
+        depth: 0,
+        stack: 0,
+        functions: 0,
+        limit: 0,
+        next: 0,
+        word_size: 0,
+        word_start: 0,
+        cursor: 0,
+    };
+    return state.known_value;
+}
+
+fn main() i32 { return probe(41); }
