@@ -21,6 +21,9 @@ been built from the complete Stage 0 source on Linux and has emitted
 programs that run; see [the Linux build evidence](stage0-linux-build-evidence.md).
 The formal published-artifact and exit-42 gates remain open; local results
 do not qualify the seed, the release, or self-hosting.
+The [hosted buffer boundary](stage0-hosted-buffer.md) describes how an
+already-capable predecessor can call the unmodified Linux source core
+and what still blocks a native check of that adapter.
 
 ## Stage model
 

@@ -1,0 +1,28 @@
+// Append to the frozen core or the exact Build, peek, and space excerpt.
+// Exercise its own private Build record, not a substitute cursor definition.
+fn main() i32 {
+    var build: Build = Build {
+        cursor: 0, word_start: 13, word_size: 7, next: 888,
+        limit: 900, locals: 0, mutable_locals: 0, buffered_stdio: false,
+        functions: 0, stack: 0, depth: 0, bad: false,
+        known_i32: true, known_value: 41,
+        parameters: 0,
+        first_parameter_start: 0, first_parameter_size: 0,
+        second_parameter_start: 0, second_parameter_size: 0,
+    };
+    if peek(" \t// x\nk", &build) != 32 || build.cursor != 0 { return 1; }
+    space(" \t// x\nk", &mut build);
+    if build.cursor != 7 || peek(" \t// x\nk", &build) != 107 { return 2; }
+
+    build.cursor = 0;
+    space("//", &mut build);
+    if build.cursor != 2 || peek("//", &build) != 0 { return 3; }
+
+    build.cursor = 0;
+    space(" /", &mut build);
+    if build.cursor != 1 || peek(" /", &build) != 47 { return 4; }
+
+    if build.word_start != 13 || build.word_size != 7 || build.bad
+        || !build.known_i32 || build.known_value != 41 { return 5; }
+    return 0;
+}

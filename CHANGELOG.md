@@ -41,6 +41,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Stage 0 freeze v1.1 (`docs/freeze-stage0.md`): bootstrap syntax subset, System V AMD64 ABI, LIR v1, seed manifest requirements, and the exit42 acceptance gate. Contract frozen; no seed artifact exists yet.
+- Added the Linux [hosted Stage 0 buffer interface](docs/stage0-hosted-buffer.md)
+  and [buffer tests](tests/bootstrap/README.md) against the historical compiler
+  source (#20). The tests still need an executable predecessor.
 
 - Initial Laju language specification and examples.
 - Initial compiler modules for tokens, lexing, syntax trees, checking, typed intermediate representation, native code generation, and object files.
