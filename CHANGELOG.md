@@ -48,6 +48,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Repository audit checks that every diagnostic contract case and code is present, and rejects additional non-Laju source extensions.
 - First native vertical slice in Laju source: byte-exact 132-byte Linux x86-64 ELF64 executable writer for a constant exit status, with golden bytes, SHA-256, layout specification, and the `tests/exit42.laju` acceptance program. The golden bytes are verified to load and exit with status 42; production by a Laju compiler stage waits for the pinned seed and is not claimed.
 - Library tier plan and acceptance rules in `docs/library.md`.
+- Added [inventory journal read-back checks](tests/inventory-workflow/README.md)
+  for a single append (#30). A mismatch leaves the result unconfirmed.
+  The source fixture covers byte comparisons; persistence needs a host.
 - Benchmark harness contract with output-checksum verification, interleaved opponent order, A/A noise floor, and distribution reporting; the checksum kernel now pins its expected value 16998 in its exit status.
 
 ### Changed
