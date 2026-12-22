@@ -59,6 +59,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   source (#20). The tests still need an executable predecessor.
 
 - Initial Laju language specification and examples.
+- The standalone Linux reader accepts an [optional `pub` on functions](tests/bootstrap-visibility/README.md)
+  while preserving helper replay, record order and the main-last rule (#33).
+  The single-module output has no public symbol table.
 - Initial compiler modules for tokens, lexing, syntax trees, checking, typed intermediate representation, native code generation, and object files.
 - Added [`lex_complete`](tests/lexer-complete/README.md) to preserve the caller's
   token buffer on lexical errors (#27). The streaming `lex` API keeps its

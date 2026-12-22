@@ -1507,15 +1507,19 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], output: &mut [u8]) 
     space(source, &mut build);
     var is_main: bool = false;
     while !build.bad && build.cursor < source.len && !is_main {
-        let start: usize = build.cursor;
         if !word(source, &mut build) { return -1; }
         if word_is(source, &build, "struct") {
             // Records must precede all emitted functions, so growing their
             // table can never move down onto previously emitted code.
             if build.functions != 0 { return -1; }
+            let start: usize = build.word_start;
             read_record(source, &mut build, scratch, &mut records, start);
         } else {
-            if !word_is(source, &build, "fn") || !word(source, &mut build) { return -1; }
+            if word_is(source, &build, "pub") && !word(source, &mut build) { return -1; }
+            if !word_is(source, &build, "fn") { return -1; }
+            // Replay helpers from fn, after any visibility modifier and trivia.
+            let start: usize = build.word_start;
+            if !word(source, &mut build) { return -1; }
             is_main = word_is(source, &build, "main");
             if !is_main {
                 build.cursor = start;
