@@ -1222,6 +1222,29 @@ pub fn parse_function(
     return Ok(index);
 }
 
+// Checks the geometry of one complete lexer window before parsing. Trivia can
+// leave gaps between ordinary tokens. An End from an earlier appended unit
+// is not the End of this window. This does not establish lexical provenance.
+fn complete_token_window(source: &[u8], tokens: &[Token]) bool {
+    var i: usize = 0;
+    var previous_end: usize = 0;
+    while i < tokens.len {
+        let row: Token = tokens[i];
+        if row.kind == TokenKind::End {
+            return i == tokens.len - 1 && row.start == source.len && row.len == 0;
+        }
+        if row.start < previous_end || row.start > source.len {
+            return false;
+        }
+        if row.len == 0 || row.len > source.len - row.start {
+            return false;
+        }
+        previous_end = row.start + row.len;
+        i = i + 1;
+    }
+    return false;
+}
+
 // Parses function items into caller-owned arenas. Unsupported items are
 // diagnostics, never skipped success.
 pub fn parse_program(
@@ -1231,6 +1254,9 @@ pub fn parse_program(
     program: &mut Program,
     diagnostics: &mut Vec<Diagnostic>,
 ) Result<usize, ParseError> {
+    if parser.position >= tokens.len || !complete_token_window(source, tokens) {
+        return Err(ParseError::UnexpectedToken(Span { start: source.len, len: 0 }));
+    }
     var functions: usize = 0;
     while peek_kind(tokens, parser) != TokenKind::End {
         let parsed: Result<usize, ParseError> = parse_function(
