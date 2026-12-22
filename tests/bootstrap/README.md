@@ -5,11 +5,17 @@ They are not evidence that the compiler is self-hosted, that this branch
 has run natively, or that an installable compiler exists.
 
 An admitted Linux x86-64 predecessor must compile the unchanged
-[core](../../bootstrap/stage0.laju), [adapter](../../bootstrap/stage0-hosted.laju)
+[historical core](../../docs/stage0-linux-build-evidence.md), [adapter](../../bootstrap/stage0-hosted.laju)
 and [fixture](hosted-stage0-buffers.laju) as a single unit. A trusted test
 driver supplies initialized, mutually disjoint byte buffers directly. All
 five invocations must return 0. A fixture's return value is its diagnostic
 code, not a compiler status or an emitted program's exit status.
+
+Read the 50,622 core bytes with `git cat-file blob 3c13f3116050baba34545a8312febc5cc4d2bb4f`.
+Check their SHA-256 against the canonical source row in the build evidence
+before appending the adapter. The [record reference test](../../docs/stage0-hosted-buffer.md#first-unmet-source-primitive)
+uses an excerpt of the same blob. Using the latest reader would mix two
+different compiler inputs in this regression.
 
 | Entry | Buffer sizes in argument order | Evidence required |
 | --- | --- | --- |

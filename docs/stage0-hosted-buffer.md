@@ -1,7 +1,9 @@
 # Hosted Stage 0 buffer boundary (Linux x86-64)
 
-[Stage 0](../bootstrap/stage0.laju) is the unchanged historical Laju
-core, not a compiler executable. A host already able to compile that core
+Use the [historical Linux core](stage0-linux-build-evidence.md) for this
+test. Its Git blob is `3c13f3116050baba34545a8312febc5cc4d2bb4f`. The
+working copy of `bootstrap/stage0.laju` can change as the reader evolves.
+A host already able to compile the historical core
 can include the [adapter](../bootstrap/stage0-hosted.laju) immediately
 after it in the same Laju compilation unit, with a newline between files.
 The adapter does not define an entry point or add imports, allocation,
@@ -66,7 +68,7 @@ In the first row, whitespace gives cursor 2, the two slashes give cursor 4,
 the comment scan stops at line feed at index 6, and the next whitespace
 step gives cursor 7. In the second the comment reaches length 2; in the
 third the last-byte slash must stop before any lookahead. These are
-source-level expectations, not a run of the fixture. The existing standalone
+source-level expectations, not a run of the fixture. The historical standalone
 compiler rejects a leading `struct Build` in its own source: the top-level
 dispatcher expects `fn`, and its helper parameters are only `i32`. The
 predecessor must support the record, field access, and real references,
