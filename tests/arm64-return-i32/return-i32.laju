@@ -1,0 +1,35 @@
+// Link this source with src/compiler/codegen_arm64.laju. Supply a real
+// Vec containing a single sentinel byte; zero is success. Do not execute
+// the generated instructions as part of this byte-level fixture.
+pub fn check_arm64_return_i32(out: &mut Vec<u8>) i32 {
+    if out.len != 1 || out[0] != 165 { return 1; }
+    emit_return_i32(0, out);
+    emit_return_i32(42, out);
+    emit_return_i32(65535, out);
+    emit_return_i32(65536, out);
+    emit_return_i32(127872, out);
+    emit_return_i32(-1, out);
+    emit_return_i32(2147483647, out);
+    emit_return_i32(-2147483647 - 1, out);
+    emit_return_i32(305419896, out);
+    emit_return_i32(-65536, out);
+    if out.len != 109 || out[0] != 165 { return 2; }
+    let expected: [u8; 108] = [
+        0, 0, 128, 82, 192, 3, 95, 214,
+        64, 5, 128, 82, 192, 3, 95, 214,
+        224, 255, 159, 82, 192, 3, 95, 214,
+        0, 0, 128, 82, 32, 0, 160, 114, 192, 3, 95, 214,
+        0, 112, 158, 82, 32, 0, 160, 114, 192, 3, 95, 214,
+        224, 255, 159, 82, 224, 255, 191, 114, 192, 3, 95, 214,
+        224, 255, 159, 82, 224, 255, 175, 114, 192, 3, 95, 214,
+        0, 0, 128, 82, 0, 0, 176, 114, 192, 3, 95, 214,
+        0, 207, 138, 82, 128, 70, 162, 114, 192, 3, 95, 214,
+        0, 0, 128, 82, 224, 255, 191, 114, 192, 3, 95, 214
+    ];
+    var i: usize = 0;
+    while i < 108 {
+        if out[i + 1] != expected[i] { return 3; }
+        i = i + 1;
+    }
+    return 0;
+}
