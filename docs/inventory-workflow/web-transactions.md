@@ -1,7 +1,7 @@
 # Website inventory: staging and commit
 
 Status: proposed source, not an executable website, release, or stable Wasm ABI.
-Use the [existing inventory fixture](README.md) unmodified for acceptance.
+Use the [existing inventory fixture](../../tests/inventory-workflow/README.md) unmodified for acceptance.
 The candidate [stage helper](../../examples/inventory-workflow/web-stage.laju) copies
 one row produced by [the common core](../../examples/inventory-workflow/inventory.laju)
 and returns its proposed balance. It does not own the store or accept raw pointers.
@@ -42,7 +42,7 @@ claim here, not an unconditional guarantee against eviction or power loss.
 
 ## Observer checks for an actual application
 
-Run both full [inventory scenarios](README.md) through visible Add/Find with
+Run both full [inventory scenarios](../../tests/inventory-workflow/README.md) through visible Add/Find with
 two real browser shutdown/reopen boundaries per case; do not substitute a
 page refresh. Compare all 18 visible outcomes and both final 28-byte exports.
 Pin browser, OS, profile, origin, compiler, core/module and glue hashes.
