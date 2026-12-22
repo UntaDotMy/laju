@@ -16,6 +16,13 @@ source bytes
   -> object writing and linking
 ```
 
+Choose `lex` for a single scan when the caller can discard partial rows
+on a lexical error. Use [`lex_complete`](../tests/lexer-complete/README.md)
+when reusing a token buffer across inputs. It scans valid source twice and
+preserves the existing rows and length on `LexError`. Save the previous
+length and pass only the newly appended rows, including their final `End`,
+to the parser. Both APIs return the total initialized length on success.
+
 The parser builds expression, statement, type, parameter, and function
 arenas. Child lists use first-child and next-sibling links. It parses
 function items, parameters, return types, blocks, bindings, assignment,

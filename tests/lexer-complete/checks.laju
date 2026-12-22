@@ -1,0 +1,120 @@
+use diagnostics::LexError;
+use lexer::{lex, lex_complete};
+use token::{Token, TokenKind};
+
+fn row(token: &Token, kind: TokenKind, start: usize, len: usize, line: usize, col: usize) bool {
+    return token.kind == kind && token.start == start && token.len == len
+        && token.line == line && token.col == col;
+}
+
+fn range_matches(
+    a: &mut Vec<Token>, a_start: usize, b: &mut Vec<Token>, b_start: usize, count: usize,
+) bool {
+    if a_start > a.len || count > a.len - a_start || b_start > b.len || count > b.len - b_start {
+        return false;
+    }
+    var i: usize = 0;
+    while i < count {
+        let want = &b[b_start + i];
+        if !row(&a[a_start + i], want.kind, want.start, want.len, want.line, want.col) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn has_length(result: Result<usize, LexError>, want: usize) bool {
+    match result {
+        Err(error) => { return false; }
+        Ok(size) => { return size == want; }
+    }
+}
+
+fn has_error(result: Result<usize, LexError>, kind: usize, start: usize, len: usize) bool {
+    match result {
+        Ok(count) => { return false; }
+        Err(error) => {
+            match error {
+                LexError::UnexpectedByte(span) => {
+                    return kind == 0 && span.start == start && span.len == len;
+                }
+                LexError::UnterminatedString(span) => {
+                    return kind == 1 && span.start == start && span.len == len;
+                }
+                LexError::UnterminatedComment(span) => {
+                    return kind == 2 && span.start == start && span.len == len;
+                }
+            }
+        }
+    }
+}
+
+// Use the unchanged tests/exit42.laju. These are expected rows, never
+// parser input; the data under test is emitted by the real lexer.
+pub fn check_exit42(source: &[u8], committed: &mut Vec<Token>, legacy: &mut Vec<Token>) bool {
+    if source.len != 33 || committed.len != 0 || legacy.len != 0 { return false; }
+    if !has_length(lex(source, legacy), 11) || legacy.len != 11 { return false; }
+    if !has_length(lex_complete(source, committed), 11) || committed.len != 11 { return false; }
+    if !range_matches(committed, 0, legacy, 0, 11) { return false; }
+    return row(&committed[0], TokenKind::Keyword, 0, 2, 1, 1)
+       && row(&committed[1], TokenKind::Ident, 3, 4, 1, 4)
+       && row(&committed[2], TokenKind::Symbol, 7, 1, 1, 8)
+       && row(&committed[3], TokenKind::Symbol, 8, 1, 1, 9)
+       && row(&committed[4], TokenKind::Ident, 10, 3, 1, 11)
+       && row(&committed[5], TokenKind::Symbol, 14, 1, 1, 15)
+       && row(&committed[6], TokenKind::Keyword, 20, 6, 2, 5)
+       && row(&committed[7], TokenKind::Int, 27, 2, 2, 12)
+       && row(&committed[8], TokenKind::Symbol, 29, 1, 2, 14)
+       && row(&committed[9], TokenKind::Symbol, 31, 1, 3, 1)
+       && row(&committed[10], TokenKind::End, 33, 0, 4, 1);
+}
+
+// Empty bytes and valid trivia both have exactly one initialized row.
+pub fn check_end_only(source: &[u8], end_line: usize, end_col: usize, out: &mut Vec<Token>) bool {
+    if out.len != 0 || !has_length(lex_complete(source, out), 1) || out.len != 1 { return false; }
+    return row(&out[0], TokenKind::End, source.len, 0, end_line, end_col);
+}
+
+// A successful append keeps the real prior rows and source-relative
+// coordinates. Even an End-only suffix does not consume the old prefix.
+pub fn check_prefixed_success(
+    prefix: &[u8], source: &[u8], suffix_count: usize, end_line: usize, end_col: usize,
+    out: &mut Vec<Token>, legacy: &mut Vec<Token>,
+) bool {
+    if out.len != 0 || legacy.len != 0 { return false; }
+    if !has_length(lex(prefix, legacy), 11) || legacy.len != 11 { return false; }
+    if !has_length(lex_complete(prefix, out), 11) || out.len != 11 { return false; }
+    if !range_matches(out, 0, legacy, 0, 11) { return false; }
+    let total: usize = 11 + suffix_count;
+    if suffix_count == 0 || !has_length(lex(source, legacy), total) || legacy.len != total {
+        return false;
+    }
+    if !has_length(lex_complete(source, out), total) || out.len != total { return false; }
+    return range_matches(out, 0, legacy, 0, total)
+        && row(&out[total - 1], TokenKind::End, source.len, 0, end_line, end_col);
+}
+
+pub fn check_no_new_rows(
+    source: &[u8], kind: usize, start: usize, len: usize, out: &mut Vec<Token>,
+) bool {
+    if out.len != 0 || !has_error(lex_complete(source, out), kind, start, len) { return false; }
+    return out.len == 0;
+}
+
+pub fn check_late_failure_and_retry(
+    valid: &[u8], bad: &[u8], kind: usize, start: usize, len: usize,
+    out: &mut Vec<Token>, reference: &mut Vec<Token>, legacy: &mut Vec<Token>,
+) bool {
+    if out.len != 0 || reference.len != 0 || legacy.len != 0 { return false; }
+    if !has_length(lex(valid, reference), 11) || reference.len != 11
+        || !has_length(lex(valid, legacy), 11) || legacy.len != 11
+        || !has_length(lex_complete(valid, out), 11) || out.len != 11 { return false; }
+    if !range_matches(out, 0, reference, 0, 11) { return false; }
+    if !has_error(lex_complete(bad, out), kind, start, len) || out.len != 11
+        || !range_matches(out, 0, reference, 0, 11) { return false; }
+    // The inherited streaming lexer still leaves partial rows on these
+    // late lexical failures; the new contract has not changed that API.
+    if !has_error(lex(bad, legacy), kind, start, len) || legacy.len <= 11
+        || !range_matches(legacy, 0, reference, 0, 11) { return false; }
+    if !has_length(lex_complete(valid, out), 22) || out.len != 22 { return false; }
+    return range_matches(out, 0, reference, 0, 11) && range_matches(out, 11, reference, 0, 11);
+}
