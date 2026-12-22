@@ -8,9 +8,11 @@ pass result is claimed for them.
 | Program | Expected exit code |
 | --- | --- |
 | `exit42.laju` | 42 |
+| [Token spans](shared-frontend/token-span.laju) with the [token module](../docs/bootstrap.md#shared-frontend-bootstrap-milestone) | 0 |
 | `arithmetic.laju` | 0 |
 | `fib.laju` | 55 |
 | `while.laju` | 0 |
+| [`io-create-new.laju`](io-create-new.laju) with the `io` module | 0 (source contract for mode/error classification only) |
 
 ## Diagnostic contract cases
 
@@ -67,3 +69,7 @@ compiler stage, and that distinction is part of the record. The first
 executable acceptance test, once a pinned seed exists, is byte
 equality between the Laju implementation output and the golden bytes,
 followed by exit status 42 on Linux x86-64.
+
+The [persistent inventory acceptance fixture](inventory-workflow/README.md)
+uses the same two synthetic data sets for Android, web and native CLI. Its
+source/data contract is not an application execution result.

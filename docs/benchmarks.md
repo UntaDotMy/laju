@@ -15,6 +15,9 @@ No comparative performance claim is made until the relevant gate in this documen
 
 Freeze each program's functional contract, fixture bytes/digests, invariants, build inputs, and measurement plan before selecting or tuning a winner. Add other workloads for claims not covered by these two. A checksum microbenchmark cannot replace application workloads.
 
+The [INV-CSV corpus candidate](../benchmarks/inventory-csv/README.md) pins synthetic named-file
+inputs for independent review. It is separate from the persistent inventory app workflow.
+
 ### Qualified release build versus preliminary evidence
 
 Run both arms natively on the same host, target, and OS for a given comparison. Compare the proposed release configuration and installation/build flow to a pinned Rust release configuration doing equivalent work. The actual flags need not have identical spellings; record versions and hashes, exact flags, optimization/debug settings, linkage, dependencies, and build commands. For each arm verify a rebuild from the reviewed source and record the digest of the executable actually run. Distinguish the compiler or package build, building the benchmark app, and running that app.
@@ -55,6 +58,9 @@ time saved, and report each target and workload separately. Keep any
 runtime, memory or size loss visible even when the build is faster.
 
 See the [comparison record template](benchmark-result-record.md) for a reproducible result, including measurements that did not yield a decision.
+
+Use the [release run record](release-benchmark-run.md) for the fixed case IDs,
+read-only input preflight and evidence bundle that accompany the comparison.
 
 ### Fair execution and result review
 
