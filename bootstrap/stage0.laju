@@ -28,6 +28,15 @@ struct Comparison {
     jump: usize,
 }
 
+// Declaration metadata occupies only the scratch suffix it actually uses.
+// With no records, floor is scratch.len and the original emission capacities
+// and layout are unchanged. Body locals live below floor, not inside it.
+struct RecordTable {
+    floor: usize,
+    count: usize,
+    fields: usize,
+}
+
 fn peek(source: &[u8], build: &Build) u8 {
     if build.cursor == source.len { return 0; }
     return source[build.cursor];
@@ -127,6 +136,139 @@ fn put32(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset + 3] = ((value >> 24) & 255) as u8;
 }
 
+// This scalar subset shares LDT2's primitive tag values and natural field
+// layout, not its serialized format or its enum/borrow/visibility support.
+fn record_scalar(source: &[u8], build: &Build) u32 {
+    if word_is(source, build, "u8") { return 1; }
+    if word_is(source, build, "i32") { return 2; }
+    if word_is(source, build, "u32") { return 3; }
+    if word_is(source, build, "usize") { return 4; }
+    if word_is(source, build, "bool") { return 5; }
+    return 0;
+}
+
+fn record_scalar_width(kind: u32) usize {
+    if kind == 1 || kind == 5 { return 1; }
+    if kind == 2 || kind == 3 { return 4; }
+    if kind == 4 { return 8; }
+    return 0;
+}
+
+fn record_name_reserved(source: &[u8], build: &Build) bool {
+    return reserved(source, build) || record_scalar(source, build) != 0
+        || word_is(source, build, "i8") || word_is(source, build, "i16")
+        || word_is(source, build, "i64") || word_is(source, build, "i128")
+        || word_is(source, build, "u16") || word_is(source, build, "u64")
+        || word_is(source, build, "u128") || word_is(source, build, "isize")
+        || word_is(source, build, "f32") || word_is(source, build, "f64")
+        || word_is(source, build, "char");
+}
+
+fn record_align_up(end: usize, alignment: usize) usize {
+    // The largest record has 32 fields of at most eight bytes each.
+    return ((end + alignment - 1) / alignment) * alignment;
+}
+
+fn record_row_name_is(source: &[u8], build: &Build, scratch: &[u8], row: usize) bool {
+    let size: usize = get32(scratch, row + 4) as usize;
+    let start: usize = get32(scratch, row) as usize;
+    return size == build.word_size && same(source, build.word_start, source, start, size);
+}
+
+// A committed 28-byte header sits above its N descending 20-byte field
+// rows. Only rows produced by this invocation while parsing the immutable
+// source can be reached. Neither arbitrary prior scratch nor ELF bytes can
+// contribute a name. Reject inconsistent bounds before any further read.
+fn record_name_taken(source: &[u8], build: &Build, scratch: &[u8], floor: usize, count: usize) bool {
+    var top: usize = scratch.len;
+    var index: usize = 0;
+    while index < count {
+        if top < floor + 28 { return true; }
+        let row: usize = top - 28;
+        let fields: usize = get32(scratch, row + 8) as usize;
+        if fields == 0 || fields > 32 || fields * 20 > row - floor { return true; }
+        if record_row_name_is(source, build, scratch, row) { return true; }
+        top = row - fields * 20;
+        index = index + 1;
+    }
+    return top != floor;
+}
+
+fn read_record(source: &[u8], build: &mut Build, scratch: &mut [u8],
+    records: &mut RecordTable, declaration_start: usize) {
+    // Never overlap the ELF/code floor at 888. Per unit: at most 8
+    // declarations and 64 fields, at most 32 fields on any one record.
+    if records.count == 8 || records.floor < 916 || !word(source, build)
+        || build.word_size > 128 || record_name_reserved(source, build)
+        || record_name_taken(source, build, scratch, records.floor, records.count) {
+        build.bad = true;
+        return;
+    }
+    let name_start: usize = build.word_start;
+    let name_size: usize = build.word_size;
+    expect(source, build, 123);
+    if build.bad { return; }
+    let header: usize = records.floor - 28;
+    var top: usize = header;
+    var fields: usize = 0;
+    var end: usize = 0;
+    var alignment: usize = 1;
+    var closed: bool = take(source, build, 125);
+    while !build.bad && !closed {
+        if fields == 32 || records.fields + fields == 64 || top < 908
+            || !word(source, build) || build.word_size > 128
+            || record_name_reserved(source, build) {
+            build.bad = true;
+            return;
+        }
+        var previous: usize = header;
+        while previous > top {
+            previous = previous - 20;
+            if record_row_name_is(source, build, scratch, previous) {
+                build.bad = true;
+                return;
+            }
+        }
+        let field_start: usize = build.word_start;
+        let field_size: usize = build.word_size;
+        expect(source, build, 58);
+        if build.bad || !word(source, build) { build.bad = true; return; }
+        let type_start: usize = build.word_start;
+        let kind: u32 = record_scalar(source, build);
+        let width: usize = record_scalar_width(kind);
+        if width == 0 { build.bad = true; return; }
+        let offset: usize = record_align_up(end, width);
+        top = top - 20;
+        put32(scratch, top, field_start as u32);
+        put32(scratch, top + 4, field_size as u32);
+        put32(scratch, top + 8, kind);
+        put32(scratch, top + 12, type_start as u32);
+        put32(scratch, top + 16, offset as u32);
+        fields = fields + 1;
+        end = offset + width;
+        if width > alignment { alignment = width; }
+        closed = take(source, build, 125);
+        if !closed {
+            expect(source, build, 44);
+            if !build.bad { closed = take(source, build, 125); }
+        }
+    }
+    if build.bad || fields == 0 { build.bad = true; return; }
+    // Commit only after the complete declaration. Invalid prefixes may
+    // touch private scratch, but cannot become a visible record or ELF.
+    put32(scratch, header, name_start as u32);
+    put32(scratch, header + 4, name_size as u32);
+    put32(scratch, header + 8, fields as u32);
+    put32(scratch, header + 12, record_align_up(end, alignment) as u32);
+    put32(scratch, header + 16, alignment as u32);
+    put32(scratch, header + 20, declaration_start as u32);
+    put32(scratch, header + 24, build.cursor as u32);
+    records.floor = top;
+    records.count = records.count + 1;
+    records.fields = records.fields + fields;
+    build.limit = top;
+}
+
 fn emit(build: &mut Build, scratch: &mut [u8], ch: u8) {
     if build.next >= build.limit {
         build.bad = true;
@@ -134,6 +276,70 @@ fn emit(build: &mut Build, scratch: &mut [u8], ch: u8) {
     }
     scratch[build.next] = ch;
     build.next = build.next + 1;
+}
+
+// An ordinary local name uses only the low 16 bits of its source start
+// word. For an owned record the upper 16 bits give its existing record
+// header in private scratch. Both origins are strictly below 64 KiB.
+fn owned_header(build: &Build, scratch: &[u8], index: usize) usize {
+    return (get32(scratch, build.limit + (index - 1) * 8) >> 16) as usize;
+}
+
+// Called only inside a locals body, with the record floor immediately
+// above its 128-byte name table. Any lookup result is from this input.
+fn owned_type(source: &[u8], build: &Build, scratch: &[u8]) usize {
+    let floor: usize = build.limit + 128;
+    var top: usize = scratch.len;
+    var index: usize = 0;
+    while top > floor && index < 8 {
+        if top - floor < 28 { return 0; }
+        let row: usize = top - 28;
+        let fields: usize = get32(scratch, row + 8) as usize;
+        if fields == 0 || fields > 32 || fields * 20 > row - floor { return 0; }
+        if record_row_name_is(source, build, scratch, row) { return row; }
+        top = row - fields * 20;
+        index = index + 1;
+    }
+    return 0;
+}
+
+fn owned_member(source: &[u8], build: &Build, scratch: &[u8], row: usize) usize {
+    let fields: usize = get32(scratch, row + 8) as usize;
+    var i: usize = 1;
+    while i <= fields {
+        if record_row_name_is(source, build, scratch, row - i * 20) { return i; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The base is at rbp-(80+rounded size), aligned to 16. The original params
+// and scalar locals occupy only the first 80 frame bytes. No body can
+// borrow this storage, replace the record or introduce a second record.
+fn emit_owned_member(build: &mut Build, scratch: &mut [u8], row: usize, field: usize, store: bool) {
+    let size: usize = get32(scratch, row + 12) as usize;
+    let count: usize = get32(scratch, row + 8) as usize;
+    if field == 0 || field > count || count > 32 { build.bad = true; return; }
+    let member: usize = row - field * 20;
+    let kind: u32 = get32(scratch, member + 8);
+    let width: usize = record_scalar_width(kind);
+    let offset: usize = get32(scratch, member + 16) as usize;
+    if size == 0 || size > 256 || offset > size || width == 0 || width > size - offset
+        || offset % width != 0 || (!store && kind != 2) {
+        build.bad = true;
+        return;
+    }
+    let extent: usize = 80 + record_align_up(size, 16);
+    let disp: i32 = (offset as i32) - (extent as i32);
+    if store {
+        if width == 8 { emit(build, scratch, 0x48); }
+        if width == 1 { emit(build, scratch, 0x88); }
+        else { emit(build, scratch, 0x89); }
+    } else {
+        emit(build, scratch, 0x8B); // only typed i32 projection, into EAX
+    }
+    emit(build, scratch, 0x85); // [rbp + signed disp32], register EAX/AL/RAX
+    immediate(build, scratch, disp as u32);
 }
 
 fn immediate(build: &mut Build, scratch: &mut [u8], value: u32) {
@@ -230,8 +436,8 @@ fn local_index(source: &[u8], build: &Build, scratch: &[u8]) usize {
     while index < build.locals {
         let slot: usize = build.limit + index * 8;
         let size: usize = get32(scratch, slot + 4) as usize;
-        if size == build.word_size
-            && same(source, build.word_start, source, get32(scratch, slot) as usize, size) {
+        let start: usize = (get32(scratch, slot) & 65535) as usize;
+        if size == build.word_size && same(source, build.word_start, source, start, size) {
             return index + 1;
         }
         index = index + 1;
@@ -305,6 +511,16 @@ fn atom(source: &[u8], build: &mut Build, scratch: &mut [u8]) {
     }
     let parameter: usize = parameter_index(source, build);
     let local: usize = local_index(source, build, scratch);
+    if local != 0 {
+        let row: usize = owned_header(build, scratch, local);
+        if row != 0 {
+            if !take(source, build, 46) || !word(source, build) { build.bad = true; return; }
+            let field: usize = owned_member(source, build, scratch, row);
+            if field == 0 { build.bad = true; return; }
+            emit_owned_member(build, scratch, row, field, false);
+            return;
+        }
+    }
     if !take(source, build, 40) {
         if parameter == 0 && local == 0 { build.bad = true; return; }
         emit(build, scratch, 0x8B); emit(build, scratch, 0x45); // mov eax, [rbp+disp8]
@@ -943,14 +1159,14 @@ fn read_parameter(source: &[u8], build: &mut Build) {
     keyword(source, build, "i32");
 }
 
-fn open_body(source: &[u8], build: &mut Build, scratch: &[u8]) bool {
+fn open_body(source: &[u8], build: &mut Build, ceiling: usize) bool {
     expect(source, build, 123);
     if build.bad || !word(source, build) { build.bad = true; return false; }
     if !word_is(source, build, "let") && !word_is(source, build, "var") { return false; }
-    // Scratch is at least 888 bytes. A body with locals owns 16 name spans
-    // in the last 128 bytes until its code is emitted; earlier code cannot
-    // overlap this tail. Emit checks the reduced limit before each write.
-    let limit: usize = scratch.len - 128;
+    // The proven ceiling is at least 888. Locals own 16 name spans in
+    // the 128 bytes below it until this body has been emitted. This is
+    // below any declaration metadata and above all previously emitted code.
+    let limit: usize = ceiling - 128;
     if build.next > limit { build.bad = true; return false; }
     build.limit = limit;
     return true;
@@ -965,6 +1181,71 @@ fn store_local(build: &mut Build, scratch: &mut [u8], index: usize) {
     emit(build, scratch, local_displacement(index));
 }
 
+fn owned_value(source: &[u8], build: &mut Build, scratch: &mut [u8], kind: u32) {
+    if kind == 2 {
+        expression(source, build, scratch);
+        return;
+    }
+    var value: u32 = 0;
+    if kind == 5 {
+        if !word(source, build) { build.bad = true; return; }
+        if word_is(source, build, "true") { value = 1; }
+        else {
+            if !word_is(source, build, "false") { build.bad = true; return; }
+        }
+    } else {
+        // Other integers in this slice use a contextual nonnegative
+        // decimal literal up to i32 max, not an implicit i32 expression cast.
+        space(source, build);
+        if !digit(peek(source, build)) { build.bad = true; return; }
+        value = decimal(source, build) as u32;
+        if build.bad || (kind == 1 && value > 255) { build.bad = true; return; }
+    }
+    emit(build, scratch, 0xB8);
+    immediate(build, scratch, value); // EAX write zero-extends RAX for usize
+}
+
+fn init_owned_record(source: &[u8], build: &mut Build, scratch: &mut [u8], row: usize) {
+    if build.bad || !word(source, build) || owned_type(source, build, scratch) != row {
+        build.bad = true; return;
+    }
+    expect(source, build, 123);
+    let size: usize = get32(scratch, row + 12) as usize;
+    let count: usize = get32(scratch, row + 8) as usize;
+    if build.bad || size == 0 || size > 256 || count == 0 || count > 32 {
+        build.bad = true; return;
+    }
+    // Real permanent frame storage, not a transient expression push.
+    // Helpers' existing LEAVE restores it. Main terminates via exit.
+    emit(build, scratch, 0x48); emit(build, scratch, 0x81); emit(build, scratch, 0xEC);
+    immediate(build, scratch, record_align_up(size, 16) as u32);
+    let stack: usize = build.stack;
+    var seen: u32 = 0;
+    var fields: usize = 0;
+    var closed: bool = take(source, build, 125);
+    while !build.bad && !closed {
+        if !word(source, build) { build.bad = true; return; }
+        let field: usize = owned_member(source, build, scratch, row);
+        if field == 0 { build.bad = true; return; }
+        let bit: u32 = local_flag(field);
+        if (seen & bit) != 0 { build.bad = true; return; }
+        expect(source, build, 58);
+        if build.bad { return; }
+        let member: usize = row - field * 20;
+        owned_value(source, build, scratch, get32(scratch, member + 8));
+        if build.bad || build.stack != stack { build.bad = true; return; }
+        emit_owned_member(build, scratch, row, field, true);
+        seen = seen | bit;
+        fields = fields + 1;
+        closed = take(source, build, 125);
+        if !closed {
+            expect(source, build, 44);
+            if !build.bad { closed = take(source, build, 125); }
+        }
+    }
+    if fields != count { build.bad = true; }
+}
+
 fn read_local(source: &[u8], build: &mut Build, scratch: &mut [u8], changeable: bool) {
     if build.locals == 16 || !word(source, build) || reserved(source, build)
         || parameter_index(source, build) != 0 || local_index(source, build, scratch) != 0 {
@@ -973,7 +1254,25 @@ fn read_local(source: &[u8], build: &mut Build, scratch: &mut [u8], changeable: 
     let start: usize = build.word_start;
     let size: usize = build.word_size;
     expect(source, build, 58);
-    keyword(source, build, "i32");
+    if build.bad || !word(source, build) { build.bad = true; return; }
+    if !word_is(source, build, "i32") {
+        let row: usize = owned_type(source, build, scratch);
+        if changeable || row == 0 { build.bad = true; return; }
+        var i: usize = 1;
+        while i <= build.locals {
+            if owned_header(build, scratch, i) != 0 { build.bad = true; return; }
+            i = i + 1;
+        }
+        expect(source, build, 61);
+        init_owned_record(source, build, scratch, row);
+        expect(source, build, 59);
+        if build.bad { return; }
+        let slot: usize = build.limit + build.locals * 8;
+        put32(scratch, slot, (start as u32) | ((row as u32) << 16));
+        put32(scratch, slot + 4, size as u32);
+        build.locals = build.locals + 1;
+        return;
+    }
     expect(source, build, 61);
     if build.bad { return; }
     expression(source, build, scratch);
@@ -1050,10 +1349,12 @@ fn emit_stack_frame(build: &mut Build, scratch: &mut [u8], bytes: u8) {
     emit(build, scratch, 0xEC); emit(build, scratch, bytes); // sub rsp, bytes
 }
 
-fn emit_function(source: &[u8], build: &mut Build, scratch: &mut [u8]) usize {
+fn emit_function(source: &[u8], build: &mut Build, scratch: &mut [u8],
+    records: &RecordTable) usize {
     keyword(source, build, "fn");
     if !word(source, build) || build.functions == 64 || lookup(source, build, scratch) != 0
-        || reserved(source, build) {
+        || reserved(source, build)
+        || record_name_taken(source, build, scratch, records.floor, records.count) {
         build.bad = true; return 0;
     }
     let name: usize = build.word_start;
@@ -1068,7 +1369,7 @@ fn emit_function(source: &[u8], build: &mut Build, scratch: &mut [u8]) usize {
         expect(source, build, 41);
     }
     keyword(source, build, "i32");
-    let has_locals: bool = open_body(source, build, scratch);
+    let has_locals: bool = open_body(source, build, records.floor);
     if build.bad { return 0; }
     let position: usize = build.next;
     emit(build, scratch, 0x55); emit(build, scratch, 0x48);
@@ -1107,7 +1408,7 @@ fn emit_function(source: &[u8], build: &mut Build, scratch: &mut [u8]) usize {
     build.parameters = 0;
     build.locals = 0;
     build.mutable_locals = 0;
-    build.limit = scratch.len;
+    build.limit = records.floor;
     return position;
 }
 
@@ -1170,24 +1471,32 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], output: &mut [u8]) 
         first_parameter_start: 0, first_parameter_size: 0,
         second_parameter_start: 0, second_parameter_size: 0,
     };
+    var records: RecordTable = RecordTable { floor: scratch.len, count: 0, fields: 0 };
     space(source, &mut build);
     var is_main: bool = false;
     while !build.bad && build.cursor < source.len && !is_main {
         let start: usize = build.cursor;
-        keyword(source, &mut build, "fn");
         if !word(source, &mut build) { return -1; }
-        is_main = word_is(source, &build, "main");
-        if !is_main {
-            build.cursor = start;
-            emit_function(source, &mut build, scratch);
-            space(source, &mut build);
+        if word_is(source, &build, "struct") {
+            // Records must precede all emitted functions, so growing their
+            // table can never move down onto previously emitted code.
+            if build.functions != 0 { return -1; }
+            read_record(source, &mut build, scratch, &mut records, start);
+        } else {
+            if !word_is(source, &build, "fn") || !word(source, &mut build) { return -1; }
+            is_main = word_is(source, &build, "main");
+            if !is_main {
+                build.cursor = start;
+                emit_function(source, &mut build, scratch, &records);
+            }
         }
+        if !is_main { space(source, &mut build); }
     }
     if !is_main || build.bad { return -1; }
     expect(source, &mut build, 40);
     expect(source, &mut build, 41);
     keyword(source, &mut build, "i32");
-    let has_locals: bool = open_body(source, &mut build, scratch);
+    let has_locals: bool = open_body(source, &mut build, records.floor);
     if build.bad { return -1; }
 
     // Linux initializes _start with a 16-byte-aligned stack. Save its base
@@ -1233,8 +1542,8 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], output: &mut [u8]) 
         && (build.known_value < 0 || build.known_value > 255) { return -1; }
     let table: usize = build.next;
     if build.buffered_stdio {
-        // No source names or locals are consulted after this point.
-        build.limit = scratch.len;
+        // Local names are dead; declaration metadata remains intact.
+        build.limit = records.floor;
         var padding: usize = 0;
         while padding < 112 && !build.bad {
             emit(&mut build, scratch, 0);
