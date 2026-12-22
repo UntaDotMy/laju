@@ -39,11 +39,19 @@ allows nested shadowing, rejects duplicate names in one scope, and checks:
 - Call arity (`LAJU-E205`)
 - Non-boolean conditions (`LAJU-E207`)
 - Invalid operands (`LAJU-E208`)
-- Missing or invalid `fn main() i32` entry point
+- Missing or invalid `fn main() i32` entry point for executables
 - Integer literals outside the expected `i32` range
 
 There is no implicit numeric conversion. Integer literals adopt an
 unambiguous expected numeric type. Any error prevents executable output.
+
+Use `check_program` for executables. For a parsed test unit,
+`check_discovered_test_unit` suppresses only `MissingMain` (`LAJU-E209`).
+Both paths validate the signature and body of any declared `main`. A call
+to an undeclared `main` still produces `UndefinedName` (`LAJU-E201`).
+The [entry policy fixtures](../tests/checker-entry-policy/README.md) compare
+both diagnostic streams. Selecting and running test cases remains separate
+work for [Jalin](JALIN_TEST_RELEASE_GATE.md).
 
 Ownership, borrowing, definite initialization, move and use-after-move,
 bounds proof, generic instantiation, aggregate layout checking, and module

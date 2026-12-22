@@ -25,6 +25,11 @@ Each row must agree on code, severity, span and catalogue IDs. Byte spans
 are half-open. Where listed, ordinary `MissingMain` is at [0,0) and
 the indicated zero-based row index; the other rows match opt-in exactly.
 
+Use the LF bytes from Git for these spans. For example,
+`git cat-file blob HEAD:tests/checker-entry-policy/no-main-duplicate.laju`
+places the second `test_same` at byte 36. A checkout converted to CRLF
+puts it at byte 37. Supply the same bytes to staging and checking.
+
 | Input | Ordinary MissingMain row | Opt-in diagnostics |
 | --- | --- | --- |
 | `no-main-body.laju` | 0 | None |

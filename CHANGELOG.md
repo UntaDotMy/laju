@@ -18,6 +18,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   checking, typed LIR v1 basic blocks with SSA validation, and lowering for
   scalar expressions, bindings, calls, branches, loops, and returns. The
   slice is not yet executed by a compiler stage.
+- Added [opt-in checking for test units](tests/checker-entry-policy/README.md)
+  without `main` (#26). Executable checking still requires `main`. The ten
+  diagnostic fixtures await execution with a pinned compiler.
 - Seed manifest and exit42 gate contract, including temporary-seed
   retirement, three clean builds, return-41 canary, sandbox verification,
   and error-output sentinel rules. No seed artifact is published and the
