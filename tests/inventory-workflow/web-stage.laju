@@ -1,0 +1,36 @@
+// Proposed caller-side acceptance program. Build with the unchanged inventory
+// core and web-stage.laju. Requires checked array-to-slice reborrowing.
+fn web_row_equal(row: &[u8], wanted: &[u8]) bool {
+    if row.len != wanted.len { return false; }
+    var i: usize = 0;
+    while i < row.len {
+        if row[i] != wanted[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn main() i32 {
+    var row: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+    var short: [u8; 7] = [65, 66, 67, 68, 69, 70, 71];
+    var long: [u8; 9] = [65, 66, 67, 68, 69, 70, 71, 72, 73];
+    let empty: &[u8] = "LI1\n";
+    let old: &[u8] = "LI1\nTEH 007\nKOP 019\n";
+    if stock_web_stage(empty, "TEH", 7, &mut row) != 7 { return 1; }
+    if !web_row_equal(&row, "TEH 007\n") { return 2; }
+    if stock_web_stage(old, "TEH", 5, &mut row) != 12 { return 3; }
+    if !web_row_equal(&row, "TEH 005\n") { return 4; }
+    // Invalid SKU, invalid quantity and a malformed journal must leave all
+    // eight bytes untouched; error does not mean a writable zero row.
+    if stock_web_stage(old, "teh", 1, &mut row) != -1 { return 5; }
+    if !web_row_equal(&row, "TEH 005\n") { return 6; }
+    if stock_web_stage(old, "TEH", 1000, &mut row) != -1 { return 7; }
+    if !web_row_equal(&row, "TEH 005\n") { return 8; }
+    if stock_web_stage("LI1\nTEH 00", "TEH", 1, &mut row) != -1 { return 9; }
+    if !web_row_equal(&row, "TEH 005\n") { return 10; }
+    if stock_web_stage(empty, "TEH", 1, &mut short) != -1 { return 11; }
+    if !web_row_equal(&short, "ABCDEFG") { return 12; }
+    if stock_web_stage(empty, "TEH", 1, &mut long) != -1 { return 13; }
+    if !web_row_equal(&long, "ABCDEFGHI") { return 14; }
+    return 0;
+}

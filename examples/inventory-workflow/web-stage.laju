@@ -1,0 +1,14 @@
+// Source-only companion to inventory.laju. Call with a genuinely exclusive
+// eight-byte output slice; an unrelated or overlapping pointer is not a slice.
+// Return a proposed positive balance or -1; no persistence occurs here.
+pub fn stock_web_stage(history: &[u8], sku: &[u8], units: i32, row: &mut [u8]) i32 {
+    if row.len != 8 { return -1; }
+    let add: StockAddition = stock_add(history, sku, units);
+    if add.total < 1 { return -1; }
+    var i: usize = 0;
+    while i < 8 {
+        row[i] = add.row[i];
+        i = i + 1;
+    }
+    return add.total;
+}
