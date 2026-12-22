@@ -65,6 +65,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   single scan. The new fixtures await execution with a pinned compiler.
 - Initial core-library definitions.
 - Architecture, bootstrap, research, benchmark, and roadmap documentation.
+- Added [inventory row staging](docs/inventory-workflow/web-transactions.md)
+  for a browser storage transaction (#32). The host must wait for commit
+  before displaying the proposed balance. Browser verification is pending.
 - Design records for language goals, syntax, memory model, native backend, bootstrap, and benchmark claims.
 - Repository audit ensuring implementation, test, example, and benchmark source files use Laju.
 - Full bootstrap-subset lexer, structure-validating parser, checker layer rejecting duplicate functions and unresolved indices, LIR jump-target validation, expanded x86-64 and AArch64 encoders, ELF64 header writer, and linker input validation, all in Laju.
