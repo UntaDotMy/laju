@@ -1,0 +1,5 @@
+# Borrow one owned record for one i32 projection
+
+Each .laju file is an independent prospective input to compile_standalone. Six accepted units cover the owner in a helper or main, two differently placed members, an odd temporary stack depth, a changed caller input, and the 32nd member at offset 248. Return values in filenames are expectations, not observed runtime results. The 19 reject-* units should return -1 with caller output unchanged. Compare all old successful compiler outputs byte for byte, including the existing immutable record fixtures; verify absent and existing output paths separately. Linux lab run 51044139745 built the compiler and checked the bytes it emitted; none of the generated programs were run.
+
+The pointer is obtained only with &name for an initialized immutable owned record in the current live frame. It goes in the entire 64-bit RDI register, exclusively to a previously declared single-parameter leaf returning its own i32 field. No lifetime beyond this call, second parameter, mutable reference, borrowed field, return-by-reference, slices or general reference ABI is claimed. Peek remains unsupported.

@@ -1,0 +1,5 @@
+# Immutable record member checks for standalone Stage 0
+
+Proposed compiler inputs, not evidence of execution. Build with the exact reviewed standalone compiler on isolated Linux x86-64. Each file is a complete independent target source. Exit values in filenames are expectations, not observed runs. Do not run emitted programs without a separately authorized target-execution gate. Refusals expect -1 from the compiler and untouched caller output; a missing output path alone cannot establish that last condition.
+
+The Build and Comparison declarations in build-value-42 match the actual source, and named initializers are deliberately reversed. pick-a and pick-b use two distinct i32 members at offsets 4 and 16 in a mixed-width 24-byte record; the helper parameter supplies the value at runtime. One immutable owned record per body; only i32 projection, no record borrows, struct arguments, or general member assignment. Non-i32 integer initializers use only the previously admitted decimal form; this is not a claim of general typed hex support.
