@@ -69,6 +69,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Repository audit ensuring implementation, test, example, and benchmark source files use Laju.
 - Full bootstrap-subset lexer, structure-validating parser, checker layer rejecting duplicate functions and unresolved indices, LIR jump-target validation, expanded x86-64 and AArch64 encoders, ELF64 header writer, and linker input validation, all in Laju.
 - Arithmetic and loop test programs with documented expected exit codes.
+- Added an opt-in [AArch64 parameter return](tests/arm64-param-leaf/README.md)
+  for checked functions with one to eight `i32` arguments (#31). Native
+  calls and the integration fixture await execution.
 - Stage 0 seed specification with publication record and exit gate, and the first checksum benchmark kernel.
 - Diagnostic contract cases under `tests/diagnostics/` covering undefined and duplicate names, assignment to `let`, type and return mismatches, call arity, non-`bool` conditions, invalid operands, unterminated strings, missing-semicolon recovery, operator precedence, and shadowing, each with its stable diagnostic code. The cases are written, not yet executed; execution waits for a pinned compiler stage.
 - Repository audit checks that every diagnostic contract case and code is present, and rejects additional non-Laju source extensions.
