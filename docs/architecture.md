@@ -75,6 +75,12 @@ Each backend is responsible for:
 - Position-independent code where required
 - Debug and unwind metadata where the platform requires it
 
+For a constant `i32` return, the [AArch64 encoder](../src/compiler/codegen_arm64.laju)
+uses `MOVZ` for the low 16 bits and `MOVK` when the upper half is nonzero.
+Including `RET`, the body occupies 8 bytes for 0 through 65,535 and 12 bytes
+for every other `i32`. Use the emitted length for layout. The
+[byte fixture](../tests/arm64-return-i32/README.md) covers both forms.
+
 ## Object files and linking
 
 Object writers and linker components are written in Laju. Planned formats

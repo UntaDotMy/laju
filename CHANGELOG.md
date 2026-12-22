@@ -27,6 +27,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Preserved the upper 16 bits of [AArch64 constant `i32` returns](tests/arm64-return-i32/README.md)
+  in the encoder source (#28). The byte fixture awaits execution in Laju.
+
 - Fail closed on inconsistent lowered scalar widths, out-of-range i32 immediates, and indexed or dereference loads without checked layout. Preserve distinct signed extend/truncate operations; native source-entry verification remains unpassed.
 
 - Freeze v1.2 golden-digest correction: the recorded SHA-256 for the unchanged 132-byte exit42 golden sequence is corrected, and CI now extracts the golden bytes, validates their length and final instruction bytes, and recomputes SHA-256 instead of only searching for a pinned string. The seed exit42 gate remains unpassed until a pinned seed produces the bytes.
