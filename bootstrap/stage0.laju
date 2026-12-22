@@ -1142,9 +1142,18 @@ pub fn compile_standalone(source: &[u8], scratch: &mut [u8], output: &mut [u8]) 
     space(source, &mut build);
     var is_main: bool = false;
     while !build.bad && build.cursor < source.len && !is_main {
-        let start: usize = build.cursor;
-        keyword(source, &mut build, "fn");
+        // A single module does not export a symbol table. Visibility changes
+        // which declarations are accepted, not the emitted machine code.
+        var start: usize = build.cursor;
         if !word(source, &mut build) { return -1; }
+        if word_is(source, &build, "pub") {
+            space(source, &mut build);
+            start = build.cursor; // replay helpers from fn, never from pub
+            keyword(source, &mut build, "fn");
+        } else {
+            if !word_is(source, &build, "fn") { return -1; }
+        }
+        if build.bad || !word(source, &mut build) { return -1; }
         is_main = word_is(source, &build, "main");
         if !is_main {
             build.cursor = start;

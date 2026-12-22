@@ -1,0 +1,58 @@
+// Same-unit regression fixture for the standalone Stage 0 source. The caller
+// supplies three disjoint buffers; these tests only inspect emitted bytes.
+fn visibility_pair(plain: &[u8], qualified: &[u8], scratch: &mut [u8],
+    baseline: &mut [u8], candidate: &mut [u8]) i32 {
+    let old: i32 = compile_standalone(plain, scratch, baseline);
+    if old <= 0 { return -1; }
+    let got: i32 = compile_standalone(qualified, scratch, candidate);
+    if got != old { return -1; }
+    var i: usize = 0;
+    while i < got as usize {
+        if candidate[i] != baseline[i] { return -1; }
+        i = i + 1;
+    }
+    return got;
+}
+
+fn visibility_refusal(source: &[u8], scratch: &mut [u8], out: &mut [u8]) bool {
+    var i: usize = 0;
+    while i < out.len { out[i] = 165; i = i + 1; }
+    if compile_standalone(source, scratch, out) != -1 { return false; }
+    i = 0;
+    while i < out.len {
+        if out[i] != 165 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn check_standalone_visibility(scratch: &mut [u8], baseline: &mut [u8],
+    candidate: &mut [u8]) i32 {
+    if scratch.len != 4096 || baseline.len != 1024 || candidate.len != 1024 { return 1; }
+    if visibility_pair("fn main() i32 { return 42; }",
+        "pub fn main() i32 { return 42; }", scratch, baseline, candidate) != 132 { return 2; }
+    if candidate[120] != 184 || candidate[125] != 191 || candidate[126] != 42
+        || candidate[130] != 15 || candidate[131] != 5 { return 3; }
+    if visibility_pair("fn bump(x: i32) i32 { return x + 1; } fn main() i32 { return bump(40); }",
+        "pub fn bump(x: i32) i32 { return x + 1; } fn main() i32 { return bump(40); }",
+        scratch, baseline, candidate) <= 132 { return 4; }
+    if visibility_pair("fn a() i32 { return 7; } fn b() i32 { return a(); } fn main() i32 { return b(); }",
+        "fn a() i32 { return 7; } pub // qualifier\n fn b() i32 { return a(); } pub fn main() i32 { return b(); }",
+        scratch, baseline, candidate) <= 132 { return 5; }
+    if visibility_pair("fn pubname() i32 { return 41; } fn main() i32 { return pubname(); }",
+        "pub fn pubname() i32 { return 41; } pub fn main() i32 { return pubname(); }",
+        scratch, baseline, candidate) <= 132 { return 6; }
+    if !visibility_refusal("pub", scratch, candidate) { return 7; }
+    if !visibility_refusal("pubfn main() i32 { return 42; }", scratch, candidate) { return 8; }
+    if !visibility_refusal("public fn main() i32 { return 42; }", scratch, candidate) { return 9; }
+    if !visibility_refusal("pub pub fn main() i32 { return 42; }", scratch, candidate) { return 10; }
+    if !visibility_refusal("pub fn pub() i32 { return 1; } fn main() i32 { return 42; }",
+        scratch, candidate) { return 11; }
+    if !visibility_refusal("pub struct Empty {} fn main() i32 { return 42; }",
+        scratch, candidate) { return 12; }
+    if !visibility_refusal("fn a() i32 { return 1; } pub fn a() i32 { return 2; } fn main() i32 { return a(); }",
+        scratch, candidate) { return 13; }
+    if !visibility_refusal("fn main() i32 { return 42; } pub fn later() i32 { return 1; }",
+        scratch, candidate) { return 14; }
+    return 0;
+}

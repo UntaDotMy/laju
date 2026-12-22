@@ -1,14 +1,14 @@
 # Exact canonical Stage 0 build and Linux runtime gate
 
 The frozen development seed compiled the complete, unchanged
-[`bootstrap/stage0.laju`](../bootstrap/stage0.laju) from development commit
-`3cf259d98b3ecdc274068739521e0242530ca0a2`. The tracked file here is
+`bootstrap/stage0.laju` from development commit
+`3cf259d98b3ecdc274068739521e0242530ca0a2`. The tracked [historical snapshot](../bootstrap/snapshots/stage0-3c13f311.laju) is
 **the same Git blob**, `3c13f3116050baba34545a8312febc5cc4d2bb4f`,
 not a new implementation or a new build. From a checkout containing this
 snapshot, verify the source without fetching historical branches:
 
 ```sh
-git cat-file blob HEAD:bootstrap/stage0.laju | sha256sum
+git cat-file blob HEAD:bootstrap/snapshots/stage0-3c13f311.laju | sha256sum
 ```
 
 The expected digest is listed below. This source defines only the
@@ -34,7 +34,7 @@ repository. Given the exact approved builder and source named above, the
 recorded Linux x86-64 procedure used empty working directories, no inherited
 environment and a direct source-file invocation:
 
-    env -i /path/to/approved-seed compile-stage0-stdio /path/to/bootstrap/stage0.laju -o /new/canonical-stage0
+    env -i /path/to/approved-seed compile-stage0-stdio /path/to/bootstrap/snapshots/stage0-3c13f311.laju -o /new/canonical-stage0
 
 The resulting compiler accepts source on standard input, not path arguments,
 and emits the binary on standard output. Example for a verified local build:
