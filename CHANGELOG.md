@@ -37,6 +37,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Initial Laju language specification and examples.
 - Initial compiler modules for tokens, lexing, syntax trees, checking, typed intermediate representation, native code generation, and object files.
+- Added [`lex_complete`](tests/lexer-complete/README.md) to preserve the caller's
+  token buffer on lexical errors (#27). The streaming `lex` API keeps its
+  single scan. The new fixtures await execution with a pinned compiler.
 - Initial core-library definitions.
 - Architecture, bootstrap, research, benchmark, and roadmap documentation.
 - Design records for language goals, syntax, memory model, native backend, bootstrap, and benchmark claims.

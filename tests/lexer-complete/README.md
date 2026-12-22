@@ -23,6 +23,12 @@ does not assume a Rust or Laju `truncate` implementation.
 The tests call both real lexer APIs with distinct caller-owned vectors.
 They require an admitted runtime for those vectors. None has run.
 
+Read the fixture bytes directly from Git, for example with
+`git cat-file blob HEAD:tests/exit42.laju` in a binary-safe host. The
+expected byte positions use LF endings. Converting the file to CRLF
+changes its length from 33 to 36 and shifts the second line by one byte.
+The same rule applies to all error spans in the table below.
+
 - [The unchanged exit42 source](../exit42.laju): `check_exit42` expects
   all 11 complete tokens and compares all five fields, including End
   at byte 33 (line 4, column 1).
