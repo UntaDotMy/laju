@@ -1,0 +1,54 @@
+use ast::Program;
+use diagnostics::{Diagnostic, ParseError};
+use parser::{Parser, parse_program};
+use token::Token;
+
+// Caller supplies genuine lexer output and caller-owned parser arenas.
+pub fn check_one_function(
+    source: &[u8], tokens: &[Token], parser: &mut Parser,
+    program: &mut Program, diagnostics: &mut Vec<Diagnostic>,
+) bool {
+    let count: usize = diagnostics.len;
+    let parsed: Result<usize, ParseError> = parse_program(source, tokens, parser, program, diagnostics);
+    match parsed {
+        Ok(n) => { return n == 1 && program.functions.len == 1 && diagnostics.len == count; }
+        Err(error) => { return false; }
+    }
+}
+
+// A bad window is rejected before any parser state or arena changes. Test
+// cases never construct Token rows; each window comes from an actual lexer.
+pub fn check_refusal(
+    source: &[u8], tokens: &[Token], parser: &mut Parser,
+    program: &mut Program, diagnostics: &mut Vec<Diagnostic>,
+) bool {
+    let pos: usize = parser.position;
+    let errors: usize = parser.error_count;
+    let count: usize = diagnostics.len;
+    let exprs: usize = program.exprs.len;
+    let stmts: usize = program.stmts.len;
+    let types: usize = program.types.len;
+    let params: usize = program.params.len;
+    let functions: usize = program.functions.len;
+    let parsed: Result<usize, ParseError> = parse_program(source, tokens, parser, program, diagnostics);
+    match parsed {
+        Ok(n) => { return false; }
+        Err(error) => {
+            match error {
+                ParseError::UnexpectedToken(span) => {
+                    return span.start == source.len && span.len == 0
+                        && parser.position == pos && parser.error_count == errors
+                        && diagnostics.len == count && program.exprs.len == exprs
+                        && program.stmts.len == stmts && program.types.len == types
+                        && program.params.len == params && program.functions.len == functions;
+                }
+                ParseError::ExpectedSymbol(span) => { return false; }
+                ParseError::ExpectedIdent(span) => { return false; }
+                ParseError::ExpectedType(span) => { return false; }
+                ParseError::UnterminatedBlock(span) => { return false; }
+                ParseError::MissingSemicolon(span) => { return false; }
+                ParseError::UnsupportedConstruct(span) => { return false; }
+            }
+        }
+    }
+}
