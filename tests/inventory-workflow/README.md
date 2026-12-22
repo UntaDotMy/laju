@@ -104,3 +104,20 @@ available. Only compare to an identically behaving Rust release on the same
 platform; do not infer a speedup or production readiness from this fixture.
 The [existing release benchmark workloads](../../docs/benchmarks.md) remain
 separate. No Android, browser, Windows or Linux result or timing is claimed here.
+
+### Optional read-back check for the single-writer native adapter
+
+Keep the original journal snapshot, perform the write, flush and close, then
+reopen the same store and read its actual bytes into a separate buffer.
+Use `stock_confirm_append_readback(before, sku, units, after)` to check the
+entire previous prefix and the one proposed row before reporting success.
+A mismatch or I/O error leaves the result **unconfirmed**: do not append the
+row a second time automatically or assume the previous file is unchanged.
+Comparing a self-assembled buffer or rereading the same open handle is not
+restart evidence. Matching bytes alone do not prove crash durability.
+
+The standalone [read-back fixture](readback.laju) links with the same Laju
+core as the ordinary test in a separate test executable. Its 20 prospective
+cases cover a new entry, accumulated balance, the 128th row, stale, altered,
+partial, duplicate and invalid journals, and rejected requests. No host
+adapter, native execution, concurrent writes or rollback is claimed here.

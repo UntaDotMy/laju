@@ -53,3 +53,26 @@ pub fn stock_add(history: &[u8], sku: &[u8], units: i32) StockAddition {
     let o: u8 = (48 + units % 10) as u8;
     return StockAddition { total: before + units, row: [sku[0], sku[1], sku[2], 32, h, t, o, 10] };
 }
+
+// Compare bytes read back from the store with the one permitted append.
+// Call only after the host's write, flush and close succeed. A mismatch
+// means the result is unconfirmed, not permission to retry the append.
+// Both slices must refer to distinct snapshots of the same single-writer
+// store. No mutation, allocation or file I/O occurs here.
+pub fn stock_confirm_append_readback(before: &[u8], sku: &[u8], units: i32, after: &[u8]) i32 {
+    let added: StockAddition = stock_add(before, sku, units);
+    if added.total < 0 { return -1; }
+    // An accepted add has room for one row; before.len is at most 1020.
+    if after.len != before.len + 8 { return -1; }
+    var i: usize = 0;
+    while i < before.len {
+        if after[i] != before[i] { return -1; }
+        i = i + 1;
+    }
+    var j: usize = 0;
+    while j < 8 {
+        if after[i + j] != added.row[j] { return -1; }
+        j = j + 1;
+    }
+    return added.total;
+}
